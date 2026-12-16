@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import math
+import shutil
+import subprocess
 from typing import Iterable, Sequence
 
 import numpy as np
@@ -347,17 +349,126 @@ def fade(x: np.ndarray, sr: int, in_ms: float = 5.0, out_ms: float = 30.0) -> np
 # --------------------------------------------------------------------------- #
 # 키 조절 · 게이트 · 리버브
 # --------------------------------------------------------------------------- #
-def pitch_shift(x: np.ndarray, sr: int, semitones: float) -> tuple[np.ndarray, bool]:
-    """속도를 유지하는 피치 시프트. pedalboard 미설치 시 원본 반환(적용 여부 보고)."""
+def _rubberband_ready() -> bool:
+    """pyrubberband + rubberband CLI(rubberband-cli 패키지) 가 모두 있는지."""
+    if shutil.which("rubberband") is None:
+        return False
+    try:
+        import pyrubberband  # noqa: F401  # type: ignore
+
+        return True
+    except Exception:
+        return False
+
+
+def available_pitch_engine() -> str:
+    """현재 환경에서 쓸 수 있는 최선의 피치 엔진 이름 (/health 표기용)."""
+    if _rubberband_ready():
+        return "rubberband"
+    try:
+        import pedalboard  # noqa: F401  # type: ignore
+
+        return "pedalboard"
+    except Exception:
+        return "none"
+
+
+_RB_FLAGS: dict[str, str] | None = None
+
+
+def _rubberband_flags() -> dict[str, str]:
+    """
+    설치된 rubberband CLI 가 지원하는 옵션만 골라 낸다(버전별 차이 대응).
+      · 2.x (Ubuntu 22.04 기본 2.0.0) : -P/--precise → 시간 왜곡 최소화(오프라인 마스터링용)
+      · 3.x 이후                      : -F/--formant(포먼트 보존), -3/--fine(R3 엔진)
+    """
+    global _RB_FLAGS
+    if _RB_FLAGS is not None:
+        return _RB_FLAGS
+    flags: dict[str, str] = {}
+    try:
+        help_text = subprocess.run(["rubberband", "-h"], capture_output=True, text=True, timeout=15).stdout.lower()
+    except Exception:
+        help_text = ""
+    if "--precise" in help_text:
+        flags["--precise"] = ""
+    if "--formant" in help_text:
+        flags["--formant"] = ""
+    if "--fine" in help_text:
+        flags["--fine"] = ""
+    _RB_FLAGS = flags
+    return flags
+
+
+def _rubberband_pitch_shift(x: np.ndarray, sr: int, semitones: float) -> np.ndarray | None:
+    """
+    Rubberband CLI 로 포먼트를 보존한 고음질 피치 시프트.
+    pyrubberband 는 (samples, channels) 배열을 임시 WAV 로 넘기고 결과를 같은 형태로 돌려준다.
+    """
+    try:
+        import pyrubberband as pyrb  # type: ignore
+    except Exception:
+        return None
+
+    y: np.ndarray | None = None
+    # 1차: 설치된 CLI 가 지원하는 품질 플래그, 2차: 기본 옵션(모르는 플래그로 실패하는 경우 대비)
+    for extra in (_rubberband_flags(), {}):
+        try:
+            y = pyrb.pitch_shift(np.ascontiguousarray(x.T, dtype=np.float32), int(sr), float(semitones), rbargs=dict(extra))
+            break
+        except Exception:
+            y = None
+    if y is None:
+        return None
+
+    y = np.asarray(y, dtype=np.float32)
+    if y.ndim == 1:
+        y = np.stack([y, y])
+    elif y.shape[0] != x.shape[0] and y.shape[-1] == x.shape[0]:
+        y = y.T
+    if y.shape[0] == 1:
+        y = np.repeat(y, 2, axis=0)
+    if y.shape[0] != x.shape[0]:
+        return None
+
+    # Rubberband 는 길이가 몇 샘플 늘거나 줄 수 있다 → 원본 길이에 정확히 맞춘다
+    n = x.shape[-1]
+    if y.shape[-1] > n:
+        y = y[:, :n]
+    elif y.shape[-1] < n:
+        y = np.pad(y, ((0, 0), (0, n - y.shape[-1])))
+    return np.ascontiguousarray(y, dtype=np.float32)
+
+
+def pitch_shift(x: np.ndarray, sr: int, semitones: float) -> tuple[np.ndarray, bool, str]:
+    """
+    속도를 유지하는 피치 시프트. 반환: (출력, 적용 여부, 실제 엔진)
+
+    엔진 우선순위
+      1) rubberband  — pyrubberband + rubberband-cli. 포먼트·템포 유지, 스튜디오급
+      2) pedalboard  — 순수 파이썬 폴백 (품질·속도 모두 열세)
+      3) none        — 둘 다 없으면 원본을 그대로 돌려주고 ok=False
+    """
     if abs(semitones) < 1e-6:
-        return x, True
+        return x, True, "none"
+
+    if _rubberband_ready():
+        shifted = _rubberband_pitch_shift(x, sr, semitones)
+        if shifted is not None:
+            return shifted, True, "rubberband"
+
     try:
         from pedalboard import PitchShift  # type: ignore
 
         board = PitchShift(semitones=float(semitones))
-        return np.asarray(board(x, sr), dtype=np.float32), True
+        y = np.asarray(board(x, sr), dtype=np.float32)
+        if y.shape == x.shape:
+            return y, True, "pedalboard"
+        n = x.shape[-1]
+        y = y[..., :n] if y.shape[-1] > n else np.pad(y, ((0, 0), (0, n - y.shape[-1])))
+        return np.ascontiguousarray(y, dtype=np.float32), True, "pedalboard"
     except Exception:
-        return x, False
+        return x, False, "none"
 
 
 def noise_gate(x: np.ndarray, sr: int, strength: str = "weak") -> np.ndarray:

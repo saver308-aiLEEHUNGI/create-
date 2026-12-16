@@ -11,7 +11,7 @@ K-AI MUSIC · GPU 음향 워커 (FastAPI)
     "job_id": "uuid",
     "mode": "simple | quick_pro | master_pro",
     "inputs": [{"url": "...", "kind": "master|vocal|instrumental"}],
-    "params": {...},
+    "params": {..., "reference_url": "...", "match_strength": 0.0~1.0},
     "output": {"sample_rate": 48000, "bit_depth": 24, "result_key": "...", "upload_url": "..."},
     "callback_url": "https://.../api/studio/process/callback"
   }
@@ -41,6 +41,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from analysis import analyze_file
+from dsp import available_pitch_engine
 from pipeline import render, verify_output
 
 APP_VERSION = "0.1.0"
@@ -108,6 +109,9 @@ class RenderParams(BaseModel):
     quick_pro: QuickPro | None = None
     add_instruments: list[str] = Field(default_factory=list)
     phase_mode: Literal["linear", "analog"] = "linear"
+    # 레퍼런스 곡 자동 매칭 (선택)
+    reference_url: str | None = None  # 기준곡 WAV/FLAC presigned R2 GET URL
+    match_strength: float = Field(default=0.0, ge=0.0, le=1.0)  # 0 = 끔, 1 = 기준곡에 최대한 맞춤
 
 
 class OutputSpec(BaseModel):
@@ -221,10 +225,16 @@ def run_job(req: ProcessRequest) -> None:
         if "master" not in paths and "vocal" in paths:
             paths["master"] = paths["vocal"]
 
+        # 레퍼런스 기준곡 (선택) — match_strength 가 0보다 클 때만 내려받는다
+        reference_path: str | None = None
+        if req.params.reference_url and float(req.params.match_strength) > 0:
+            reference_path = os.path.join(workdir, "reference.wav")
+            download(req.params.reference_url, reference_path)
+
         def progress(pct: int) -> None:
             post_callback(req.callback_url, {"job_id": req.job_id, "status": "running", "progress": pct})
 
-        result = render(req.model_dump(), paths, workdir, progress=progress)
+        result = render(req.model_dump(), paths, workdir, progress=progress, reference_path=reference_path)
         report = result.report
         report["verify"] = verify_output(result.path, float(req.params.target_lufs), float(req.params.true_peak_dbtp))
         report["elapsed_sec"] = round(time.time() - started, 1)
@@ -280,6 +290,8 @@ def health() -> dict[str, Any]:
         "version": APP_VERSION,
         "gpu": gpu,
         "separator": os.environ.get("STEM_SEPARATOR", "auto"),
+        "pitch_engine": available_pitch_engine(),
+        "reference_match": "kaim-refmatch-32band-v1",
         "run_sync": RUN_SYNC,
         "callback_signing": bool(CALLBACK_SECRET),
     }

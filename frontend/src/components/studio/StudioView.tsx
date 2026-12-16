@@ -47,6 +47,8 @@ export function StudioView() {
   const [vocalFile, setVocalFile] = useState<File | null>(null);
   const [instFile, setInstFile] = useState<File | null>(null);
   const [masterFile, setMasterFile] = useState<File | null>(null);
+  const [refFile, setRefFile] = useState<File | null>(null);
+  const [matchStrength, setMatchStrength] = useState(0);
 
   const [quick, setQuickState] = useState<QuickProParam>(DEFAULT_QUICK_PRO);
   const [mutes, setMutesState] = useState<QuickMutes>({ vocal: false, drum: false, bass: false, other: false });
@@ -128,8 +130,10 @@ export function StudioView() {
     return { key: init.key, demo: init.demo };
   }
 
-  function buildRequest(keys: { master?: UploadResult; vocal?: UploadResult; instrumental?: UploadResult }): StudioRequest {
+  function buildRequest(keys: { master?: UploadResult; vocal?: UploadResult; instrumental?: UploadResult; reference?: UploadResult }): StudioRequest {
     const base = defaultStudioRequest(mode);
+    const reference = keys.reference ? { key: keys.reference.key } : undefined;
+    const match = reference && matchStrength > 0 ? { reference, matchStrength: matchStrength / 100 } : {};
     const eqBands = DEFAULT_EQ_BANDS.map((b) => ({
       id: b.id,
       type: b.type,
@@ -147,6 +151,7 @@ export function StudioView() {
         outputMode,
         targets: { lufs: outputModeInfo(outputMode).targetLufs, truePeakDbtp: outputModeInfo(outputMode).truePeakDbtp },
         inputs: { master: keys.master ? { key: keys.master.key } : undefined },
+        ...match,
       };
     }
 
@@ -176,6 +181,7 @@ export function StudioView() {
         },
         stems: stemGains,
         quickPro: quick,
+        ...match,
       };
     }
 
@@ -195,6 +201,7 @@ export function StudioView() {
         exportFmt === "24_48"
           ? { bitDepth: 24, sampleRate: 48000, phaseMode: phase }
           : { bitDepth: 32, sampleRate: 96000, phaseMode: phase },
+      ...match,
     };
   }
 
@@ -224,11 +231,12 @@ export function StudioView() {
     setUploadPct(0);
     setJob(null);
     try {
-      const keys: { master?: UploadResult; vocal?: UploadResult; instrumental?: UploadResult } = {};
+      const keys: { master?: UploadResult; vocal?: UploadResult; instrumental?: UploadResult; reference?: UploadResult } = {};
       if (mode === "simple" && simpleFile) keys.master = await uploadFile(simpleFile);
       if (mode === "quick_pro" && vocalFile) keys.vocal = await uploadFile(vocalFile);
       if (mode === "quick_pro" && instFile) keys.instrumental = await uploadFile(instFile);
       if (mode === "master_pro" && masterFile) keys.master = await uploadFile(masterFile);
+      if (refFile && matchStrength > 0) keys.reference = await uploadFile(refFile);
 
       const payload = buildRequest(keys);
       const res = await apiFetch<{ jobId: string; status: StudioJob["status"]; demo: boolean; message?: string }>(
@@ -272,7 +280,15 @@ export function StudioView() {
     canceled: "취소",
   };
   const report = (job?.report ?? null) as
-    | { input?: { lufs?: number; true_peak_dbtp?: number }; output?: { lufs?: number; true_peak_dbtp?: number }; demo?: boolean }
+    | {
+        input?: { lufs?: number; true_peak_dbtp?: number };
+        output?: { lufs?: number; true_peak_dbtp?: number };
+        applied?: {
+          pitch_engine?: "rubberband" | "fallback" | "none";
+          reference_match?: { enabled?: boolean; tonal_distance_before_db?: number; tonal_distance_after_db?: number };
+        };
+        demo?: boolean;
+      }
     | null;
 
   return (
@@ -336,6 +352,47 @@ export function StudioView() {
             format={keyShiftLabel}
           />
         </div>
+      </Card>
+
+      <Card>
+        <SectionTitle title="🎯 레퍼런스 곡 매칭" right="선택 · 상업 1티어 음질" />
+        <p className="mt-1 text-[0.72rem] leading-relaxed text-muted">
+          좋아하는 상업 음반(WAV)을 올리면 그 곡의 32밴드 톤 발런스·음압·밀도를 측정해 내 곡을 그쪽으로 맞춥니다. 6밴드 EQ 뒤에서
+          제로 위상으로 적용되고, 최종 음압은 위에서 고른 목표 LUFS 를 그대로 따릅니다.
+        </p>
+        <div className="mt-2">
+          <FilePick
+            label="🎯 기준곡 WAV 선택 (선택)"
+            sub="톤 밸런스를 맞출 상업 음원 1곡"
+            file={refFile}
+            onPick={setRefFile}
+            disabled={disabled}
+          />
+        </div>
+        <div className="mt-2">
+          <SliderRow
+            label="매칭 강도"
+            hint="0% = 끔 · 100% = 기준곡에 최대한 맞춤"
+            value={matchStrength}
+            min={0}
+            max={100}
+            step={5}
+            defaultValue={0}
+            disabled={disabled}
+            onChange={setMatchStrength}
+            format={(v) => `${v}%`}
+          />
+        </div>
+        {matchStrength > 0 && !refFile ? (
+          <div className="mt-1">
+            <Alert tone="warn">기준곡 파일을 고르지 않으면 매칭 없이 진행됩니다.</Alert>
+          </div>
+        ) : null}
+        {matchStrength > 0 && refFile ? (
+          <p className="mt-1 text-[0.7rem] font-semibold text-primary">
+            ✅ {refFile.name} · 강도 {matchStrength}% 로 매칭합니다
+          </p>
+        ) : null}
       </Card>
 
       {tab === "simple" ? (
@@ -477,6 +534,18 @@ export function StudioView() {
                         </div>
                       </div>
                     </div>
+                  ) : null}
+
+                  {report?.applied?.reference_match?.enabled ? (
+                    <p className="text-[0.7rem] leading-relaxed text-muted">
+                      🎯 레퍼런스 매칭: 톤 차이 {report.applied.reference_match.tonal_distance_before_db ?? "-"}dB →{" "}
+                      <b className="text-primary">{report.applied.reference_match.tonal_distance_after_db ?? "-"}dB</b>
+                    </p>
+                  ) : null}
+                  {report?.applied?.pitch_engine && report.applied.pitch_engine !== "none" ? (
+                    <p className="text-[0.7rem] text-muted">
+                      🎵 키 조절 엔진: {report.applied.pitch_engine === "rubberband" ? "Rubberband (포먼트 보존)" : "폴백 엔진"}
+                    </p>
                   ) : null}
 
                   <div className="grid gap-1.5 sm:grid-cols-2">

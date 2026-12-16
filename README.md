@@ -46,11 +46,13 @@ projects/k-aimusic-web
 └── audio-engine/              ← GPU 워커 (Docker / RunPod / Modal)
     ├── main.py                ← FastAPI /process · /analyze · /health
     ├── pipeline.py            ← 3모드 믹싱·마스터링 체인
-    ├── dsp.py                 ← 6밴드 EQ·컴프·LUFS·트루피크 리미터·폭·리버브
+    ├── dsp.py                 ← 6밴드 EQ·컴프·LUFS·트루피크 리미터·폭·리버브·정밀 피치시프트
+    ├── reference_match.py     ← 레퍼런스 기준곡 32밴드 톤·RMS 매칭
     ├── separator.py           ← Demucs 6스템 / 밴드 스플릿 대체
     ├── instruments.py         ← AI 세션 악기 추가(절차적 신스)
     ├── analysis.py            ← 1차 AI 청음 점수화
-    ├── Dockerfile             ← CUDA 12.4 + Demucs 가중치 포함
+    ├── tests/                 ← pytest 검증(레퍼런스 매칭·피치 엔진·/process 계약)
+    ├── Dockerfile             ← CUDA 12.4 + Demucs 가중치 + rubberband-cli 포함
     └── modal_app.py           ← Modal 서버리스 GPU 배포
 ```
 
@@ -187,7 +189,8 @@ POST {AUDIO_ENGINE_URL}/process
   "params": { "genre","key_shift","output_mode","target_lufs","true_peak_dbtp",
               "eq_bands":[{type,freq,gain_db,q}], "multiband":{low,mid,high},
               "stems":[{name,gain_db,muted,pan}], "quick_pro":{...},
-              "add_instruments":["strings"], "phase_mode":"linear|analog" },
+              "add_instruments":["strings"], "phase_mode":"linear|analog",
+              "reference_url":"<R2 presigned GET, 선택>", "match_strength":0.0~1.0 },
   "output": {"sample_rate":48000,"bit_depth":24,"result_key":"masters/…","upload_url":"<presigned PUT>"},
   "callback_url": "https://k-aimusic.com/api/studio/process/callback"
 }
@@ -203,11 +206,41 @@ POST {AUDIO_ENGINE_URL}/process
 | `quick_pro` | 보컬(디에서·게이트·볼륨) + 반주(3kHz 카브·폭·저역/에어) → 보컬 제거(MR) 옵션(중앙 상쇄) → 컴프 → 리버브 |
 | `master_pro` | Demucs 6스템(또는 밴드 스플릿) → 스템 볼륨·패닝·제거 → AI 악기 레이어 → 6밴드 EQ → 3밴드 컴프 → 키 조절 → 위상 모드 → LUFS → 트루피크 리미터 → 24/48 또는 32f/96 |
 
-리포트에는 입력/출력의 LUFS·트루피크·크레스트, 적용된 파라미터, 분리 방식(`demucs-htdemucs-6s` / `band-split`), 검증 결과가 남습니다.
+공통 후처리 순서: 모드 체인 → 키 조절 → **레퍼런스 매칭(선택)** → 위상 모드 → 리샘플 → LUFS 정규화 → 트루피크 리미팅 → 페이드.
+
+리포트에는 입력/출력의 LUFS·트루피크·크레스트, 적용된 파라미터, 분리 방식(`demucs-htdemucs-6s` / `band-split`), `pitch_engine`(`rubberband` / `fallback`), `reference_match` 상세(밴드별 게인·톤 차이 before/after·RMS·크레스트), 검증 결과가 남습니다.
+
+### 5-6. 레퍼런스 곡 매칭 · 정밀 피치시프트
+
+**레퍼런스 매칭 (`reference_match.py`, 엔진 `kaim-refmatch-32band-v1`)**
+
+1. 기준곡 WAV 를 FFT 평균 스펙트럼(Welch PSD)으로 분석 → 32밴드(30Hz~16kHz 로그 간격) 커브 + LUFS·RMS·크레스트
+2. 같은 방법으로 현재 믹스와 비교 → 밴드별 차이를 `match_strength`(0~1) 만큼만 반영(밴드당 ±6dB 제한, 이웃 밴드 5점 스무딩, 평균 0dB)
+3. 선형 위상 FIR(`firwin2` + `fftconvolve`)로 적용 → 6밴드 EQ 뒤에 붙는 제로 위상 보정
+4. RMS 타깃 매칭(±6dB) + 기준곡이 더 밀도 높을 때만 가벼운 컴프레션으로 크레스트 팩터 보정
+5. 최종 음압은 사용자가 고른 `target_lufs` 가 결정(레퍼런스는 톤·밀도·구동 레벨만 맞춤)
+
+프런트: 스튜디오 화면의 **🎯 레퍼런스 곡 매칭** 카드에서 기준곡 WAV 선택 + 매칭 강도(0~100%) 슬라이더 → `POST /api/studio/process` 의 `reference.key` / `matchStrength` → R2 presigned GET URL 로 워커에 전달.
+
+**정밀 피치시프트 (`dsp.pitch_shift`, 키 조절 -3.0~+3.0 반키)**
+
+- 1순위 `rubberband` — `pyrubberband` + `rubberband-cli`(Dockerfile/Modal 이미지에 포함). 템포를 유지하며 피치만 옴기고, CLI 가 지원하면 `--formant`(포먼트 보존)·`--fine`(R3 엔진)까지 자동으로 붙인다.
+  · 옴션은 `rubberband -h` 출력을 보고 고른다: Ubuntu 22.04 기본 패키지는 2.0.0 이라 `--formant` 가 없어 `--precise` 만 넘긴다(포먼트 보존은 3.x 부터). 이미지에서 3.x 를 쓰고 싶으면 `rubberband-cli` 를 상위 배포판/직접 빌드로 교체하면 코드 수정 없이 자동 적용된다.
+- 2순위 `pedalboard` 폴백 — CLI 가 없는 환경(로컬 개발 등)
+- 리포트 `applied.pitch_engine` = `rubberband` | `fallback`(실제 엔진은 `pitch_engine_detail`), 키 조절이 없으면 `none`
+- `/health` 의 `pitch_engine` 으로 배포된 이미지가 어느 엔진을 쓰는지 즉시 확인 가능
+
+```bash
+cd audio-engine
+python -m pytest tests -q        # 레퍼런스 매칭 품질·피치 엔진 분기·/process 계약 검증
+```
+
 
 > **한계(의도적으로 표시함)**
 > - `demucs` 는 torch 가 필요합니다. torch 없는 환경에서는 밴드 스플릿 대체 모드로 동작하며 리포트 `separation` 에 `band-split` 으로 남습니다(악기 분리 아님).
 > - 4단계 엔진 v2.8의 CLAP/MERT 레퍼런스 유사도·전문가 역학습 모델은 아직 미포함입니다. `/analyze` 는 음향 지표 기반 점수(0~100)와 5단계 라벨을 반환하며, 같은 계약으로 모델을 추가할 수 있게 분리했습니다.
+> - 레퍼런스 매칭은 Matchering 패키지 대신 자체 32밴드 엔진을 씁니다. Matchering 은 자체 리미터·정규화로 우리 LUFS 체인과 충돌해, 기준곡은 톤·밀도·구동 레벨만 가져오고 최종 음압은 `target_lufs` 가 지키도록 했습니다.
+> - `rubberband-cli` 가 없는 환경(로컬 pip 설치 등)에서는 자동으로 `pedalboard` 로 폴백하며 리포트에 표시됩니다.
 > - AI 세션 악기는 절차적 신스(보강용, -22~-14dBFS)입니다. 샘플 기반 모델로 교체 가능.
 
 ---

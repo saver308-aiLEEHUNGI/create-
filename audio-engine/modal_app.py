@@ -16,7 +16,7 @@ app = modal.App("kaim-audio-engine")
 
 image = (
     modal.Image.from_registry("nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04", add_python="3.11")
-    .apt_install("ffmpeg", "libsndfile1", "curl")
+    .apt_install("ffmpeg", "libsndfile1", "curl", "rubberband-cli")
     .pip_install(
         "fastapi==0.115.6",
         "uvicorn[standard]==0.34.0",
@@ -27,6 +27,7 @@ image = (
         "soundfile==0.12.1",
         "pyloudnorm==0.1.1",
         "pedalboard==0.9.17",
+        "pyrubberband==0.4.0",
         "demucs==4.0.1",
         "torch==2.5.1",
         "torchaudio==2.5.1",

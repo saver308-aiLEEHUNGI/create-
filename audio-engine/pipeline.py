@@ -5,6 +5,11 @@ simple      : 완성 WAV 1개 → 장르·출력모드 프리셋 자동 적용
 quick_pro   : 보컬·반주 2스템 → 볼륨·3k 카브·디에서·폭·컴프·리버브·게이트
 master_pro  : 통짜 WAV → Demucs 6스템(또는 밴드 스플릿) → 6밴드 EQ → 멀티밴드 컴프
               → 악기 추가 → 키 조절 → LUFS → 트루피크 리미팅 → 24/48 · 32f/96 WAV
+
+모드 체인이 끝난 뒤 공통 후처리
+  1) 키 조절(dsp.pitch_shift) — rubberband 우선, pedalboard 폴백 → 리포트 pitch_engine
+  2) 레퍼런스 곡 매칭(reference_match.py) — 키 조절 뒤 톤·밀도를 32밴드/RMS 로 보정
+  3) 위상 모드 → 리샘플 → LUFS 노멀라이즈 → 트루피크 리미터 → 페이드
 """
 from __future__ import annotations
 
@@ -246,7 +251,13 @@ def _master_chain(x: np.ndarray, sr: int, params: dict, report: dict) -> np.ndar
     return x
 
 
-def render(request: dict[str, Any], input_paths: dict[str, str], workdir: str, progress: ProgressCb | None = None) -> RenderResult:
+def render(
+    request: dict[str, Any],
+    input_paths: dict[str, str],
+    workdir: str,
+    progress: ProgressCb | None = None,
+    reference_path: str | None = None,
+) -> RenderResult:
     params = request.get("params") or {}
     out_spec = request.get("output") or {}
     mode = request.get("mode", "simple")
@@ -288,10 +299,33 @@ def render(request: dict[str, Any], input_paths: dict[str, str], workdir: str, p
         x = _simple_chain(x, sr, params, report)
 
     step(55)
-    shifted, shift_ok = pitch_shift(x, sr, float(params.get("key_shift", 0.0)))
+    shifted, shift_ok, shift_engine = pitch_shift(x, sr, float(params.get("key_shift", 0.0)))
     x = shifted
-    report["applied"]["key_shift"] = float(params.get("key_shift", 0.0))
+    semitones = float(params.get("key_shift", 0.0))
+    report["applied"]["key_shift"] = semitones
     report["applied"]["key_shift_applied"] = shift_ok
+    # 계약: pitch_engine 은 "rubberband" | "fallback" (키 조절 없으면 "none")
+    report["applied"]["pitch_engine"] = (
+        "rubberband" if shift_engine == "rubberband" else ("none" if abs(semitones) < 1e-6 else "fallback")
+    )
+    report["applied"]["pitch_engine_detail"] = shift_engine
+
+    # 레퍼런스 곡 매칭 — 6-Band EQ/멀티밴드 뒤, LUFS 리미터 앞에서 톤·밀도를 맞춘다.
+    strength = float(params.get("match_strength", 0.0) or 0.0)
+    if reference_path and strength > 0:
+        step(62)
+        try:
+            from reference_match import analyze_reference, apply_reference_match
+
+            profile = analyze_reference(reference_path, target_sr=sr)
+            x, ref_report = apply_reference_match(x, sr, profile, strength)
+            report["applied"]["reference_match"] = ref_report
+        except Exception as exc:  # noqa: BLE001 — 레퍼런스 매칭 실패가 전체 렌더를 죽이지 않게
+            report["applied"]["reference_match"] = {
+                "enabled": False,
+                "strength": strength,
+                "error": f"{type(exc).__name__}: {exc}",
+            }
 
     step(70)
     if str(params.get("phase_mode")) == "analog":
@@ -359,6 +393,8 @@ def render(request: dict[str, Any], input_paths: dict[str, str], workdir: str, p
         "true_peak_dbtp": ceiling,
         "output_mode": params.get("output_mode"),
         "genre": params.get("genre"),
+        "match_strength": strength,
+        "reference_used": bool(reference_path and strength > 0),
     }
     step(100)
     return RenderResult(path=out_path, report=report)

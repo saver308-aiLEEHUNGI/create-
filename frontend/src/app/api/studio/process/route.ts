@@ -90,6 +90,10 @@ export async function POST(req: Request) {
       signedInputs.push({ kind: input.kind, url });
     }
 
+    // 레퍼런스 기준곡 (matchStrength > 0 일 때만 서명 URL 발급)
+    const matchStrength = request.matchStrength ?? 0;
+    const referenceUrl = request.reference?.key && matchStrength > 0 ? await presignGet(request.reference.key, 3600) : null;
+
     const resultKey = buildResultKey(session.user.id, jobId, request.output.bitDepth, request.output.sampleRate);
     const uploadUrl = await presignPut(resultKey, "audio/wav", 7200);
 
@@ -105,6 +109,10 @@ export async function POST(req: Request) {
       quickPro: request.quickPro ?? null,
       addInstruments: request.addInstruments,
       phaseMode: request.output.phaseMode,
+      referenceUrl,
+      matchStrength,
+      /** 감사 기록용 — 레퍼런스 기준곡 R2 키 (워커로는 URL 만 넘긴다) */
+      referenceKey: request.reference?.key ?? null,
     };
 
     const db = getServiceClient();
@@ -117,7 +125,7 @@ export async function POST(req: Request) {
         mode: request.mode,
         status: "queued",
         progress: 0,
-        params,
+        params: { ...params, referenceUrl: null }, // 서명 URL 은 DB 에 남기지 않는다
         input_keys: Object.fromEntries(inputs.map((i) => [i.kind, i.key])),
         target_lufs: targetLufs,
         true_peak_dbtp: truePeak,

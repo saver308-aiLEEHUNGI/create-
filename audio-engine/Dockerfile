@@ -8,6 +8,9 @@
 #
 #  · CUDA 12.4 + cuDNN 런타임 (PyTorch cu124 휠과 일치)
 #  · Demucs 가 첫 실행 시 htdemucs_6s 가중치를 내려받는다 → 이미지 빌드 단계에서 미리 받아 둔다
+#  · rubberband-cli + pyrubberband → 정밀 피치시프트 (미설치·실패 시 pedalboard 폴백)
+#    · Ubuntu 22.04 패키지는 2.0.0 → dsp._rubberband_flags() 가 --precise 만 넘김
+#      (3.x 를 넣으면 --formant/--fine 이 자동으로 추가되어 포먼트 보존까지 적용)
 # ============================================================================
 FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
 
@@ -21,6 +24,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update && apt-get install -y --no-install-recommends \
       python3.11 python3.11-venv python3-pip \
       ffmpeg libsndfile1 libgomp1 curl ca-certificates \
+      rubberband-cli \
     && rm -rf /var/lib/apt/lists/* \
     && ln -sf /usr/bin/python3.11 /usr/local/bin/python \
     && ln -sf /usr/bin/python3.11 /usr/local/bin/python3
@@ -38,6 +42,10 @@ COPY . .
 
 # 2) Demucs htdemucs_6s 가중치를 이미지에 포함 (콜드 스타트 단축)
 RUN python -c "from demucs.pretrained import get_model; get_model('htdemucs_6s'); print('demucs weights cached')"
+
+# 3) 정밀 피치시프트 엔진(Rubberband CLI + pyrubberband) 이 실제로 동작하는지 빌드 단계에서 확인
+RUN rubberband -h >/dev/null 2>&1; \
+    python -c "import shutil, pyrubberband; assert shutil.which('rubberband'); print('rubberband + pyrubberband ready')"
 
 ENV ENGINE_PORT=8000 \
     STEM_SEPARATOR=auto \

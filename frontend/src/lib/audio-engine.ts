@@ -35,6 +35,10 @@ export interface RenderParams {
   } | null;
   addInstruments: string[];
   phaseMode: "linear" | "analog";
+  /** 레퍼런스 기준곡 R2 presigned GET URL (선택) */
+  referenceUrl: string | null;
+  /** 레퍼런스 매칭 강도 0~1 (0 = 끔) */
+  matchStrength: number;
 }
 
 export interface RenderPayload {
@@ -82,6 +86,8 @@ function toWorkerBody(payload: RenderPayload) {
         : null,
       add_instruments: payload.params.addInstruments,
       phase_mode: payload.params.phaseMode,
+      reference_url: payload.params.referenceUrl,
+      match_strength: payload.params.matchStrength,
     },
     output: {
       sample_rate: payload.output.sampleRate,

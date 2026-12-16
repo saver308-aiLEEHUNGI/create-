@@ -189,6 +189,10 @@ export const studioRequestSchema = z
       vocal: inputFileSchema.optional(),
       instrumental: inputFileSchema.optional(),
     }),
+    /** 레퍼런스 기준곡(선택) — 이 곡의 톤 밸런스·음압을 타깃으로 매칭한다 */
+    reference: inputFileSchema.optional(),
+    /** 레퍼런스 매칭 강도 (0 = 끔, 1 = 최대). 0 이면 기준곡을 내려받지도 않는다 */
+    matchStrength: z.number().min(0).max(1).default(0),
     keyShift: keyShiftSchema.default(0),
     outputMode: z.enum(["natural", "stream", "loud", "video", "license"]).default("stream"),
     targets: z
@@ -265,6 +269,8 @@ export function defaultStudioRequest(mode: StudioMode): StudioRequest {
     mode,
     genre: "발라드",
     inputs: {},
+    reference: undefined,
+    matchStrength: 0,
     keyShift: 0,
     outputMode: "stream",
     targets: { lufs: out.targetLufs, truePeakDbtp: out.truePeakDbtp },

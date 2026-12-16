@@ -11,6 +11,10 @@ soundfile==0.12.1
 pyloudnorm==0.1.1
 pedalboard==0.9.17
 
+# 정밀 피치시프트 (Rubberband) — 런타임에 rubberband CLI(Dockerfile 의 rubberband-cli)가 필요하다.
+# CLI 가 없으면 dsp.pitch_shift 가 pedalboard 폴백으로 내려간다.
+pyrubberband==0.4.0
+
 # 스템 분리 (htdemucs_6s). torch/torchaudio 는 CUDA 빌드를 Dockerfile 에서 설치한다.
 demucs==4.0.1
 torch==2.5.1
