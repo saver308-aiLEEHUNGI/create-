@@ -1,9 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
-import { Alert, Card, Empty, SectionTitle, SliderRow, Spinner, Tag } from "@/components/ui";
+import { Alert, Card, Empty, Meter, SectionTitle, SliderRow, Spinner, Tag } from "@/components/ui";
 import { apiFetch, errorMessage } from "@/lib/client-api";
+import {
+  EXPERT_LISTEN_RULE_TEXT,
+  formatListenClock,
+  resolveExpertMinListenSeconds,
+} from "@/lib/expert-listen";
 import Link from "next/link";
 
 interface QueueItem {
@@ -16,6 +21,11 @@ interface QueueItem {
   artist?: string;
   audioUrl?: string | null;
   dueAt: string | null;
+  /** 곡 길이(초) */
+  durationSec?: number | null;
+  /** 곡 길이 80% 기준 최소 청취 시간(초) — 서버가 계산해 내려준다 */
+  minListenSeconds?: number | null;
+  listenRule?: string;
 }
 
 interface QueueResponse {
@@ -32,6 +42,13 @@ const CRITERIA = [
   { key: "market", label: "시장 적합성", hint: "매장·스트리밍 적합도" },
 ] as const;
 
+/** 화면 표시용 곡 길이 */
+function durationText(durationSec?: number | null): string {
+  if (!durationSec) return "길이 미상";
+  const t = Math.floor(durationSec);
+  return `${Math.floor(t / 60)}분 ${t % 60}초`;
+}
+
 export function ExpertView() {
   const { user, openLogin } = useSession();
   const [data, setData] = useState<QueueResponse | null>(null);
@@ -43,6 +60,11 @@ export function ExpertView() {
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  /** 실제 재생으로 누적된 청취 초 (음소거·구간 점프·탭 이탈 제외) */
+  const [listened, setListened] = useState(0);
+  const [listenMode, setListenMode] = useState<"real" | "sim">("real");
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const lastPosRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!user) {
@@ -55,20 +77,92 @@ export function ExpertView() {
       .finally(() => setLoading(false));
   }, [user]);
 
+  // 탭을 벗어난 시간은 청취 시간에서 제외한다
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) lastPosRef.current = null;
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
+  function pick(item: QueueItem) {
+    setSelected(item);
+    setListened(0);
+    setListenMode("real");
+    lastPosRef.current = null;
+    setMessage(null);
+    setError(null);
+  }
+
+  /** audio timeupdate: 실제 재생된 구간만 누적 (음소거·구간 점프·탭 이탈 제외) */
+  function handleTimeUpdate() {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const pos = audio.currentTime;
+    if (audio.paused || audio.muted) {
+      lastPosRef.current = pos;
+      return;
+    }
+    if (typeof document !== "undefined" && document.hidden) {
+      lastPosRef.current = null;
+      return;
+    }
+    const last = lastPosRef.current;
+    lastPosRef.current = pos;
+    if (last === null) return;
+    const delta = pos - last;
+    // 구간 점프(스킵)·역방향 이동·탐색은 누적하지 않는다
+    if (delta <= 0 || delta > 1.5) return;
+    setListened((v) => Math.round((v + delta) * 10) / 10);
+  }
+
+  const selectedMin = selected
+    ? (selected.minListenSeconds ?? resolveExpertMinListenSeconds(selected.durationSec ?? null))
+    : 0;
+  const selectedRule = selected ? (selected.listenRule ?? EXPERT_LISTEN_RULE_TEXT) : "";
+  const certified = Boolean(selected) && listened >= selectedMin;
+  const remaining = Math.max(0, Math.ceil(selectedMin - listened));
+  const isDemoAudio = Boolean(selected) && (data?.demo || !selected?.audioUrl);
+
+  function simulateListen() {
+    if (!selected) return;
+    setListenMode("sim");
+    setListened(selectedMin);
+    lastPosRef.current = null;
+  }
+
   const submit = async () => {
     if (!selected) return;
+    if (!certified) {
+      setError(`최소 ${selectedMin}초(${formatListenClock(selectedMin)}) 이상 실제 청취해야 제출할 수 있습니다. (현재 ${Math.floor(listened)}초)`);
+      return;
+    }
     setBusy(true);
     setError(null);
     setMessage(null);
     try {
-      const res = await apiFetch<{ ok: boolean; expertScore?: number }>("/api/expert/reviews", {
+      const audioDuration = audioRef.current?.duration;
+      const measured = Number.isFinite(audioDuration) && audioDuration ? Math.round(audioDuration as number) : undefined;
+      const res = await apiFetch<{ ok: boolean; expertScore?: number; minListenSeconds?: number }>("/api/expert/reviews", {
         method: "POST",
-        body: JSON.stringify({ songId: selected.songId, scores, recommendation, comment: comment || undefined }),
+        body: JSON.stringify({
+          songId: selected.songId,
+          scores,
+          recommendation,
+          comment: comment || undefined,
+          listenedSeconds: Math.round(listened),
+          durationSec: selected.durationSec ?? measured,
+        }),
       });
-      setMessage(`심사 제출 완료${res.expertScore ? ` · 환산 ${res.expertScore}점` : ""}. 3인이 모이면 등급이 확정됩니다.`);
+      setMessage(
+        `심사 제출 완료${res.expertScore ? ` · 환산 ${res.expertScore}점` : ""}. 최소 ${res.minListenSeconds ?? selectedMin}초 청취 인증(${selectedRule})이 함께 기록되었습니다. 3인이 모이면 등급이 확정됩니다.`,
+      );
       setData((prev) => (prev ? { ...prev, queue: prev.queue.filter((q) => q.songId !== selected.songId) } : prev));
       setSelected(null);
       setComment("");
+      setListened(0);
+      lastPosRef.current = null;
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -98,6 +192,10 @@ export function ExpertView() {
           AI 1·2차와 블라인드를 통과한 상위 5~10% 후보곡을 곡당 무작위 3인 교차 배정합니다. 항목별 1~10점 →
           믹스 30% · 음악성 30% · 독창성 20% · 시장성 20% 가중 합산으로 환산합니다.
         </p>
+        <div className="mt-2 rounded-[9px] border border-line bg-surface2 px-2.5 py-2 text-[0.72rem] leading-relaxed text-muted">
+          🎧 <b className="text-[var(--text)]">최소 청취 기준</b> — {EXPERT_LISTEN_RULE_TEXT}. 실제 재생된 시간만 인증되며 서버가
+          제출 시 검증합니다. (일반회원 블라인드 90초와 다른 전문가 기준)
+        </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
           <Link href="/room" className="btn-sub">
             내 방
@@ -132,7 +230,7 @@ export function ExpertView() {
               <button
                 key={item.songId}
                 type="button"
-                onClick={() => setSelected(item)}
+                onClick={() => pick(item)}
                 className={`rounded-[9px] border px-2.5 py-2 text-left ${
                   selected?.songId === item.songId ? "border-primary bg-primary-soft" : "border-line bg-surface"
                 }`}
@@ -146,6 +244,8 @@ export function ExpertView() {
                   <span>AI {item.aiScore ?? "-"}</span>
                   <span>블라인드 {item.blindScore ?? "-"}</span>
                   <span>상위 {item.topPct !== null ? `${item.topPct}%` : "-"}</span>
+                  <span>{durationText(item.durationSec)}</span>
+                  {item.minListenSeconds ? <span>최소 {item.minListenSeconds}초 청취</span> : null}
                 </div>
               </button>
             ))}
@@ -157,10 +257,52 @@ export function ExpertView() {
         <Card>
           <SectionTitle title={`✍️ 심사: ${selected.title}`} right="항목별 1~10점" />
           {selected.audioUrl ? (
-            <audio controls src={selected.audioUrl} className="mt-2 w-full" />
+            <audio
+              key={selected.songId}
+              ref={audioRef}
+              controls
+              src={selected.audioUrl}
+              className="mt-2 w-full"
+              onTimeUpdate={handleTimeUpdate}
+              onSeeked={() => {
+                lastPosRef.current = audioRef.current?.currentTime ?? null;
+              }}
+              onPause={() => {
+                lastPosRef.current = audioRef.current?.currentTime ?? null;
+              }}
+            />
           ) : (
-            <p className="mt-2 text-[0.72rem] text-muted">체험 모드에서는 원본 스트리밍 대신 채점 화면만 확인합니다.</p>
+            <p className="mt-2 text-[0.72rem] text-muted">
+              체험 모드에서는 원본 스트리밍 대신 아래 시뮬레이션으로 청취 인증 흐름을 확인합니다. (R2 연결 시 원본 WAV 서명 URL
+              재생)
+            </p>
           )}
+
+          <div className="mt-2 rounded-[10px] border border-line bg-surface2 p-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <b className="text-[0.78rem]">🎧 청취 인증 · {selectedRule}</b>
+              <span className="font-mono text-[0.72rem] font-bold">
+                {formatListenClock(listened)} / {formatListenClock(selectedMin)}
+              </span>
+            </div>
+            <div className="mt-1">
+              <Meter value={Math.min(100, (listened / Math.max(1, selectedMin)) * 100)} tone={certified ? "good" : "primary"} />
+            </div>
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-1.5 text-[0.68rem] text-muted">
+              <span>
+                {certified
+                  ? `✅ 최소 청취 인증 완료 (${selectedMin}초 · ${selectedRule})`
+                  : `${remaining}초 남음 · 곡 길이 ${durationText(selected.durationSec)}`}
+              </span>
+              <span>{listenMode === "sim" ? "시뮬레이션(체험)" : "실제 타이머 · 음소거·구간 점프·탭 이탈 제외"}</span>
+            </div>
+            {isDemoAudio ? (
+              <button type="button" className="btn-sub mt-1.5 w-full py-1.5 text-[0.72rem]" onClick={simulateListen} disabled={certified}>
+                🧪 체험: 청취 인증 시뮬레이션 (실제 서비스는 {selectedMin}초 실제 재생 필요)
+              </button>
+            ) : null}
+          </div>
+
           <div className="mt-2 flex flex-col gap-2.5">
             {CRITERIA.map((c) => (
               <SliderRow
@@ -192,8 +334,12 @@ export function ExpertView() {
               maxLength={2000}
             />
             <div className="flex gap-1.5">
-              <button type="button" className="btn flex-1" disabled={busy} onClick={() => void submit()}>
-                {busy ? "제출 중…" : "심사 제출"}
+              <button type="button" className="btn flex-1" disabled={busy || !certified} onClick={() => void submit()}>
+                {busy
+                  ? "제출 중…"
+                  : certified
+                    ? `심사 제출 (${selectedMin}초 청취 인증)`
+                    : `최소 청취 ${remaining}초 남음 (${formatListenClock(listened)} / ${formatListenClock(selectedMin)})`}
               </button>
               <button type="button" className="btn-sub" onClick={() => setSelected(null)}>
                 취소

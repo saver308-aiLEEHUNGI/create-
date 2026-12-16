@@ -3,7 +3,7 @@
 `k-aimusic.com` / `koreaaimusic.com` 을 실제로 운영하기 위한 초기 코드베이스입니다.
 프로토타입(`mini-apps/kaim-prototype`)의 화면·기능 구조를 Next.js + Supabase + Cloudflare R2 + GPU 워커 3계층으로 옮겼습니다.
 
-- 홈 · 공정차트(일반 50·30 / 전문가 30·20 / 300위 확장) · AI 스튜디오(일반용 원클릭 · 빠른 전문가 2스템 · 최고의 마스터링 6스템) · 블라인드 심사(90초·4항목) · 내 방(5단계 심사) · 매장 BGM · 전문가 콘솔 · 관리자 결산
+- 홈 · 공정차트(일반 50·30 / 전문가 30·20 / 300위 확장) · AI 스튜디오(일반용 원클릭 · 빠른 전문가 2스템 · 최고의 마스터링 6스템) · 블라인드 심사(90초·4항목) · 내 방(5단계 심사) · 매장 BGM · 전문가 콘솔(곡 길이 80% 청취 인증) · 관리자 결산
 - 모바일 하단 탭 + PC 사이드바 반응형 (프로토타입의 `max-width 780px` 한계를 넘어 전 기기 대응)
 - 실제 WAV 검증(16/24-bit · 44.1/48kHz · 150MB · 곡 길이), R2 presigned 업로드, GPU 작업 큐·콜백 서명, 5단계 상태 전이, 3.3% 원천징수 정산 스키마, RLS
 
@@ -101,7 +101,7 @@ npm run dev                        # http://localhost:3000
 | `songs` | `wav_key`(R2), `youtube_url`, `stage` 1~5, `ai_score`, `blind_score`, `top_pct`, `expert_score`, `final_grade`, `chart_score` |
 | `studio_jobs` | `mode`(simple/quick_pro/master_pro), `params` JSONB(EQ·LUFS·스템·악기·키·위상), `result_key`, `report` |
 | `blind_reviews` | 5인 · 90초(제약조건으로 강제) · 4항목 1~10점, 본인 곡 차단 트리거 |
-| `expert_reviews` | 3인 교차, 4항목 가중(믹스 30·음악성 30·독창성 20·시장성 20) → `weighted_score` 자동 계산 |
+| `expert_reviews` | 3인 교차, 4항목 가중(믹스 30·음악성 30·독창성 20·시장성 20) → `weighted_score` 자동 계산. **곡 길이 80% 최소 청취**(`listened_seconds` · `min_listen_seconds` · `listen_completed_at`) |
 | `point_ledger` | 블라인드 +100P(7일 검증 후 확정) · 3차 진출 +500P · PREMIUM +1,000P. `apply_point_ledger` 트리거가 잔액 반영 |
 | `settlement_ledger` | 매장 BGM·라이선스·Buyout·CM송·유튜브·마스터링. **3.3% 원천징수·순액 자동 컬럼** |
 | `store_subscriptions` / `store_play_logs` | 매장 요금제·재생 로그 |
@@ -276,7 +276,7 @@ python -m pytest tests -q        # 레퍼런스 매칭 품질·피치 엔진 분
 | PUT | `/api/songs/upload` | 업로드 완료 → WAV 헤더 검증 → 1차 AI 청음 |
 | POST | `/api/songs/[id]/advance` | 5단계 상태 전이(요건 미충족 시 409 + 필요 인원) |
 | GET/POST | `/api/blind/reviews` | 배정 곡 조회 / 90초·4항목 제출(+100P) |
-| GET/POST | `/api/expert/reviews` | 3차 배정 목록 / 심사 제출 |
+| GET/POST | `/api/expert/reviews` | 3차 배정 목록 / 심사 제출(**곡 길이 80% 최소 청취 검증**) |
 | GET | `/api/bgm/tracks` | 매장 플레이리스트(업종·시간대·장르) |
 | GET | `/api/admin/summary` | 결산·정산·심사 적체 |
 
@@ -289,7 +289,7 @@ python -m pytest tests -q        # 레퍼런스 매칭 품질·피치 엔진 분
 - **1단계** 1차 AI 청음: 70점 미만이면 `NEEDS_REWORK` 로 종결(재생성 권장), 70점 이상이면 2단계.
 - **2단계** 블라인드 5인 × 90초 × 4항목 → `blind_score = 평균(1~10) × 10`.
 - **3단계** 블라인드 점수 상위 10% 이내만 4단계, 아니면 `OPEN` 확정.
-- **4단계** 전문가 3인 가중 점수(0~100) → 5단계.
+- **4단계** 전문가 3인 가중 점수(0~100) → 5단계. 제출 전 **최소 청취** 검증: 기본 곡 길이 80%, 2분 미만 100% 완곡, 5분 이상은 50% 또는 최소 180초 중 큰 값(음소거·구간 점프·탭 이탈 제외). 계산은 `src/lib/expert-listen.ts` `calcExpertMinListenSeconds()` 한 곳에서 API와 콘솔이 함께 씁니다.
 - **5단계** 최종 = `0.2×AI + 0.3×블라인드 + 0.5×전문가` → 88점 이상 & 상위 3% 이내 = `PREMIUM`, 75점 이상 = `SELECTED`.
 - **차트 점수** = `0.20×AI + 0.35×블라인드 + 0.15×상위% + 0.30×전문가 + 재생 보너스(최대 5점)` (`supabase/schema.sql`·`src/lib/scoring.ts` 동일 가중치).
 - **포인트** 블라인드 +100P(7일 검증), 3차 진출 +500P, PREMIUM +1,000P.
@@ -311,6 +311,7 @@ python -m pytest tests -q        # 레퍼런스 매칭 품질·피치 엔진 분
 - 가입 트리거 → 프로필 9건 생성
 - 블라인드 5인 평균 **80.00점**, 전문가 3인 가중 **86.00점**, 상위 **50%**, 차트 **70.60점** 계산 확인
 - 90초 미만 제출 차단, 본인 곡 평가 차단, 20-bit 업로드 차단
+- 전문가 심사: 곡 길이 80% 최소 청취 미달 제출 차단(245초 곡 → 196초), `expert_reviews` 제약조건 동일
 - 3.3% 원천징수: 100,000원 → **3,300 / 96,700원**
 - 포인트: pending +100 → 잔액 0/대기 100 → 확정 후 100/0
 - 클라이언트가 `stage=5 / PREMIUM` 으로 INSERT → **stage 1 / draft / PENDING** 으로 강제

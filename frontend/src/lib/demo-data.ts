@@ -5,6 +5,7 @@
  */
 import type { ChartItem, SessionUser, Song } from "./types";
 import { computeChartScore } from "./scoring";
+import { calcExpertMinListenSeconds, expertListenRuleLabel } from "./expert-listen";
 
 export const DEMO_USER: SessionUser = {
   id: "11111111-1111-4111-8111-111111111111",
@@ -150,9 +151,21 @@ export const DEMO_BGM_TRACKS = DEMO_TRACKS.filter((t) => t.grade === "BGM" || t.
   audioUrl: null,
 }));
 
+const expertQueueItem = (base: {
+  songId: string;
+  title: string;
+  genre: string;
+  blindScore: number;
+  topPct: number;
+  aiScore: number;
+  durationSec: number;
+  dueAt: string;
+}) =>
+  ({ ...base, minListenSeconds: calcExpertMinListenSeconds(base.durationSec), listenRule: expertListenRuleLabel(base.durationSec) });
+
 export const DEMO_EXPERT_QUEUE = [
-  { songId: "a1000000-0000-4000-8000-000000000004", title: "새벽 두 시의 피아노", genre: "경음악·연주곡", blindScore: 88.1, topPct: 4.4, aiScore: 79, dueAt: "2026-12-18T15:00:00.000Z" },
-  { songId: "a1000000-0000-4000-8000-000000000007", title: "보통의 하루", genre: "발라드", blindScore: 81.6, topPct: 11.3, aiScore: 78, dueAt: "2026-12-18T15:00:00.000Z" },
+  expertQueueItem({ songId: "a1000000-0000-4000-8000-000000000004", title: "새벽 두 시의 피아노", genre: "경음악·연주곡", blindScore: 88.1, topPct: 4.4, aiScore: 79, durationSec: 226, dueAt: "2026-12-18T15:00:00.000Z" }),
+  expertQueueItem({ songId: "a1000000-0000-4000-8000-000000000007", title: "보통의 하루", genre: "발라드", blindScore: 81.6, topPct: 11.3, aiScore: 78, durationSec: 220, dueAt: "2026-12-18T15:00:00.000Z" }),
 ];
 
 export const DEMO_ADMIN_SUMMARY = {

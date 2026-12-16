@@ -8,7 +8,7 @@
 --   · songs            : WAV R2 경로 · 유튜브 링크 · 5단계 심사 상태 · 점수 · 최종 등급
 --   · studio_jobs      : 믹싱·마스터링 작업(simple/quick_pro/master_pro) + 파라미터 JSONB
 --   · blind_reviews    : 2차 회원 블라인드(90초 청취 · 4항목)
---   · expert_reviews   : 3차 전문가 심사(3인 교차 · 4항목 가중)
+--   · expert_reviews   : 3차 전문가 심사(3인 교차 · 4항목 가중 · 곡 길이 80% 최소 청취 인증)
 --   · point_ledger     : 큐레이터 포인트(7일 검증 후 확정)
 --   · settlement_ledger: 매장 BGM·라이선스 정산(개인 3.3% 원천징수)
 --
@@ -343,13 +343,50 @@ create table if not exists public.expert_reviews (
   recommendation public.expert_recommendation not null default 'SELECTED',
   comment text,
   status public.review_status not null default 'submitted',
+  /** 2026-12-16 최소 청취 인증: 실제 재생 누적 초 · 곡 길이 · 적용된 최소 기준(80%/100%/50%·3분) */
+  listened_seconds integer check (listened_seconds is null or listened_seconds between 0 and 3600),
+  duration_seconds numeric(7, 2),
+  min_listen_seconds integer,
+  listen_completed_at timestamptz,
   created_at timestamptz not null default now(),
   submitted_at timestamptz,
-  unique (song_id, expert_id)
+  unique (song_id, expert_id),
+  /** 제출된 심사는 최소 청취 기준을 채워야 한다 (기준 미상이면 API가 먼저 막는다) */
+  constraint expert_review_needs_min_listen check (
+    status <> 'submitted'
+    or listened_seconds is null
+    or min_listen_seconds is null
+    or listened_seconds >= min_listen_seconds
+  )
 );
 
 create index if not exists expert_reviews_song_idx on public.expert_reviews (song_id, status);
 create index if not exists expert_reviews_expert_idx on public.expert_reviews (expert_id, created_at desc);
+
+-- 2026-12-16 추가: 이미 만들어진 DB에도 최소 청취 컬럼·제약을 붙인다 (재실행 안전).
+alter table public.expert_reviews
+  add column if not exists listened_seconds integer
+    check (listened_seconds is null or listened_seconds between 0 and 3600),
+  add column if not exists duration_seconds numeric(7, 2),
+  add column if not exists min_listen_seconds integer,
+  add column if not exists listen_completed_at timestamptz;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.expert_reviews'::regclass
+      and conname = 'expert_review_needs_min_listen'
+  ) then
+    alter table public.expert_reviews
+      add constraint expert_review_needs_min_listen check (
+        status <> 'submitted'
+        or listened_seconds is null
+        or min_listen_seconds is null
+        or listened_seconds >= min_listen_seconds
+      );
+  end if;
+end $$;
 
 -- ---------------------------------------------------------- point_ledger ----
 create table if not exists public.point_ledger (
