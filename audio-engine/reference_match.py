@@ -268,16 +268,19 @@ def apply_reference_match(
 
     # 3) 밀도(크레스트 팩터) 매칭 — 기준곡이 더 밀도 높을 때만, 가볍게
     crest_ratio = 1.0
-    crest_before = lin_to_db(float(np.max(np.abs(y)))) - lin_to_db(float(np.sqrt(np.mean(np.square(y, dtype=np.float64)))))
+    peak_after_gain = float(np.max(np.abs(y))) if y.size else 0.0
+    crest_before = lin_to_db(peak_after_gain) - lin_to_db(float(np.sqrt(np.mean(np.square(y, dtype=np.float64)))))
     gap = crest_before - reference.crest_db - 1.0
     if gap > 0:
         crest_ratio = float(np.clip(1.0 + gap * 0.25 * strength, 1.0, MAX_CREST_RATIO))
         if crest_ratio > 1.02:
+            # 피크 상단 6dB 만 눌러 크레스트 팩터를 기준곡 쪽으로 당긴다
+            #  (RMS 게인 뒤 레벨에 관계없이 동작하도록 절대값이 아니라 현재 피크 대비로 잡는다)
             y = compress(
                 y,
                 sr,
                 ratio=crest_ratio,
-                threshold_db=rms_before + 6.0 + rms_gain_db,
+                threshold_db=lin_to_db(peak_after_gain) - 6.0,
                 attack_ms=8.0,
                 release_ms=140.0,
                 makeup=False,
@@ -302,15 +305,17 @@ def apply_reference_match(
             "rms": {
                 "reference_dbfs": round(reference.rms_dbfs, 2),
                 "before_dbfs": round(rms_before, 2),
-                "gain_db": round(rms_gain_db, 2),
-                "after_dbfs": round(rms_after, 2),
+                "trim_db": round(rms_gain_db, 2),
+                "after_trim_dbfs": round(rms_after, 2),
             },
-            "crest": {
-                "reference_db": round(reference.crest_db, 2),
-                "before_db": round(crest_before, 2),
+            "density": {
+                "reference_crest_db": round(reference.crest_db, 2),
+                "before_crest_db": round(crest_before, 2),
                 "ratio": round(crest_ratio, 2),
-                "after_db": round(crest_after, 2),
+                "after_crest_db": round(crest_after, 2),
             },
+            # 최종 음압은 target_lufs 가 결정한다. 기준곡 RMS/크레스트는 톤·밀도·프리 게인 기준점으로만 쓴다.
+            "absolute_loudness_from": "target_lufs",
         }
     )
     return y, report

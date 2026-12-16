@@ -94,7 +94,7 @@ def test_reference_match_pulls_tilt_toward_reference(audio_files, tmp_path):
     assert report["tonal_distance_after_db"] < report["tonal_distance_before_db"] * 0.5
     assert max(abs(g) for g in report["band_gains_db"]) <= reference_match.MAX_BAND_GAIN_DB + 1e-6
     # 레퍼런스 RMS(-14dBFS) 쪽으로 올라와야 한다
-    assert report["rms"]["after_dbfs"] > report["rms"]["before_dbfs"]
+    assert report["rms"]["after_trim_dbfs"] > report["rms"]["before_dbfs"]
 
 
 def test_reference_match_strength_scales_and_zero_is_noop(audio_files):
