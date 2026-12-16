@@ -1,0 +1,307 @@
+# K-AI MUSIC · 실제 웹 서비스 + AI 음향 GPU 워커
+
+`k-aimusic.com` / `koreaaimusic.com` 을 실제로 운영하기 위한 초기 코드베이스입니다.
+프로토타입(`mini-apps/kaim-prototype`)의 화면·기능 구조를 Next.js + Supabase + Cloudflare R2 + GPU 워커 3계층으로 옮겼습니다.
+
+- 홈 · 공정차트(일반 50·30 / 전문가 30·20 / 300위 확장) · AI 스튜디오(일반용 원클릭 · 빠른 전문가 2스템 · 최고의 마스터링 6스템) · 블라인드 심사(90초·4항목) · 내 방(5단계 심사) · 매장 BGM · 전문가 콘솔 · 관리자 결산
+- 모바일 하단 탭 + PC 사이드바 반응형 (프로토타입의 `max-width 780px` 한계를 넘어 전 기기 대응)
+- 실제 WAV 검증(16/24-bit · 44.1/48kHz · 150MB · 곡 길이), R2 presigned 업로드, GPU 작업 큐·콜백 서명, 5단계 상태 전이, 3.3% 원천징수 정산 스키마, RLS
+
+---
+
+## 1. 구성
+
+| 계층 | 기술 | 역할 |
+|---|---|---|
+| ① 웹·API·DB | Next.js 15 App Router + Supabase(Postgres) | 화면, 인증, 심사 상태 전이, 정산 원장, RLS |
+| ② 음원 저장·송출 | Cloudflare R2 (S3 호환) | 원본/마스터 WAV, presigned PUT·GET, 매장 스트리밍 |
+| ③ AI 음향 GPU | FastAPI + Demucs/PyTorch (RunPod·Modal·자체 GPU) | 6스템 분리, EQ·LUFS·트루피크 마스터링, 1차 AI 청음 |
+
+```
+projects/k-aimusic-web
+├── README.md                  ← 이 문서
+├── .env.example               ← 환경변수 전체 목록
+├── frontend/                  ← Next.js 앱 (Vercel 배포 단위)
+│   ├── src/app/
+│   │   ├── layout.tsx / page.tsx(홈)
+│   │   ├── chart · studio · blind · room · bgm · expert · admin  (7개 화면)
+│   │   └── api/
+│   │       ├── me/route.ts                     세션·플랜·쿼터
+│   │       ├── chart/route.ts                  공정차트(public/expert)
+│   │       ├── studio/upload/route.ts          스튜디오 입력 WAV presigned PUT
+│   │       ├── studio/process/route.ts         작업 생성 + GPU 큐 전송 + 상태 조회
+│   │       ├── studio/process/callback/route.ts  워커 콜백(HMAC 검증)
+│   │       ├── songs/route.ts                  내 곡 목록 + 5단계 진행
+│   │       ├── songs/upload/route.ts           업로드 개시/완료 + WAV 헤더 검증 + 1차 AI
+│   │       ├── songs/[id]/advance/route.ts     5단계 심사 상태 전이
+│   │       ├── blind/reviews/route.ts          블라인드 배정·제출(+100P)
+│   │       ├── expert/reviews/route.ts         3차 전문가 심사
+│   │       ├── bgm/tracks/route.ts             매장 플레이리스트
+│   │       ├── admin/summary/route.ts          일·주·월 결산
+│   │       └── demo-login/route.ts             체험 로그인(운영에서 403)
+│   ├── src/components/        ← 화면 컴포넌트 (StudioView, RoomView, …)
+│   └── src/lib/               ← 도메인 로직 (plans, scoring, review-pipeline, wav, r2, …)
+├── supabase/
+│   └── schema.sql             ← 테이블·뷰·함수·트리거·RLS 전체 (재실행 안전)
+└── audio-engine/              ← GPU 워커 (Docker / RunPod / Modal)
+    ├── main.py                ← FastAPI /process · /analyze · /health
+    ├── pipeline.py            ← 3모드 믹싱·마스터링 체인
+    ├── dsp.py                 ← 6밴드 EQ·컴프·LUFS·트루피크 리미터·폭·리버브
+    ├── separator.py           ← Demucs 6스템 / 밴드 스플릿 대체
+    ├── instruments.py         ← AI 세션 악기 추가(절차적 신스)
+    ├── analysis.py            ← 1차 AI 청음 점수화
+    ├── Dockerfile             ← CUDA 12.4 + Demucs 가중치 포함
+    └── modal_app.py           ← Modal 서버리스 GPU 배포
+```
+
+---
+
+## 2. 빠른 시작 (체험 모드)
+
+Node 20+ / npm 필요.
+
+```bash
+cd frontend
+npm install
+cp ../.env.example .env.local     # 값을 채우지 않아도 체험 모드로 실행됩니다
+npm run dev                        # http://localhost:3000
+```
+
+`KAIM_DEMO_MODE` 가 켜져 있고 Supabase 가 설정되지 않으면:
+
+- 홈·차트·매장 BGM은 샘플 데이터로 바로 보입니다.
+- **로그인 → 체험 모드로 둘러보기** 를 누르면 스튜디오·내 방·블라인드·전문가·관리자 화면이 열립니다.
+- 스튜디오는 GPU 없이 대기열→처리→완료 상태를 시뮬레이션하고, 내 방의 [다음 심사 단계 진행]은 5단계를 차례로 밟습니다(쿠키에 진행 저장).
+- 실제 파일 업로드·렌더·정산은 일어나지 않습니다.
+
+운영 배포에서는 `KAIM_DEMO_MODE=0` 으로 두세요. 샘플 데이터가 어떤 경로로도 나가지 않습니다.
+
+---
+
+## 3. Supabase 설정
+
+1. Supabase 프로젝트 생성(서울 리전 권장) → `supabase/schema.sql` 전체를 SQL Editor 에서 실행.
+   - 재실행해도 안전합니다(모든 객체 `if not exists` / `drop … if exists`).
+   - `auth.users` 가입 시 `public.users` 프로필이 자동 생성되는 트리거가 포함됩니다.
+2. Authentication → Providers → Email 활성화. (필요 시 Confirm email 해제)
+3. 가입 후 관리자 지정:
+   ```sql
+   update public.users set role = 'admin', plan = 'gold' where email = 'saver308@gmail.com';
+   ```
+4. `.env.local` 에 URL·anon key·service role key 입력.
+
+### 스키마 요약
+
+| 테이블 | 핵심 |
+|---|---|
+| `users` | `plan`(free/general/silver/gold/store_basic/store_pro), `role`(member/expert/store_owner/admin), `points`, `pending_points`, `trust_declared_at` |
+| `rights_declarations` | 문답형 권리 서약 **이력** — 유료 AI 플랜, 창작 기여 범위, 기발매/Content ID, 4개 신탁단체 미신탁, 허위 기재 책임 동의 |
+| `songs` | `wav_key`(R2), `youtube_url`, `stage` 1~5, `ai_score`, `blind_score`, `top_pct`, `expert_score`, `final_grade`, `chart_score` |
+| `studio_jobs` | `mode`(simple/quick_pro/master_pro), `params` JSONB(EQ·LUFS·스템·악기·키·위상), `result_key`, `report` |
+| `blind_reviews` | 5인 · 90초(제약조건으로 강제) · 4항목 1~10점, 본인 곡 차단 트리거 |
+| `expert_reviews` | 3인 교차, 4항목 가중(믹스 30·음악성 30·독창성 20·시장성 20) → `weighted_score` 자동 계산 |
+| `point_ledger` | 블라인드 +100P(7일 검증 후 확정) · 3차 진출 +500P · PREMIUM +1,000P. `apply_point_ledger` 트리거가 잔액 반영 |
+| `settlement_ledger` | 매장 BGM·라이선스·Buyout·CM송·유튜브·마스터링. **3.3% 원천징수·순액 자동 컬럼** |
+| `store_subscriptions` / `store_play_logs` | 매장 요금제·재생 로그 |
+| 뷰 | `v_chart_public`(50·30) · `v_chart_expert`(30·20) · `v_monthly_uploads` · `v_admin_settlement_summary` |
+
+### RLS·보안 포인트
+
+- 곡은 **공개된 완료곡**(`status='completed'` + `published_at` + SELECTED/PREMIUM/BGM) 또는 본인 곡만 조회됩니다.
+- `songs`·`users` 는 컬럼 단위 UPDATE 권한만 부여 — 클라이언트가 `stage`·`ai_score`·`final_grade`·`points` 를 조작할 수 없습니다. (`sanitize_song_write` 트리거가 2차 방어)
+- 블라인드 평가는 **평가자 본인 것만** 조회 가능. 곡 창작자는 `my_song_blind_summary()` 로 인원·평균만 확인합니다(개별 점수 비공개).
+- 정산·포인트 원장은 읽기만 가능하며 기록은 서버(service_role) 전용입니다.
+
+---
+
+## 4. Cloudflare R2 설정
+
+1. R2 → 버킷 생성: `kaim-audio`
+2. API Token(Object Read & Write) 생성 → `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_ACCOUNT_ID`
+3. **CORS** — 브라우저가 presigned PUT/GET 을 직접 호출하므로 필수:
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://k-aimusic.com", "https://koreaaimusic.com", "http://localhost:3000"],
+    "AllowedMethods": ["GET", "PUT", "HEAD"],
+    "AllowedHeaders": ["content-type", "range"],
+    "ExposeHeaders": ["etag", "content-length"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+4. (선택) `R2_PUBLIC_BASE_URL` 에 커스텀 도메인을 붙이면 매장 BGM 재생이 서명 URL 없이 가능합니다.
+5. 오브젝트 키 규칙: `songs/{userId}/{yyyyMM}/{uuid}-{name}.wav`, `studio/{userId}/{mode}/{uuid}.wav`, `masters/{userId}/{jobId}-24bit-48k.wav`
+
+---
+
+## 5. GPU 음향 워커
+
+### 5-1. Docker (자체 GPU 서버)
+
+```bash
+cd audio-engine
+docker build -t kaim-audio-engine:0.1.0 .
+docker run --gpus all -p 8000:8000 \
+  -e ENGINE_API_KEY=... \
+  -e WORKER_CALLBACK_SECRET=... \
+  -e STEM_SEPARATOR=auto \
+  kaim-audio-engine:0.1.0
+```
+
+이미지에 `htdemucs_6s` 가중치가 포함되어 콜드 스타트가 짧습니다(CUDA 12.4 + cuDNN).
+
+### 5-2. RunPod Serverless
+
+1. Template: 위 Docker 이미지, Container Disk 40GB 이상, GPU A10G/L4(16GB) 권장
+2. Endpoint 생성 → Max Workers 2, Idle Timeout 5s, **Execution Timeout 900s**, Container Concurrency 1
+3. 환경변수: `ENGINE_API_KEY`, `WORKER_CALLBACK_SECRET`, `STEM_SEPARATOR=auto`
+4. `.env.local`:
+   ```
+   AUDIO_ENGINE_PROVIDER=runpod
+   AUDIO_ENGINE_URL=https://api.runpod.ai/v2/${RUNPOD_ENDPOINT_ID}
+   RUNPOD_ENDPOINT_ID=...
+   AUDIO_ENGINE_API_KEY=...
+   ```
+   Next.js 는 `/run` 으로 `{input:{...}}` 를 보내고 `id` 를 작업 키로 저장합니다.
+
+### 5-3. Modal
+
+```bash
+pip install modal
+modal secret create kaim-audio ENGINE_API_KEY=... WORKER_CALLBACK_SECRET=...
+modal deploy audio-engine/modal_app.py
+```
+
+→ `AUDIO_ENGINE_PROVIDER=modal`, `AUDIO_ENGINE_URL=https://<workspace>--kaim-audio-engine.modal.run`
+
+### 5-4. 호출 계약
+
+```
+POST {AUDIO_ENGINE_URL}/process
+{
+  "job_id": "...", "mode": "simple|quick_pro|master_pro",
+  "inputs": [{"url":"<R2 presigned GET>","kind":"master|vocal|instrumental"}],
+  "params": { "genre","key_shift","output_mode","target_lufs","true_peak_dbtp",
+              "eq_bands":[{type,freq,gain_db,q}], "multiband":{low,mid,high},
+              "stems":[{name,gain_db,muted,pan}], "quick_pro":{...},
+              "add_instruments":["strings"], "phase_mode":"linear|analog" },
+  "output": {"sample_rate":48000,"bit_depth":24,"result_key":"masters/…","upload_url":"<presigned PUT>"},
+  "callback_url": "https://k-aimusic.com/api/studio/process/callback"
+}
+```
+
+워커는 진행률·완료를 콜백으로 POST 하고, 본문 원문에 `WORKER_CALLBACK_SECRET` 로 **HMAC-SHA256**(`x-kaim-signature`) 서명을 붙입니다. Next.js 가 서명을 검증한 뒤 `studio_jobs` 를 갱신합니다.
+
+### 5-5. 처리 내용
+
+| 모드 | 체인 |
+|---|---|
+| `simple` | 장르 프리셋 EQ(저역·존재감·디에서·에어) → 출력모드 틸트 → 컴프 → 키 조절 → LUFS 정규화 → 트루피크 리미팅 |
+| `quick_pro` | 보컬(디에서·게이트·볼륨) + 반주(3kHz 카브·폭·저역/에어) → 보컬 제거(MR) 옵션(중앙 상쇄) → 컴프 → 리버브 |
+| `master_pro` | Demucs 6스템(또는 밴드 스플릿) → 스템 볼륨·패닝·제거 → AI 악기 레이어 → 6밴드 EQ → 3밴드 컴프 → 키 조절 → 위상 모드 → LUFS → 트루피크 리미터 → 24/48 또는 32f/96 |
+
+리포트에는 입력/출력의 LUFS·트루피크·크레스트, 적용된 파라미터, 분리 방식(`demucs-htdemucs-6s` / `band-split`), 검증 결과가 남습니다.
+
+> **한계(의도적으로 표시함)**
+> - `demucs` 는 torch 가 필요합니다. torch 없는 환경에서는 밴드 스플릿 대체 모드로 동작하며 리포트 `separation` 에 `band-split` 으로 남습니다(악기 분리 아님).
+> - 4단계 엔진 v2.8의 CLAP/MERT 레퍼런스 유사도·전문가 역학습 모델은 아직 미포함입니다. `/analyze` 는 음향 지표 기반 점수(0~100)와 5단계 라벨을 반환하며, 같은 계약으로 모델을 추가할 수 있게 분리했습니다.
+> - AI 세션 악기는 절차적 신스(보강용, -22~-14dBFS)입니다. 샘플 기반 모델로 교체 가능.
+
+---
+
+## 6. 배포 순서 (Vercel)
+
+1. GitHub 저장소 push (`frontend` 를 Root Directory 로)
+2. Vercel 프로젝트 생성 → Framework: Next.js, Root: `frontend`
+3. 환경변수 등록 (`.env.example` 전체), `KAIM_DEMO_MODE=0`
+4. `NEXT_PUBLIC_SITE_URL=https://k-aimusic.com` — 워커 콜백 URL 의 기준이 됩니다.
+5. 도메인 연결: `k-aimusic.com`, `koreaaimusic.com` (Vercel DNS 또는 기존 DNS A/CNAME)
+6. Supabase Auth → URL Configuration 에 두 도메인 등록
+7. GPU 워커 기동 후 `.env.local` 의 `AUDIO_ENGINE_*` 채우고 재배포
+8. 실제 곡 1개로 E2E 확인: 업로드 → 1차 AI 점수 → 스튜디오 렌더 → 결과 WAV 다운로드 → 블라인드 5인 → (전문가 3인) → PREMIUM/SELECTED → 차트 노출
+
+`/api/studio/process` 는 `maxDuration = 60` 초입니다(작업 생성만 하고 렌더는 워커가 수행).
+
+---
+
+## 7. API 요약
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| GET | `/api/me` | 세션·플랜·포인트·이번 달 업로드 |
+| GET | `/api/chart?scope=public\|expert&genre=&period=&limit=` | 차트(랭킹은 DB 뷰) |
+| POST | `/api/studio/upload` | 입력 WAV presigned PUT 발급 |
+| POST | `/api/studio/process` | 렌더 작업 생성(권한·재처리 한도·무료 맛보기 확인) |
+| GET | `/api/studio/process?jobId=` | 큐 상태·진행률·결과 URL |
+| POST | `/api/studio/process/callback` | 워커 콜백(HMAC 서명 검증) |
+| GET | `/api/songs` | 내 곡 + 5단계 상태 |
+| GET | `/api/songs/upload` | 업로드 정책·쿼터 |
+| POST | `/api/songs/upload` | 업로드 개시(권리 서약 저장, draft 곡 생성) |
+| PUT | `/api/songs/upload` | 업로드 완료 → WAV 헤더 검증 → 1차 AI 청음 |
+| POST | `/api/songs/[id]/advance` | 5단계 상태 전이(요건 미충족 시 409 + 필요 인원) |
+| GET/POST | `/api/blind/reviews` | 배정 곡 조회 / 90초·4항목 제출(+100P) |
+| GET/POST | `/api/expert/reviews` | 3차 배정 목록 / 심사 제출 |
+| GET | `/api/bgm/tracks` | 매장 플레이리스트(업종·시간대·장르) |
+| GET | `/api/admin/summary` | 결산·정산·심사 적체 |
+
+모든 응답 오류는 `{ error: { code, message, details? } }` 형식입니다.
+
+---
+
+## 8. 심사·정산 규칙 (코드와 DB가 동일)
+
+- **1단계** 1차 AI 청음: 70점 미만이면 `NEEDS_REWORK` 로 종결(재생성 권장), 70점 이상이면 2단계.
+- **2단계** 블라인드 5인 × 90초 × 4항목 → `blind_score = 평균(1~10) × 10`.
+- **3단계** 블라인드 점수 상위 10% 이내만 4단계, 아니면 `OPEN` 확정.
+- **4단계** 전문가 3인 가중 점수(0~100) → 5단계.
+- **5단계** 최종 = `0.2×AI + 0.3×블라인드 + 0.5×전문가` → 88점 이상 & 상위 3% 이내 = `PREMIUM`, 75점 이상 = `SELECTED`.
+- **차트 점수** = `0.20×AI + 0.35×블라인드 + 0.15×상위% + 0.30×전문가 + 재생 보너스(최대 5점)` (`supabase/schema.sql`·`src/lib/scoring.ts` 동일 가중치).
+- **포인트** 블라인드 +100P(7일 검증), 3차 진출 +500P, PREMIUM +1,000P.
+- **정산** 개인 3.3% 원천징수, 최소 정산액 미달 시 이월, 익월 10일 지급.
+
+---
+
+## 9. 실제 검증 결과
+
+이 코드는 아래 항목을 실제로 실행해 확인했습니다.
+
+**프론트엔드 (Node 26 / Next 15.5)**
+- `npx tsc --noEmit` 통과
+- `npm run build` 성공 — 8개 화면 + 13개 API 라우트
+- 런타임 스모크: 8개 페이지 200 OK, 체험 로그인 → `/api/me`, 차트, 스튜디오 작업 생성·상태 조회(대기→처리→완료), 내 방 5단계 진행(2→3→4→5→PREMIUM), 블라인드 제출, 업로드 개시/완료, 매장 BGM, 관리자·전문가 API 응답 확인
+
+**SQL (PostgreSQL 19 기준 실행)**
+- `schema.sql` 전체 실행 성공, **재실행(멱등성) 성공**
+- 가입 트리거 → 프로필 9건 생성
+- 블라인드 5인 평균 **80.00점**, 전문가 3인 가중 **86.00점**, 상위 **50%**, 차트 **70.60점** 계산 확인
+- 90초 미만 제출 차단, 본인 곡 평가 차단, 20-bit 업로드 차단
+- 3.3% 원천징수: 100,000원 → **3,300 / 96,700원**
+- 포인트: pending +100 → 잔액 0/대기 100 → 확정 후 100/0
+- 클라이언트가 `stage=5 / PREMIUM` 으로 INSERT → **stage 1 / draft / PENDING** 으로 강제
+- RLS: 타인 미공개 곡 조회 차단, 공개곡만 노출, 차트 뷰 랭킹 확인
+
+**GPU 워커 (CPU 환경에서 실제 렌더)**
+- `simple`: 48kHz/24-bit 출력, **-14.74 LUFS / -1.0 dBTP** (목표 -14 / -1)
+- `quick_pro`: 보컬·반주 2스템, **키 +0.5 적용**, **-16.0 LUFS**
+- `master_pro`: **96kHz/32-bit float**, **-9.66 LUFS / -0.8 dBTP**, 스템 처리·악기 추가·아날로그 모드 리포트 기록
+- `/analyze`: 점수·라벨·세부 지표 반환
+- FastAPI 테스트 8건: `/health`, 인증 401, `/analyze`, `/process` 접수, 콜백 `running→succeeded`, **콜백 HMAC 서명 검증**, 리포트 포함, 스템 누락 422
+
+---
+
+## 10. 남은 일 (다음 단계)
+
+1. **실제 곡으로 튜닝** — 사용자의 Suno 곡 2~3개를 GPU 워커에 통과시켜 LUFS·EQ 프리셋을 귀에 맞게 조정 (지금 값은 장르 표준 기반)
+2. **결제 연동** — 토스페이먼츠/포트원 + 이지코리아 법인 계좌, 회비·매장 요금 정기결제, 원클릭 해지
+3. **법무 문서 게시** — 이용약관·개인정보처리방침·전문가 업무위탁계약서, 사업자 정보 푸터(통신판매업 신고)
+4. **4단계 엔진 v2.8 완성** — CLAP/MERT 레퍼런스 유사도, 구조 분석, 전문가 역학습 점수 결합
+5. **전문가·매장 콘솔 권한 흐름** — 전문가 3단계 채용 테스트, 주간 3진 아웃, 매장 확인서 발급(PDF)
+6. **도메인·DNS 연결** — 현재 두 도메인 모두 서버 미연결 상태
+7. **운영 모니터링** — RunPod 큐 적체, R2 비용, Vercel 함수 로그, 관리자 Cap 경보(15~20%)
+
+---
+
+문의: 이지코리아 주식회사 · K-AI MUSIC / 한국AI음악협회

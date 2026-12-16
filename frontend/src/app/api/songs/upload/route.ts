@@ -1,0 +1,378 @@
+import { z } from "zod";
+import { resolveSession } from "@/lib/auth";
+import { fail, json, readJson } from "@/lib/http";
+import { planOf } from "@/lib/plans";
+import { isDemoMode, isR2Configured } from "@/lib/env";
+import { getServiceClient } from "@/lib/supabase";
+import { buildSongKey, presignPut, readObjectPrefix } from "@/lib/r2";
+import { parseWavHeader, validateWavAgainstPolicy, WAV_POLICY } from "@/lib/wav";
+import { runFirstPassAnalysis } from "@/lib/song-service";
+import { GENRES, type Song } from "@/lib/types";
+import { DEMO_MY_SONGS } from "@/lib/demo-data";
+import { DEMO_UPLOAD_COOKIE, readDemoUploads, serializeDemoUploads } from "@/lib/demo-state";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+/* ------------------------------------------------------------------ */
+/* GET /api/songs/upload — 업로드 정책·이번 달 한도                     */
+/* ------------------------------------------------------------------ */
+
+export async function GET(req: Request) {
+  const session = await resolveSession(req);
+  if (!session) return fail(401, "unauthorized", "로그인이 필요합니다.");
+  const plan = planOf(session.user.plan);
+  return json({
+    policy: {
+      format: "WAV (PCM 16/24-bit · 44.1/48kHz)",
+      maxBytes: WAV_POLICY.maxBytes,
+      maxVocalSec: WAV_POLICY.maxVocalSec,
+      maxInstrumentalSec: WAV_POLICY.maxInstrumentalSec,
+      minSec: 20,
+      youtubeOnly: "영상 파일 업로드 없이 유튜브 링크만 등록",
+    },
+    quota: {
+      plan: plan.tier,
+      planLabel: plan.label,
+      used: session.user.uploadsThisMonth,
+      limit: plan.monthlyUploads,
+      remaining: Math.max(0, plan.monthlyUploads - session.user.uploadsThisMonth),
+      extraSlotPointCost: plan.extraUploadPointCost,
+    },
+    demo: session.demo,
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* POST /api/songs/upload — 업로드 개시(서명 URL 발급 + draft 곡 생성)   */
+/* ------------------------------------------------------------------ */
+
+const rightsSchema = z.object({
+  paidAiPlan: z.boolean(),
+  contributionScope: z.enum(["full_lyrics_melody", "partial_edit", "prompt_only"]),
+  releasedElsewhere: z.boolean(),
+  contentIdRegistered: z.boolean(),
+  noInfringement: z.literal(true),
+  noTrustContract: z.literal(true),
+  penaltyAgreed: z.literal(true),
+});
+
+const initSchema = z
+  .object({
+  title: z.string().trim().min(1).max(120),
+  genre: z.enum(GENRES),
+  artistName: z.string().trim().min(1).max(60).optional(),
+  /** 스튜디오에서 완성한 마스터를 그대로 심사 접수할 때 */
+  studioJobId: z.string().uuid().optional(),
+  filename: z.string().min(5).max(200).optional(),
+  fileSizeBytes: z.number().int().positive().max(WAV_POLICY.maxBytes).optional(),
+  youtubeUrl: z
+    .string()
+    .url()
+    .refine((u) => /^(https?:\/\/)?(www\.)?(youtube\.com|youtu\.be)\//i.test(u), "유튜브 주소만 입력할 수 있습니다.")
+    .optional(),
+  rights: rightsSchema,
+  })
+  .refine((v) => Boolean(v.studioJobId) || (Boolean(v.filename) && Boolean(v.fileSizeBytes)), {
+    message: "WAV 파일 정보 또는 스튜디오 작업 ID가 필요합니다.",
+    path: ["filename"],
+  });
+
+export async function POST(req: Request) {
+  const session = await resolveSession(req);
+  if (!session) return fail(401, "unauthorized", "로그인이 필요합니다.");
+
+  const parsed = await readJson(req, initSchema);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data;
+
+  const plan = planOf(session.user.plan);
+  if (session.user.uploadsThisMonth >= plan.monthlyUploads) {
+    return fail(429, "upload_quota_exceeded", `이번 달 업로드 한도(${plan.monthlyUploads}곡)를 모두 사용했습니다. 포인트 상점에서 +1곡(${plan.extraUploadPointCost}P)을 구매하거나 상위 요금제로 변경해 주세요.`, {
+      quota: { used: session.user.uploadsThisMonth, limit: plan.monthlyUploads },
+    });
+  }
+
+  if (session.demo || isDemoMode() || !isR2Configured()) {
+    return json(
+      {
+        songId: crypto.randomUUID(),
+        uploadUrl: null,
+        studio: Boolean(body.studioJobId),
+        key: `demo/songs/${Date.now()}.wav`,
+        method: "PUT",
+        contentType: "audio/wav",
+        expiresIn: 0,
+        demo: true,
+        message: "체험 모드: 실제 파일 업로드 없이 심사 파이프라인을 체험합니다.",
+      },
+      { status: 201 },
+    );
+  }
+
+  try {
+    const db = getServiceClient();
+
+    const { data: declaration, error: declError } = await db
+      .from("rights_declarations")
+      .insert({
+        user_id: session.user.id,
+        paid_ai_plan: body.rights.paidAiPlan,
+        contribution_scope: body.rights.contributionScope,
+        released_elsewhere: body.rights.releasedElsewhere,
+        content_id_registered: body.rights.contentIdRegistered,
+        no_infringement: body.rights.noInfringement,
+        no_trust_contract: body.rights.noTrustContract,
+        penalty_agreed_at: new Date().toISOString(),
+        policy_version: "2026-12-14",
+      })
+      .select("id")
+      .single();
+    if (declError) return fail(500, "rights_insert_failed", declError.message);
+
+    // 스튜디오 완성본을 그대로 접수하는 경우: R2 마스터 키를 곡 WAV 로 연결한다.
+    let key: string;
+    let fileSize: number | null;
+    let studioJobId: string | null = null;
+
+    if (body.studioJobId) {
+      const { data: job, error: jobError } = await db
+        .from("studio_jobs")
+        .select("id,status,result_key,result_bytes")
+        .eq("id", body.studioJobId)
+        .eq("user_id", session.user.id)
+        .maybeSingle();
+      if (jobError) return fail(500, "studio_job_query_failed", jobError.message);
+      if (!job || job.status !== "succeeded" || !job.result_key) {
+        return fail(409, "studio_job_not_ready", "완료된 스튜디오 작업만 심사 접수할 수 있습니다.");
+      }
+      key = String(job.result_key);
+      fileSize = job.result_bytes === null ? null : Number(job.result_bytes);
+      studioJobId = String(job.id);
+    } else {
+      key = buildSongKey(session.user.id, body.filename!);
+      fileSize = body.fileSizeBytes ?? null;
+    }
+
+    const { data: song, error: songError } = await db
+      .from("songs")
+      .insert({
+        user_id: session.user.id,
+        title: body.title,
+        artist_name: body.artistName ?? session.user.name,
+        genre: body.genre,
+        wav_key: key,
+        file_size_bytes: fileSize,
+        youtube_url: body.youtubeUrl ?? null,
+        status: studioJobId ? "uploaded" : "draft",
+        stage: 1,
+        studio_job_id: studioJobId,
+        rights_declaration_id: declaration?.id ?? null,
+      })
+      .select("id")
+      .single();
+    if (songError) return fail(500, "song_insert_failed", songError.message);
+    if (!song) return fail(500, "song_insert_failed", "곡 생성에 실패했습니다.");
+
+    // 스튜디오 완성본은 업로드 단계가 없으므로 곧바로 1차 AI 청음을 실행한다.
+    if (studioJobId) {
+      const { data: row } = await db.from("songs").select("*").eq("id", song.id).single();
+      if (!row) return fail(500, "song_query_failed", "곡을 불러오지 못했습니다.");
+      const header = await readObjectPrefix(key, 8192).catch(() => null);
+      const parsed = header ? parseWavHeader(header) : null;
+      if (parsed?.durationSec) {
+        await db.from("songs").update({ duration_sec: parsed.durationSec, sample_rate: parsed.sampleRate, bit_depth: parsed.bitDepth }).eq("id", song.id);
+      }
+      const songRow: Song = {
+        id: String(row.id),
+        title: String(row.title),
+        artist: String(row.artist_name ?? session.user.name),
+        genre: String(row.genre),
+        durationSec: parsed?.durationSec ?? null,
+        status: "ai_processing",
+        stage: 1,
+        aiScore: null,
+        blindScore: null,
+        blindCount: 0,
+        topPct: null,
+        expertScore: null,
+        expertCount: 0,
+        finalGrade: null,
+        chartScore: 0,
+        playCount: 0,
+        completeRate: null,
+        youtubeUrl: row.youtube_url ?? null,
+        wavKey: key,
+        pointsAwarded: 0,
+        rejectionReason: null,
+        createdAt: String(row.created_at),
+        updatedAt: String(row.updated_at),
+      };
+      const analysis = await runFirstPassAnalysis(songRow);
+      return json(
+        {
+          songId: song.id,
+          uploadUrl: null,
+          key,
+          complete: true,
+          studio: true,
+          analysis: { score: analysis.score, stageLabel: analysis.stageLabel, detail: analysis.detail, demo: analysis.demo },
+          demo: false,
+        },
+        { status: 201 },
+      );
+    }
+
+    const uploadUrl = await presignPut(key, "audio/wav", 900);
+    return json(
+      {
+        songId: song.id,
+        uploadUrl,
+        key,
+        method: "PUT",
+        contentType: "audio/wav",
+        expiresIn: 900,
+        demo: false,
+      },
+      { status: 201 },
+    );
+  } catch (err) {
+    return fail(500, "upload_init_failed", (err as Error).message);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* PUT /api/songs/upload — 업로드 완료 통보 + 실제 WAV 헤더 검증 + 1차 AI */
+/* ------------------------------------------------------------------ */
+
+const completeSchema = z.object({
+  songId: z.string().uuid(),
+  /** 체험 모드에서 곡 정보를 되살리기 위한 값(실제 모드에서는 DB 값 사용) */
+  title: z.string().trim().max(120).optional(),
+  genre: z.enum(GENRES).optional(),
+});
+
+export async function PUT(req: Request) {
+  const session = await resolveSession(req);
+  if (!session) return fail(401, "unauthorized", "로그인이 필요합니다.");
+
+  const parsed = await readJson(req, completeSchema);
+  if (!parsed.ok) return parsed.response;
+  const { songId } = parsed.data;
+
+  /* 체험 모드: 곡 한 건을 데모 점수로 즉시 2단계에 올린다 */
+  if (session.demo || isDemoMode()) {
+    const seed = demoAnalyzeScoreSeed(songId);
+    const demo: Song = {
+      ...DEMO_MY_SONGS[0],
+      id: songId,
+      title: parsed.data.title ?? DEMO_MY_SONGS[0].title,
+      genre: parsed.data.genre ?? DEMO_MY_SONGS[0].genre,
+      status: "in_review",
+      stage: 2,
+      aiScore: seed,
+      blindCount: 0,
+      blindScore: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const uploads = readDemoUploads(req);
+    const res = json({ song: demo, analysis: { score: seed, demo: true }, demo: true });
+    res.cookies.set(
+      DEMO_UPLOAD_COOKIE,
+      serializeDemoUploads([
+        { id: songId, title: demo.title, genre: demo.genre, aiScore: seed, createdAt: demo.createdAt },
+        ...uploads,
+      ]),
+      { httpOnly: false, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 7 },
+    );
+    return res;
+  }
+
+  try {
+    const db = getServiceClient();
+    const { data: row, error } = await db.from("songs").select("*").eq("id", songId).eq("user_id", session.user.id).maybeSingle();
+    if (error) return fail(500, "song_query_failed", error.message);
+    if (!row) return fail(404, "song_not_found", "곡을 찾을 수 없습니다.");
+    if (row.status !== "draft") return fail(409, "already_completed", "이미 업로드가 완료된 곡입니다.");
+
+    const fileSize = Number(row.file_size_bytes ?? 0);
+    if (fileSize > WAV_POLICY.maxBytes) return fail(422, "file_too_large", "150MB 이하 WAV만 업로드할 수 있습니다.");
+
+    let header;
+    try {
+      const prefix = await readObjectPrefix(String(row.wav_key), 8192);
+      header = parseWavHeader(prefix);
+    } catch {
+      return fail(422, "object_missing", "R2 에서 업로드된 파일을 찾지 못했습니다. 업로드를 다시 시도해 주세요.");
+    }
+
+    const check = validateWavAgainstPolicy(header, { fileSizeBytes: fileSize, genre: String(row.genre) });
+    if (!check.ok) {
+      await db.from("songs").update({ status: "rejected", rejection_reason: check.errors.join(" / ") }).eq("id", songId);
+      return fail(422, "invalid_wav", "업로드 규격을 확인해 주세요.", { errors: check.errors });
+    }
+
+    const { data: updated, error: updateError } = await db
+      .from("songs")
+      .update({
+        status: "ai_processing",
+        duration_sec: check.durationSec,
+        sample_rate: header.sampleRate,
+        bit_depth: header.bitDepth,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", songId)
+      .select("*")
+      .single();
+    if (updateError) return fail(500, "song_update_failed", updateError.message);
+
+    const song: Song = {
+      id: String(updated.id),
+      title: String(updated.title),
+      artist: String(updated.artist_name ?? session.user.name),
+      genre: String(updated.genre),
+      durationSec: updated.duration_sec === null ? null : Number(updated.duration_sec),
+      status: updated.status,
+      stage: Number(updated.stage ?? 1) as Song["stage"],
+      aiScore: null,
+      blindScore: null,
+      blindCount: 0,
+      topPct: null,
+      expertScore: null,
+      expertCount: 0,
+      finalGrade: null,
+      chartScore: 0,
+      playCount: 0,
+      completeRate: null,
+      youtubeUrl: updated.youtube_url ?? null,
+      wavKey: String(updated.wav_key),
+      pointsAwarded: 0,
+      rejectionReason: null,
+      createdAt: String(updated.created_at),
+      updatedAt: String(updated.updated_at),
+    };
+
+    const analysis = await runFirstPassAnalysis(song);
+    if (!analysis.ok) {
+      await db.from("songs").update({ status: "uploaded" }).eq("id", songId);
+      return fail(502, "analysis_failed", "1차 AI 청음에 실패했습니다. 잠시 후 [다시 분석]을 눌러 주세요.", { songId });
+    }
+
+    const { data: finalRow } = await db.from("songs").select("*").eq("id", songId).single();
+    return json({
+      song: finalRow ? finalRow : song,
+      analysis: { score: analysis.score, stageLabel: analysis.stageLabel, detail: analysis.detail, demo: analysis.demo },
+      demo: false,
+    });
+  } catch (err) {
+    return fail(500, "upload_complete_failed", (err as Error).message);
+  }
+}
+
+function demoAnalyzeScoreSeed(seed: string): number {
+  let h = 0;
+  for (let i = 0; i < seed.length; i += 1) h = (h * 31 + seed.charCodeAt(i)) % 100000;
+  return 74 + (h % 18);
+}

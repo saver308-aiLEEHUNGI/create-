@@ -1,0 +1,17 @@
+# GPU 워커 의존성 (Python 3.11 기준, Dockerfile 에서 torch 는 CUDA 인덱스로 먼저 설치)
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+httpx==0.28.1
+python-multipart==0.0.20
+
+numpy==1.26.4
+scipy==1.14.1
+soundfile==0.12.1
+pyloudnorm==0.1.1
+pedalboard==0.9.17
+
+# 스템 분리 (htdemucs_6s). torch/torchaudio 는 CUDA 빌드를 Dockerfile 에서 설치한다.
+demucs==4.0.1
+torch==2.5.1
+torchaudio==2.5.1

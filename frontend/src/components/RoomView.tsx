@@ -1,0 +1,499 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useSession } from "@/components/SessionProvider";
+import { Alert, Card, Empty, Meter, SectionTitle, Spinner, Tag } from "@/components/ui";
+import { apiFetch, errorMessage, putToSignedUrl } from "@/lib/client-api";
+import { planOf } from "@/lib/plans";
+import { GENRES, type Song, type StageStatus } from "@/lib/types";
+
+interface RoomSong {
+  song: Song;
+  stages: StageStatus[];
+}
+
+interface SongsResponse {
+  songs: RoomSong[];
+  demo: boolean;
+}
+
+interface StudioJobItem {
+  id: string;
+  mode: "simple" | "quick_pro" | "master_pro";
+  status: string;
+  targetLufs: number;
+  resultBytes: number | null;
+  createdAt: string;
+}
+
+const CONTRIBUTION = [
+  { id: "full_lyrics_melody", label: "가사·멜로디 대부분 직접 작성" },
+  { id: "partial_edit", label: "AI 초안을 직접 수정·편곡" },
+  { id: "prompt_only", label: "프롬프트 입력 중심" },
+];
+
+export function RoomView() {
+  const { user, demo, openLogin } = useSession();
+  const [data, setData] = useState<SongsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const [open, setOpen] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [title, setTitle] = useState("");
+  const [genre, setGenre] = useState<string>("발라드");
+  const [youtube, setYoutube] = useState("");
+  const [paidAiPlan, setPaidAiPlan] = useState(true);
+  const [contribution, setContribution] = useState("partial_edit");
+  const [releasedElsewhere, setReleasedElsewhere] = useState(false);
+  const [contentId, setContentId] = useState(false);
+  const [agreeRights, setAgreeRights] = useState(false);
+  const [agreeTrust, setAgreeTrust] = useState(false);
+  const [agreePenalty, setAgreePenalty] = useState(false);
+  const [jobs, setJobs] = useState<StudioJobItem[]>([]);
+  const [pickedJob, setPickedJob] = useState<StudioJobItem | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadPct, setUploadPct] = useState(0);
+  const [busySong, setBusySong] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiFetch<SongsResponse>("/api/songs");
+      setData(res);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user) void load();
+    else setLoading(false);
+  }, [user, load]);
+
+  const plan = user ? planOf(user.plan) : null;
+
+  const loadJobs = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ jobs: StudioJobItem[] }>("/api/studio/process");
+      setJobs((res.jobs ?? []).filter((j) => j.status === "succeeded").slice(0, 3));
+    } catch {
+      setJobs([]);
+    }
+  }, []);
+
+  const openForm = () => {
+    setOpen((v) => !v);
+    if (!open) void loadJobs();
+  };
+
+  async function upload() {
+    setError(null);
+    setMessage(null);
+    if (!file && !pickedJob) return setError("WAV 파일을 선택하거나 스튜디오 완료곡을 골라 주세요.");
+    if (!agreeRights || !agreeTrust || !agreePenalty) return setError("권리 서약 3개 항목에 모두 동의해야 업로드할 수 있습니다.");
+    setUploading(true);
+    setUploadPct(0);
+    try {
+      const init = await apiFetch<{
+        songId: string;
+        uploadUrl: string | null;
+        key: string;
+        demo: boolean;
+        complete?: boolean;
+        analysis?: { score: number | null; stageLabel: string | null };
+      }>("/api/songs/upload", {
+        method: "POST",
+        body: JSON.stringify({
+          title: title.trim() || file?.name.replace(/\.wav$/i, "") || "스튜디오 마스터",
+          genre,
+          studioJobId: pickedJob?.id,
+          filename: file?.name,
+          fileSizeBytes: file?.size,
+          youtubeUrl: youtube.trim() || undefined,
+          rights: {
+            paidAiPlan,
+            contributionScope: contribution,
+            releasedElsewhere,
+            contentIdRegistered: contentId,
+            noInfringement: true,
+            noTrustContract: true,
+            penaltyAgreed: true,
+          },
+        }),
+      });
+
+      if (init.complete) {
+        const score = init.analysis?.score ?? null;
+        setMessage(
+          score
+            ? `📤 스튜디오 완성곡을 그대로 접수했습니다 — 1차 AI 청음 ${score}점 (${init.analysis?.stageLabel ?? "판정"}).`
+            : "📤 스튜디오 완성곡을 그대로 접수했습니다.",
+        );
+        setFile(null);
+        setPickedJob(null);
+        setTitle("");
+        setYoutube("");
+        setAgreeRights(false);
+        setAgreeTrust(false);
+        setAgreePenalty(false);
+        setOpen(false);
+        await load();
+        return;
+      }
+
+      if (init.uploadUrl && file) {
+        await putToSignedUrl(init.uploadUrl, file, setUploadPct);
+      }
+
+      const done = await apiFetch<{ song: Song; analysis?: { score: number | null; stageLabel: string | null }; demo: boolean }>(
+        "/api/songs/upload",
+        { method: "PUT", body: JSON.stringify({ songId: init.songId, title: title.trim() || undefined, genre }) },
+      );
+      const score = done.analysis?.score;
+      setMessage(
+        score
+          ? `📤 업로드 완료 — 1차 AI 청음 ${score}점 (${done.analysis?.stageLabel ?? "판정"}). 곡 카드에서 다음 단계를 진행하세요.`
+          : "📤 업로드 완료. 1차 AI 청음 결과가 곧 반영됩니다.",
+      );
+      setFile(null);
+      setTitle("");
+      setYoutube("");
+      setAgreeRights(false);
+      setAgreeTrust(false);
+      setAgreePenalty(false);
+      setOpen(false);
+      await load();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setUploading(false);
+      setUploadPct(0);
+    }
+  }
+
+  async function advance(songId: string) {
+    setBusySong(songId);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await apiFetch<{ message: string; stages: StageStatus[]; song: Song }>(`/api/songs/${songId}/advance`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      setMessage(res.message);
+      await load();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusySong(null);
+    }
+  }
+
+  if (!user) {
+    return (
+      <Card>
+        <SectionTitle title="👤 내 방" />
+        <p className="mt-2 text-[0.82rem] leading-relaxed text-muted">
+          완성 WAV를 올리면 1차 AI 청음 → 2차 회원 블라인드 → 상위 % 판정 → 3차 전문가 → 등급 확정의 5단계 심사가
+          시작됩니다. 로그인하면 이번 달 업로드 한도와 진행 상황을 볼 수 있습니다.
+        </p>
+        <button type="button" className="btn mt-2" onClick={openLogin}>
+          로그인 / 체험 시작
+        </button>
+      </Card>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <Card>
+        <SectionTitle title="👤 내 방 · 곡 심사" right={demo ? "체험 모드" : plan?.label ?? ""} />
+        <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          <div className="kpi">
+            <b>
+              {user.uploadsThisMonth} / {user.uploadLimit}
+            </b>
+            <span>이번 달 업로드</span>
+          </div>
+          <div className="kpi">
+            <b>{user.retriesPerSong}회</b>
+            <span>곡당 재처리</span>
+          </div>
+          <div className="kpi">
+            <b>{user.points.toLocaleString()}P</b>
+            <span>사용 가능</span>
+          </div>
+          <div className="kpi">
+            <b>{user.pendingPoints.toLocaleString()}P</b>
+            <span>검증 대기</span>
+          </div>
+        </div>
+        <div className="mt-2">
+          <Meter value={user.uploadLimit ? (user.uploadsThisMonth / user.uploadLimit) * 100 : 0} />
+        </div>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          <button type="button" className="btn" onClick={openForm}>
+            {open ? "✕ 업로드 닫기" : "📤 완성곡 업로드 (1차 AI 판단 즉시 실행)"}
+          </button>
+          <Link href="/blind" className="btn-sub">
+            🎧 블라인드 평가 참여
+          </Link>
+          <Link href="/expert" className="btn-sub">
+            🎓 전문가 콘솔
+          </Link>
+          <Link href="/bgm" className="btn-sub">
+            ☕ 매장 BGM
+          </Link>
+          {user.role === "admin" ? (
+            <Link href="/admin" className="btn-sub">
+              🧾 관리자
+            </Link>
+          ) : null}
+        </div>
+      </Card>
+
+      {open ? (
+        <Card>
+          <SectionTitle title="📤 심사 업로드" right="무손실 WAV · 150MB 이하" />
+          <div className="mt-2 flex flex-col gap-2">
+            {jobs.length > 0 ? (
+              <div className="step-box flex flex-col gap-1.5">
+                <b className="text-[0.8rem]">🎛️ 최근 스튜디오 완료곡 바로 접수</b>
+                {jobs.map((job) => (
+                  <button
+                    key={job.id}
+                    type="button"
+                    onClick={() => setPickedJob(pickedJob?.id === job.id ? null : job)}
+                    className={`flex items-center justify-between gap-2 rounded-[8px] border px-2.5 py-1.5 text-left ${
+                      pickedJob?.id === job.id ? "border-primary bg-primary-soft" : "border-line bg-surface"
+                    }`}
+                  >
+                    <span className="text-[0.76rem] font-semibold">
+                      {job.mode === "master_pro" ? "마스터링 스튜디오" : job.mode === "quick_pro" ? "빠른 전문가 믹싱" : "원클릭 마스터링"} ·{" "}
+                      {job.targetLufs} LUFS
+                    </span>
+                    <span className="font-mono text-[0.68rem] text-muted">
+                      {new Date(job.createdAt).toLocaleDateString("ko-KR")} {pickedJob?.id === job.id ? "선택됨" : ""}
+                    </span>
+                  </button>
+                ))}
+                <span className="text-[0.68rem] text-muted">
+                  선택하면 파일 업로드 없이 그 마스터를 그대로 심사에 올립니다. (선택하지 않으면 아래 파일 선택 사용)
+                </span>
+              </div>
+            ) : null}
+
+            <label
+              className="flex cursor-pointer items-center justify-between rounded-[10px] px-3.5 py-2.5"
+              style={{ background: "#fef08a", border: "2px solid #eab308" }}
+            >
+              <span>
+                <span className="block text-[0.84rem] font-extrabold" style={{ color: "#713f12" }}>
+                  {file ? `✅ ${file.name}` : "📁 믹싱·마스터링 끝난 WAV 파일 선택"}
+                </span>
+                <span className="mt-0.5 block text-[0.7rem]" style={{ color: "#854d0e" }}>
+                  {file ? `${(file.size / 1024 / 1024).toFixed(1)}MB` : "저장해 둔 완성 WAV 파일을 고르거나 스튜디오 완료곡을 올리세요"}
+                </span>
+              </span>
+              <input
+                type="file"
+                accept="audio/wav,.wav"
+                className="hidden"
+                disabled={uploading}
+                onChange={(e) => {
+                  const picked = e.target.files?.[0] ?? null;
+                  setFile(picked);
+                  if (picked) setPickedJob(null);
+                  if (picked && !title) setTitle(picked.name.replace(/\.wav$/i, ""));
+                }}
+              />
+            </label>
+
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="flex flex-col gap-1 text-[0.78rem] font-semibold">
+                곡 제목
+                <input className="field" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="곡 제목 (파일 선택 시 자동 입력)" maxLength={120} />
+              </label>
+              <label className="flex flex-col gap-1 text-[0.78rem] font-semibold">
+                장르
+                <select className="field" value={genre} onChange={(e) => setGenre(e.target.value)}>
+                  {GENRES.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <label className="flex flex-col gap-1 text-[0.78rem] font-semibold">
+              유튜브 뮤비·홍보 링크 (선택)
+              <input className="field" type="url" value={youtube} onChange={(e) => setYoutube(e.target.value)} placeholder="https://www.youtube.com/watch?v=..." />
+            </label>
+
+            <div className="step-box flex flex-col gap-2 text-[0.76rem]">
+              <b>🔐 문답형 권리 서약 (필수)</b>
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                <label className="flex flex-col gap-1">
+                  유료 AI 플랜 사용 여부
+                  <select className="field" value={paidAiPlan ? "yes" : "no"} onChange={(e) => setPaidAiPlan(e.target.value === "yes")}>
+                    <option value="yes">유료 플랜 사용 (영수증 인증 대상)</option>
+                    <option value="no">무료 플랜</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1">
+                  본인 창작 기여 범위
+                  <select className="field" value={contribution} onChange={(e) => setContribution(e.target.value)}>
+                    {CONTRIBUTION.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1">
+                  타 플랫폼 기발매 여부
+                  <select className="field" value={releasedElsewhere ? "yes" : "no"} onChange={(e) => setReleasedElsewhere(e.target.value === "yes")}>
+                    <option value="no">미발매 신곡</option>
+                    <option value="yes">이미 발매 (미신탁이면 가능)</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1">
+                  유튜브 Content ID 등록
+                  <select className="field" value={contentId ? "yes" : "no"} onChange={(e) => setContentId(e.target.value === "yes")}>
+                    <option value="no">등록 안 됨</option>
+                    <option value="yes">등록됨 (매장 BGM만 가능)</option>
+                  </select>
+                </label>
+              </div>
+              <label className="flex items-start gap-1.5">
+                <input type="checkbox" checked={agreeRights} onChange={(e) => setAgreeRights(e.target.checked)} className="mt-0.5" />
+                <span>타인의 가사·멜로디·특정 가수 목소리를 무단 도용하지 않았습니다.</span>
+              </label>
+              <label className="flex items-start gap-1.5">
+                <input type="checkbox" checked={agreeTrust} onChange={(e) => setAgreeTrust(e.target.checked)} className="mt-0.5" />
+                <span>음저협·함저협·음실련·음산협 4개 단체 미신탁 · 타사 독점계약이 없는 곡입니다.</span>
+              </label>
+              <label className="flex items-start gap-1.5">
+                <input type="checkbox" checked={agreePenalty} onChange={(e) => setAgreePenalty(e.target.checked)} className="mt-0.5" />
+                <span>
+                  <b>[필수 서약]</b> 사실과 다를 경우 곡 삭제·자격 정지·정산금/포인트 환수 및 민·형사상 책임이 본인에게 있음에
+                  동의합니다.
+                </span>
+              </label>
+            </div>
+
+            {uploading && uploadPct > 0 ? (
+              <div className="flex flex-col gap-1">
+                <span className="text-[0.72rem] text-muted">업로드 {uploadPct}%</span>
+                <Meter value={uploadPct} />
+              </div>
+            ) : null}
+
+            <button type="button" className="btn" disabled={uploading} onClick={() => void upload()} style={{ background: "#059669" }}>
+              {uploading ? "업로드·검증 중…" : "📤 심사 업로드 시작 (1차 AI 판단 즉시 실행)"}
+            </button>
+          </div>
+        </Card>
+      ) : null}
+
+      {error ? <Alert tone="error">{error}</Alert> : null}
+      {message ? <Alert tone="good">{message}</Alert> : null}
+
+      {loading ? (
+        <Card>
+          <Spinner label="내 곡을 불러오는 중" />
+        </Card>
+      ) : !data || data.songs.length === 0 ? (
+        <Card>
+          <Empty>아직 업로드한 곡이 없습니다. 완성 WAV를 올려 5단계 심사를 시작해 보세요.</Empty>
+        </Card>
+      ) : (
+        data.songs.map(({ song, stages }) => (
+          <Card key={song.id}>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <b className="text-[0.9rem]">{song.title}</b>
+                  {song.finalGrade && song.finalGrade !== "PENDING" ? (
+                    <Tag tone={song.finalGrade === "PREMIUM" ? "prem" : song.finalGrade === "NEEDS_REWORK" ? "default" : "sel"}>
+                      {song.finalGrade}
+                    </Tag>
+                  ) : (
+                    <Tag>심사 중</Tag>
+                  )}
+                  <span className="text-[0.7rem] text-muted">
+                    {song.genre} · {song.durationSec ? `${Math.floor(song.durationSec / 60)}:${String(Math.round(song.durationSec % 60)).padStart(2, "0")}` : "-"}
+                  </span>
+                </div>
+                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[0.7rem] text-muted">
+                  <span>AI {song.aiScore ?? "-"}</span>
+                  <span>블라인드 {song.blindScore ?? "-"} ({song.blindCount}/5)</span>
+                  <span>상위 {song.topPct !== null ? `${song.topPct}%` : "-"}</span>
+                  <span>전문가 {song.expertScore ?? "-"} ({song.expertCount}/3)</span>
+                  <span>차트 {song.chartScore.toFixed(1)}</span>
+                </div>
+              </div>
+              {song.youtubeUrl ? (
+                <a href={song.youtubeUrl} target="_blank" rel="noreferrer" className="btn-sub shrink-0 px-2 py-1 text-[0.7rem]">
+                  ▶ 유튜브
+                </a>
+              ) : null}
+            </div>
+
+            <div className="mt-2 grid grid-cols-5 gap-1">
+              {stages.map((s) => (
+                <div
+                  key={s.stage}
+                  className={`rounded-[8px] border px-1 py-1.5 text-center ${
+                    s.state === "done"
+                      ? "border-good bg-surface2"
+                      : s.state === "now"
+                        ? "border-primary bg-primary-soft"
+                        : "border-line bg-surface opacity-60"
+                  }`}
+                  title={s.detail}
+                >
+                  <div className="text-[0.58rem] font-black text-muted">{s.stage}</div>
+                  <div className="text-[0.64rem] font-bold leading-tight">{s.label}</div>
+                  <div className="mt-0.5 line-clamp-2 text-[0.56rem] leading-tight text-muted">{s.detail}</div>
+                </div>
+              ))}
+            </div>
+
+            {song.rejectionReason ? (
+              <p className="mt-1.5 text-[0.72rem] text-gold">⚠️ {song.rejectionReason}</p>
+            ) : null}
+
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {song.status !== "completed" ? (
+                <button type="button" className="btn flex-1" disabled={busySong === song.id} onClick={() => void advance(song.id)}>
+                  {busySong === song.id ? "처리 중…" : `▶ 다음 심사 단계 진행 (${song.stage}단계)`}
+                </button>
+              ) : (
+                <span className="step-box flex-1 text-center text-[0.76rem]">
+                  ✅ 심사 완료 · {song.finalGrade === "PREMIUM" ? "전문가 차트·매장 BGM 배치" : song.finalGrade === "SELECTED" ? "일반 차트 반영" : "등급 확정"}
+                </span>
+              )}
+              <Link href="/studio" className="btn-sub">
+                🎛️ 재처리
+              </Link>
+            </div>
+          </Card>
+        ))
+      )}
+
+      {data?.demo ? (
+        <p className="px-1 text-[0.68rem] text-muted">
+          체험 모드 곡은 실제로 저장되지 않습니다. 단계 진행 버튼을 누르면 5단계 파이프라인을 순서대로 확인할 수 있습니다.
+        </p>
+      ) : null}
+    </div>
+  );
+}

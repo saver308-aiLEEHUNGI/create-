@@ -1,0 +1,223 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Card, Empty, SectionTitle, Spinner, Tag } from "@/components/ui";
+import { apiFetch, errorMessage } from "@/lib/client-api";
+
+interface BgmTrack {
+  songId: string;
+  title: string;
+  artist: string;
+  genre: string;
+  bpm: number | null;
+  instrumental: boolean;
+  minutes: number | null;
+  audioUrl: string | null;
+}
+
+interface BgmResponse {
+  tracks: BgmTrack[];
+  plans: { tier: string; label: string; priceKrw: number; note: string }[];
+  filters: { industry: string; timeSlot: string; genre: string };
+  certification: { title: string; note: string };
+  demo: boolean;
+}
+
+const INDUSTRIES = [
+  { id: "cafe", label: "☕ 카페" },
+  { id: "restaurant", label: "🍽️ 식당" },
+  { id: "salon", label: "💇 미용실" },
+  { id: "gym", label: "🏋️ 헬스" },
+  { id: "etc", label: "🏪 기타" },
+];
+
+const TIMES = [
+  { id: "open", label: "🌅 오픈" },
+  { id: "peak", label: "🔥 피크" },
+  { id: "close", label: "🌙 마감" },
+];
+
+const GENRES = ["all", "경음악·연주곡", "발라드", "K-POP", "CCM", "트로트"];
+
+export function BgmView() {
+  const [plan, setPlan] = useState<"store_basic" | "store_pro">("store_basic");
+  const [industry, setIndustry] = useState("cafe");
+  const [timeSlot, setTimeSlot] = useState("peak");
+  const [genre, setGenre] = useState("all");
+  const [data, setData] = useState<BgmResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [current, setCurrent] = useState<BgmTrack | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    apiFetch<BgmResponse>(`/api/bgm/tracks?industry=${industry}&timeSlot=${timeSlot}&genre=${encodeURIComponent(genre)}`)
+      .then((res) => alive && setData(res))
+      .catch((err) => alive && setError(errorMessage(err)))
+      .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [industry, timeSlot, genre]);
+
+  const play = (track: BgmTrack) => {
+    setCurrent(track);
+    if (track.audioUrl && audioRef.current) {
+      audioRef.current.src = track.audioUrl;
+      void audioRef.current.play().catch(() => undefined);
+    }
+  };
+
+  const selectedPlan = data?.plans.find((p) => p.tier === plan);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <Card>
+        <SectionTitle title="☕ 매장 BGM" right={data?.demo ? "체험 데이터" : "미신탁 AI 곡 전용"} />
+        <p className="mt-1 text-[0.78rem] leading-relaxed text-muted">
+          협회 미신탁 AI 곡만 송출해 공연권료 0원. 업종·시간대·장르로 편성한 플레이리스트와 상업 이용 확인서를 함께
+          제공합니다. (기존 통합징수 업체 월 2.8~2.9만 원 대비 저렴)
+        </p>
+
+        <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+          {data?.plans.map((p) => (
+            <button
+              key={p.tier}
+              type="button"
+              onClick={() => setPlan(p.tier as "store_basic" | "store_pro")}
+              className={`rounded-[10px] border px-3 py-2 text-left ${
+                plan === p.tier ? "border-primary bg-primary-soft" : "border-line bg-surface"
+              }`}
+            >
+              <b className="block text-[0.84rem]">{p.label}</b>
+              <span className="text-[0.76rem] font-bold text-primary">월 {p.priceKrw.toLocaleString()}원</span>
+              <span className="mt-0.5 block text-[0.68rem] leading-snug text-muted">{p.note}</span>
+            </button>
+          ))}
+        </div>
+      </Card>
+
+      <Card>
+        <SectionTitle title="1️⃣ 업종 · 2️⃣ 시간대 · 3️⃣ 장르" right="선택 즉시 편성" />
+        <div className="mt-2 flex flex-wrap gap-1">
+          {INDUSTRIES.map((i) => (
+            <button
+              key={i.id}
+              type="button"
+              onClick={() => setIndustry(i.id)}
+              className={`rounded-full border px-2.5 py-0.5 text-[0.72rem] font-bold ${
+                industry === i.id ? "border-primary bg-primary-soft text-primary" : "border-line text-muted"
+              }`}
+            >
+              {i.label}
+            </button>
+          ))}
+        </div>
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {TIMES.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTimeSlot(t.id)}
+              className={`rounded-full border px-2.5 py-0.5 text-[0.72rem] font-bold ${
+                timeSlot === t.id ? "border-primary bg-primary-soft text-primary" : "border-line text-muted"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {GENRES.map((g) => (
+            <button
+              key={g}
+              type="button"
+              onClick={() => setGenre(g)}
+              className={`rounded-full border px-2.5 py-0.5 text-[0.72rem] font-semibold ${
+                genre === g ? "border-primary bg-primary-soft text-primary" : "border-line text-muted"
+              }`}
+            >
+              {g === "all" ? "전체 장르" : g}
+            </button>
+          ))}
+        </div>
+      </Card>
+
+      <Card>
+        <SectionTitle title="🎵 매장 전용 웹 플레이어" right={current ? `재생: ${current.title}` : "아래에서 곡을 선택"} />
+        <div className="mt-2 rounded-[10px] border border-line bg-surface2 p-2">
+          {current ? (
+            <div className="flex flex-col gap-1.5">
+              <b className="text-[0.84rem]">{current.title}</b>
+              <span className="text-[0.7rem] text-muted">
+                {current.artist} · {current.genre} · {current.instrumental ? "연주곡" : "보컬곡"}
+                {current.bpm ? ` · ${current.bpm} BPM` : ""}
+              </span>
+              {current.audioUrl ? (
+                <audio ref={audioRef} controls className="w-full" />
+              ) : (
+                <span className="text-[0.72rem] text-muted">체험 모드: 실제 스트리밍 URL 은 R2 연결 후 제공됩니다.</span>
+              )}
+            </div>
+          ) : (
+            <span className="text-[0.76rem] text-muted">플레이리스트에서 곡을 누르면 여기에서 재생됩니다.</span>
+          )}
+        </div>
+
+        {loading ? (
+          <div className="py-4">
+            <Spinner label="플레이리스트를 불러오는 중" />
+          </div>
+        ) : error ? (
+          <p className="py-3 text-[0.8rem] text-muted">{error}</p>
+        ) : !data || data.tracks.length === 0 ? (
+          <div className="py-3">
+            <Empty>이 조건에 편성된 곡이 없습니다.</Empty>
+          </div>
+        ) : (
+          <div className="mt-2 flex flex-col gap-1.5">
+            {data.tracks.map((track, idx) => (
+              <button
+                key={track.songId}
+                type="button"
+                onClick={() => play(track)}
+                className="flex items-center gap-2 rounded-[9px] border border-line bg-surface px-2.5 py-2 text-left hover:border-primary"
+              >
+                <span className="w-5 text-center font-mono text-[0.74rem] text-muted">{idx + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[0.8rem] font-bold">{track.title}</div>
+                  <div className="truncate text-[0.68rem] text-muted">
+                    {track.artist} · {track.genre}
+                    {track.minutes ? ` · ${track.minutes}분` : ""}
+                  </div>
+                </div>
+                <Tag tone={track.instrumental ? "bgm" : "sel"}>{track.instrumental ? "연주" : "보컬"}</Tag>
+                <span className="text-[0.8rem] text-primary">▶</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Card>
+        <SectionTitle title="📄 상업 이용 확인서" right={selectedPlan ? selectedPlan.label : ""} />
+        <div className="mt-2 rounded-[10px] border border-line bg-surface2 p-3 text-[0.76rem] leading-relaxed">
+          <b className="text-good">{data?.certification.title ?? "협회 미신탁(공연권료 0원) 상업 이용 확인서"}</b>
+          <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-muted">
+            <li>이용 요금제: {selectedPlan ? `${selectedPlan.label} · 월 ${selectedPlan.priceKrw.toLocaleString()}원` : "-"}</li>
+            <li>업종 / 시간대: {INDUSTRIES.find((i) => i.id === industry)?.label} / {TIMES.find((t) => t.id === timeSlot)?.label}</li>
+            <li>송출 범위: 매장 내 상업 이용(방송·공연 제외), 협회 미신탁 AI 곡 한정</li>
+            <li>공연권료: 4개 신탁단체 미신탁 곡으로 0원 (법률 검토 후 최종 문구 확정)</li>
+            <li>정산: 매장 BGM 순매출 창작자 55% · 성과 풀 5% · 운영 40%</li>
+          </ul>
+          <p className="mt-1.5 text-[0.68rem] text-muted">{data?.certification.note}</p>
+        </div>
+        <button type="button" className="btn mt-2 w-full" disabled>
+          매장 사장님 로그인 후 확인서 발급 (PG 연결 단계에서 활성화)
+        </button>
+      </Card>
+    </div>
+  );
+}

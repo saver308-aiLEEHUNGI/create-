@@ -1,0 +1,42 @@
+# dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# next.js
+.next/
+*.tsbuildinfo
+out/
+build/
+next-env.d.ts.bak
+
+# env
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.models/
+models/
+
+# generated audio / test artifacts
+*.wav
+*.flac
+!samples/*.wav
+!docs/**/*.wav
+
+# os / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
+
+# deploy
+.vercel/

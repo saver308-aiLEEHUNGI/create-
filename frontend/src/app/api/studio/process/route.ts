@@ -1,0 +1,312 @@
+import { z } from "zod";
+import { resolveSession } from "@/lib/auth";
+import { fail, json, readJson } from "@/lib/http";
+import { studioRequestSchema, outputModeInfo } from "@/lib/studio-params";
+import { studioEntitlement } from "@/lib/plans";
+import { isDemoMode, isEngineConfigured, isR2Configured, env } from "@/lib/env";
+import { getServiceClient } from "@/lib/supabase";
+import { buildResultKey, presignGet, presignPut } from "@/lib/r2";
+import { dispatchRender, type RenderInput } from "@/lib/audio-engine";
+import { demoJobState, demoReport, isDemoJobId, newDemoJobId, parseDemoJobId } from "@/lib/demo-jobs";
+import type { StudioJob } from "@/lib/types";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+/* ------------------------------------------------------------------ */
+/* POST /api/studio/process — 믹싱·마스터링 작업 생성 + GPU 워커 큐 전송 */
+/* ------------------------------------------------------------------ */
+
+export async function POST(req: Request) {
+  const session = await resolveSession(req);
+  if (!session) return fail(401, "unauthorized", "로그인이 필요합니다.");
+
+  const parsed = await readJson(req, studioRequestSchema);
+  if (!parsed.ok) return parsed.response;
+  const request = parsed.data;
+
+  // 1) 요금제 권한 (일반회원의 전문가용 탭은 미리보기 전용)
+  const entitlement = studioEntitlement(session.user.plan, request.mode);
+  if (!entitlement.allowed) {
+    return fail(403, entitlement.previewOnly ? "preview_only" : "plan_required", entitlement.reason ?? "이용 권한이 없습니다.", {
+      previewOnly: entitlement.previewOnly,
+      mode: request.mode,
+      plan: session.user.plan,
+    });
+  }
+
+  // 2) 무료 베이직 간편 마스터링 맛보기 1회 제한
+  if (session.user.plan === "free" && request.mode === "simple") {
+    const trialCheck = await countTrialUsage(session.user.id, session.demo);
+    if (trialCheck.blocked) {
+      return fail(429, "trial_exhausted", "무료 베이직의 간편 마스터링 맛보기 1회를 모두 사용했습니다. 실버 회원부터 계속 이용할 수 있습니다.");
+    }
+  }
+
+  // 3) 재처리 한도 (곡당 실버 2회·골드 3회, 일반 1회)
+  if (request.songId && !session.demo && isR2Configured() && isEngineConfigured()) {
+    const retry = await countRetries(session.user.id, request.songId);
+    if (retry > session.user.retriesPerSong) {
+      return fail(429, "retry_limit", `이 곡의 재처리 한도(${session.user.retriesPerSong}회)를 모두 사용했습니다. 포인트 상점의 재마스터링(200P)으로 계속할 수 있습니다.`);
+    }
+  }
+
+  const modeInfo = outputModeInfo(request.outputMode);
+  const targetLufs = request.targets?.lufs ?? modeInfo.targetLufs;
+  const truePeak = request.targets?.truePeakDbtp ?? modeInfo.truePeakDbtp;
+  const jobId = crypto.randomUUID();
+
+  const inputs: { kind: RenderInput["kind"]; key: string }[] = [];
+  if (request.inputs.master) inputs.push({ kind: "master", key: request.inputs.master.key });
+  if (request.inputs.vocal) inputs.push({ kind: "vocal", key: request.inputs.vocal.key });
+  if (request.inputs.instrumental) inputs.push({ kind: "instrumental", key: request.inputs.instrumental.key });
+
+  /* ---------------- 데모 모드: 실제 렌더 없이 큐 흐름만 재현 ---------------- */
+  if (session.demo || isDemoMode() || !isR2Configured() || !isEngineConfigured()) {
+    if (!session.demo && !isDemoMode()) {
+      return fail(503, "pipeline_unavailable", "GPU 워커 또는 R2 저장소가 설정되지 않았습니다. README 의 배포 순서를 확인해 주세요.");
+    }
+    return json(
+      {
+        jobId: newDemoJobId({ mode: request.mode, targetLufs, truePeakDbtp: truePeak }),
+        status: "queued",
+        progress: 0,
+        mode: request.mode,
+        targetLufs,
+        truePeakDbtp: truePeak,
+        demo: true,
+        message: "체험 모드: 실제 GPU 렌더 대신 큐 상태를 시뮬레이션합니다. (KAIM_DEMO_MODE=0 + R2/GPU 설정 시 실제 WAV 생성)",
+      },
+      { status: 202 },
+    );
+  }
+
+  /* ---------------- 실제 작업 ---------------- */
+  try {
+    const signedInputs: { kind: RenderInput["kind"]; url: string }[] = [];
+    for (const input of inputs) {
+      const url = await presignGet(input.key, 3600);
+      signedInputs.push({ kind: input.kind, url });
+    }
+
+    const resultKey = buildResultKey(session.user.id, jobId, request.output.bitDepth, request.output.sampleRate);
+    const uploadUrl = await presignPut(resultKey, "audio/wav", 7200);
+
+    const params = {
+      genre: request.genre,
+      keyShift: request.keyShift,
+      outputMode: request.outputMode,
+      targetLufs,
+      truePeakDbtp: truePeak,
+      eqBands: request.eqBands ?? [],
+      multiband: request.multiband ?? { low: 3.5, mid: 3, high: 2 },
+      stems: request.stems ?? [],
+      quickPro: request.quickPro ?? null,
+      addInstruments: request.addInstruments,
+      phaseMode: request.output.phaseMode,
+    };
+
+    const db = getServiceClient();
+    const { data: jobRow, error: insertError } = await db
+      .from("studio_jobs")
+      .insert({
+        id: jobId,
+        user_id: session.user.id,
+        song_id: request.songId ?? null,
+        mode: request.mode,
+        status: "queued",
+        progress: 0,
+        params,
+        input_keys: Object.fromEntries(inputs.map((i) => [i.kind, i.key])),
+        target_lufs: targetLufs,
+        true_peak_dbtp: truePeak,
+        result_key: resultKey,
+        engine: env.audioEngineProvider,
+      })
+      .select("id")
+      .single();
+    if (insertError) return fail(500, "job_insert_failed", insertError.message);
+    if (!jobRow) return fail(500, "job_insert_failed", "studio_jobs 생성에 실패했습니다.");
+
+    const dispatch = await dispatchRender({
+      jobId,
+      mode: request.mode,
+      inputs: signedInputs,
+      params,
+      output: { sampleRate: request.output.sampleRate, bitDepth: request.output.bitDepth, resultKey, uploadUrl },
+      callbackUrl: `${env.siteUrl}/api/studio/process/callback`,
+    });
+
+    if (!dispatch.dispatched) {
+      await db.from("studio_jobs").update({ status: "failed", error: dispatch.error }).eq("id", jobId);
+      return fail(502, "engine_dispatch_failed", dispatch.error ?? "GPU 워커에 작업을 보내지 못했습니다.");
+    }
+
+    await db
+      .from("studio_jobs")
+      .update({ status: "dispatched", worker_job_id: dispatch.providerJobId, started_at: new Date().toISOString() })
+      .eq("id", jobId);
+
+    return json(
+      {
+        jobId,
+        status: "dispatched",
+        progress: 0,
+        mode: request.mode,
+        targetLufs,
+        truePeakDbtp: truePeak,
+        demo: false,
+      },
+      { status: 202 },
+    );
+  } catch (err) {
+    return fail(500, "studio_failed", (err as Error).message);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/studio/process?jobId= — 작업 큐 상태/결과 조회              */
+/* ------------------------------------------------------------------ */
+
+const querySchema = z.object({ jobId: z.string().min(3).optional() });
+
+export async function GET(req: Request) {
+  const session = await resolveSession(req);
+  if (!session) return fail(401, "unauthorized", "로그인이 필요합니다.");
+
+  const url = new URL(req.url);
+  const parsed = querySchema.safeParse({ jobId: url.searchParams.get("jobId") ?? undefined });
+  if (!parsed.success) return fail(400, "bad_job_id", "jobId 를 확인해 주세요.");
+  const jobId = parsed.data.jobId;
+
+  // 데모 작업: 시간 경과로 queued → running → succeeded
+  if (jobId && isDemoJobId(jobId)) {
+    const demo = parseDemoJobId(jobId);
+    if (!demo) return fail(404, "job_not_found", "체험 작업을 찾을 수 없습니다.");
+    const state = demoJobState(demo.startedAt);
+    const report =
+      state.status === "succeeded"
+        ? demoReport({
+            targetLufs: demo.targetLufs,
+            truePeakDbtp: demo.truePeakDbtp,
+            keyShift: 0,
+            outputMode: "stream",
+            stemsMuted: [],
+            bitDepth: 24,
+            sampleRate: 48000,
+          })
+        : null;
+    return json<Partial<StudioJob> & { demo: boolean }>({
+      id: jobId,
+      songId: null,
+      mode: demo.mode,
+      status: state.status,
+      progress: state.progress,
+      targetLufs: demo.targetLufs,
+      truePeakDbtp: demo.truePeakDbtp,
+      resultKey: null,
+      resultUrl: null,
+      resultBytes: null,
+      report,
+      error: null,
+      createdAt: new Date(Date.now() - state.elapsedSec * 1000).toISOString(),
+      finishedAt: state.status === "succeeded" ? new Date().toISOString() : null,
+      demo: true,
+    });
+  }
+
+  if (session.demo) {
+    if (!jobId) {
+      // 체험 모드: 최근 완료 작업 2건을 샘플로 보여 준다(내 방의 "완성곡 바로 접수"용)
+      const now = Date.now();
+      return json({
+        jobs: [
+          { id: "demo-sample-master", songId: null, mode: "master_pro", status: "succeeded", progress: 100, targetLufs: -9.5, truePeakDbtp: -0.8, resultKey: null, resultUrl: null, resultBytes: 52428800, report: null, error: null, createdAt: new Date(now - 3600_000).toISOString(), finishedAt: new Date(now - 3500_000).toISOString(), demo: true },
+          { id: "demo-sample-simple", songId: null, mode: "simple", status: "succeeded", progress: 100, targetLufs: -14, truePeakDbtp: -1, resultKey: null, resultUrl: null, resultBytes: 41943040, report: null, error: null, createdAt: new Date(now - 86_400_000).toISOString(), finishedAt: new Date(now - 86_300_000).toISOString(), demo: true },
+        ],
+        demo: true,
+      });
+    }
+    return fail(404, "job_not_found", "체험 모드에서는 샘플 작업만 조회할 수 있습니다.");
+  }
+
+  try {
+    const db = getServiceClient();
+
+    if (!jobId) {
+      const { data, error } = await db
+        .from("studio_jobs")
+        .select("id,song_id,mode,status,progress,target_lufs,true_peak_dbtp,result_key,result_bytes,report,error,created_at,finished_at")
+        .eq("user_id", session.user.id)
+        .order("created_at", { ascending: false })
+        .limit(10);
+      if (error) return fail(500, "job_list_failed", error.message);
+      return json({ jobs: (data ?? []).map((row) => mapJobRow(row as Record<string, unknown>, null)), demo: false });
+    }
+
+    const { data, error } = await db
+      .from("studio_jobs")
+      .select("id,song_id,mode,status,progress,target_lufs,true_peak_dbtp,result_key,result_bytes,report,error,created_at,finished_at")
+      .eq("id", jobId)
+      .eq("user_id", session.user.id)
+      .maybeSingle();
+    if (error) return fail(500, "job_query_failed", error.message);
+    if (!data) return fail(404, "job_not_found", "작업을 찾을 수 없습니다.");
+
+    const resultUrl = data.result_key && data.status === "succeeded" ? await presignGet(String(data.result_key), 3600) : null;
+    return json({ job: mapJobRow(data as Record<string, unknown>, resultUrl), demo: false });
+  } catch (err) {
+    return fail(500, "job_status_failed", (err as Error).message);
+  }
+}
+
+function mapJobRow(row: Record<string, unknown>, resultUrl: string | null): StudioJob {
+  return {
+    id: String(row.id),
+    songId: row.song_id ? String(row.song_id) : null,
+    mode: row.mode as StudioJob["mode"],
+    status: row.status as StudioJob["status"],
+    progress: Number(row.progress ?? 0),
+    targetLufs: Number(row.target_lufs ?? -14),
+    truePeakDbtp: Number(row.true_peak_dbtp ?? -1),
+    resultKey: row.result_key ? String(row.result_key) : null,
+    resultUrl,
+    resultBytes: row.result_bytes === null || row.result_bytes === undefined ? null : Number(row.result_bytes),
+    report: (row.report as Record<string, unknown> | null) ?? null,
+    error: row.error ? String(row.error) : null,
+    createdAt: String(row.created_at),
+    finishedAt: row.finished_at ? String(row.finished_at) : null,
+    demo: false,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 내부 헬퍼                                                          */
+/* ------------------------------------------------------------------ */
+
+async function countTrialUsage(userId: string, demo: boolean): Promise<{ blocked: boolean }> {
+  if (demo) return { blocked: false };
+  const db = getServiceClient();
+  const monthStart = new Date();
+  monthStart.setUTCDate(1);
+  monthStart.setUTCHours(0, 0, 0, 0);
+  const { count } = await db
+    .from("studio_jobs")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .eq("mode", "simple")
+    .gte("created_at", monthStart.toISOString());
+  return { blocked: (count ?? 0) >= 1 };
+}
+
+async function countRetries(userId: string, songId: string): Promise<number> {
+  const db = getServiceClient();
+  const { count } = await db
+    .from("studio_jobs")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .eq("song_id", songId)
+    .in("status", ["dispatched", "running", "succeeded"]);
+  return count ?? 0;
+}
