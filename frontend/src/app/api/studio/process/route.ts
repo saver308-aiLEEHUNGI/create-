@@ -2,7 +2,7 @@ import { z } from "zod";
 import { resolveSession } from "@/lib/auth";
 import { fail, json, readJson } from "@/lib/http";
 import { studioRequestSchema, outputModeInfo } from "@/lib/studio-params";
-import { studioEntitlement } from "@/lib/plans";
+import { planOf, studioEntitlement } from "@/lib/plans";
 import { isDemoMode, isEngineConfigured, isR2Configured, env } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
 import { buildResultKey, presignGet, presignPut } from "@/lib/r2";
@@ -37,7 +37,9 @@ export async function POST(req: Request) {
   }
 
   // 2) 무료 베이직 간편 마스터링 맛보기 1회 제한
-  if (session.user.plan === "free" && request.mode === "simple") {
+  //    (무료 오픈 베타 기간에는 simpleStudio 가 'full' 이 되어 이 제한을 받지 않는다)
+  const plan = planOf(session.user.plan);
+  if (session.user.plan === "free" && request.mode === "simple" && plan.simpleStudio === "trial") {
     const trialCheck = await countTrialUsage(session.user.id, session.demo);
     if (trialCheck.blocked) {
       return fail(429, "trial_exhausted", "무료 베이직의 간편 마스터링 맛보기 1회를 모두 사용했습니다. 실버 회원부터 계속 이용할 수 있습니다.");

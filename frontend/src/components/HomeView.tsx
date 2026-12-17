@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
 import { Card, Meter, SectionTitle, Spinner, Tag } from "@/components/ui";
 import { apiFetch, errorMessage } from "@/lib/client-api";
-import { planOf } from "@/lib/plans";
+import { FREE_BETA, isFreeBetaActive, planOf } from "@/lib/plans";
 import type { ChartItem, ChartResponse } from "@/lib/types";
 
 const ROADMAP = [
@@ -67,6 +67,8 @@ export function HomeView() {
   }, []);
 
   const plan = user ? planOf(user.plan) : null;
+  const freePlan = planOf("free");
+  const betaActive = isFreeBetaActive();
   const quotaPct = user && user.uploadLimit > 0 ? Math.min(100, (user.uploadsThisMonth / user.uploadLimit) * 100) : 0;
 
   const playAb = useMemo(
@@ -209,7 +211,9 @@ export function HomeView() {
               </>
             ) : (
               <p className="text-[0.78rem] leading-relaxed text-muted">
-                무료 베이직은 월 2곡 업로드·5단계 진단·블라인드 참여를 제공합니다. 일반 10,000원(월 20곡), 실버
+                {freePlan.label}: 월 {freePlan.monthlyUploads}곡 업로드
+                {freePlan.proStudio === "full" ? "·전문가 스튜디오(스템 믹싱)까지 전 기능" : ""}·5단계 진단·블라인드
+                평가 참여를 제공합니다{betaActive ? ` (${FREE_BETA.periodLabel})` : ""}. 일반 10,000원(월 20곡), 실버
                 15,000원(월 30곡·전문가 스튜디오), 골드 20,000원(월 50곡·6스템)입니다.
               </p>
             )}

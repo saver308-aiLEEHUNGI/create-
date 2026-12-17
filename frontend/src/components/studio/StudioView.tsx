@@ -6,7 +6,7 @@ import { useSession } from "@/components/SessionProvider";
 import { Alert, Card, Empty, Meter, SectionTitle, SliderRow, Spinner, Tag } from "@/components/ui";
 import { FilePick, MasterPanel, QuickPanel, type QuickMutes } from "./ProPanels";
 import { apiFetch, errorMessage, putToSignedUrl } from "@/lib/client-api";
-import { studioEntitlement, planOf } from "@/lib/plans";
+import { studioEntitlement, planOf, FREE_BETA, isFreeBetaActive } from "@/lib/plans";
 import {
   DEFAULT_EQ_BANDS,
   DEFAULT_MULTIBAND,
@@ -307,6 +307,12 @@ export function StudioView() {
           {STUDIO_MODES.find((m) => m.id === mode)?.sub} · 무손실 WAV 16/24-bit · 실제 Service 는 GPU 워커가 Demucs·EQ·LUFS·트루피크
           리미팅을 수행합니다.
         </p>
+
+        {user && plan?.tier === "free" && isFreeBetaActive() ? (
+          <p className="mt-1.5 text-[0.72rem] font-semibold text-primary">
+            🎉 무료 오픈 베타 ({FREE_BETA.periodLabel}) — 월 {FREE_BETA.monthlyUploads}곡 · 전문가 스튜디오까지 전 기능 무료
+          </p>
+        ) : null}
 
         {user && !entitlement.allowed ? (
           <div className="mt-2">

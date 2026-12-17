@@ -83,8 +83,42 @@ export const PLANS: Record<PlanTier, PlanInfo> = {
   },
 };
 
-export function planOf(tier: string | null | undefined): PlanInfo {
-  return PLANS[(tier as PlanTier) ?? "free"] ?? PLANS.free;
+/* ------------------------------------------------------------------ */
+/* AI MIXMASTER 무료 오픈 베타 (2026-12-16 ~ 2027-02-15)                */
+/*  - 베타 기간에는 무료 회원도 월 5곡 + 간편·전문가 스튜디오 전 기능     */
+/*  - 유료 플랜(일반·실버·골드)의 가격·한도는 이 설정과 무관하게 그대로   */
+/*  - 베타가 끝나면 자동으로 PLANS.free(월 2곡·맛보기)로 돌아간다        */
+/* ------------------------------------------------------------------ */
+
+export const FREE_BETA = {
+  startIso: "2026-12-16T00:00:00+09:00",
+  endIso: "2027-02-15T23:59:59+09:00",
+  periodLabel: "2026-12-16 ~ 2027-02-15",
+  monthlyUploads: 5,
+  retriesPerSong: 1,
+} as const;
+
+export function isFreeBetaActive(at: Date = new Date()): boolean {
+  const t = at.getTime();
+  return t >= Date.parse(FREE_BETA.startIso) && t <= Date.parse(FREE_BETA.endIso);
+}
+
+/** 베타 기간에만 쓰이는 무료 회원 실효 플랜 (가격은 0원 유지, 전 기능 개방) */
+export const FREE_BETA_PLAN: PlanInfo = {
+  ...PLANS.free,
+  label: "무료 오픈 베타",
+  monthlyUploads: FREE_BETA.monthlyUploads,
+  retriesPerSong: FREE_BETA.retriesPerSong,
+  simpleStudio: "full",
+  proStudio: "full",
+  note: `월 ${FREE_BETA.monthlyUploads}곡 · 전 기능 개방(간편·전문가 스튜디오) · 재처리 ${FREE_BETA.retriesPerSong}회 · 5단계 진단 · 블라인드 평가 참여 · 무료 오픈 베타 ${FREE_BETA.periodLabel}`,
+};
+
+export function planOf(tier: string | null | undefined, at: Date = new Date()): PlanInfo {
+  const plan = PLANS[(tier as PlanTier) ?? "free"] ?? PLANS.free;
+  // 무료 회원은 베타 기간에만 전 기능 개방 플랜을 적용한다.
+  if (plan.tier === "free" && isFreeBetaActive(at)) return FREE_BETA_PLAN;
+  return plan;
 }
 
 export interface StudioEntitlement {
