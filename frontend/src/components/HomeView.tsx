@@ -246,6 +246,14 @@ export function HomeView() {
           </div>
         ) : error ? (
           <p className="py-2 text-[0.8rem] text-muted">{error}</p>
+        ) : top.length === 0 ? (
+          <div className="mt-2 rounded-2xl border border-dashed border-line bg-surface2 px-3 py-5 text-center">
+            <p className="text-[0.82rem] font-bold">아직 차트에 오른 곡이 없어요.</p>
+            <p className="mt-1 text-[0.74rem] text-muted">첫 곡을 올려 차트의 주인공이 되어 보세요.</p>
+            <Link href="/studio" className="btn mt-3 inline-flex">
+              🎵 내 곡 올리기
+            </Link>
+          </div>
         ) : (
           <div className="mt-2 flex flex-col gap-1.5">
             {top.map((item) => (

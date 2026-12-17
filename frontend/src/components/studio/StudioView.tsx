@@ -450,11 +450,27 @@ export function StudioView() {
           <b className="text-ink"> 3단계</b>면 충분해요.
         </p>
         <div className="mt-3 flex gap-1.5">
-          <button type="button" className={`seg-tab ${tab === "simple" ? "active" : ""}`} onClick={() => setTab("simple")}>
+          <button
+            type="button"
+            className={`seg-tab ${tab === "simple" ? "active" : ""}`}
+            onClick={() => {
+              setTab("simple");
+              setFileError(null);
+              setError(null);
+            }}
+          >
             🟢 간편 모드
             <span className="mt-0.5 block text-[0.66rem] font-medium">원클릭 자동</span>
           </button>
-          <button type="button" className={`seg-tab ${tab === "pro" ? "active" : ""}`} onClick={() => setTab("pro")}>
+          <button
+            type="button"
+            className={`seg-tab ${tab === "pro" ? "active" : ""}`}
+            onClick={() => {
+              setTab("pro");
+              setFileError(null);
+              setError(null);
+            }}
+          >
             🎛️ 전문가 모드
             <span className="mt-0.5 block text-[0.66rem] font-medium">스템 · 세부 조절</span>
           </button>
@@ -507,11 +523,25 @@ export function StudioView() {
         ) : (
           <div className="mt-3 flex flex-col gap-2.5">
             <div className="grid gap-1.5 sm:grid-cols-2">
-              <button type="button" className={`seg-tab ${proTier === "quick" ? "active" : ""}`} onClick={() => setProTier("quick")}>
+              <button
+                type="button"
+                className={`seg-tab ${proTier === "quick" ? "active" : ""}`}
+                onClick={() => {
+                  setProTier("quick");
+                  setFileError(null);
+                }}
+              >
                 ⚡ 빠른 전문가 믹싱
                 <span className="mt-0.5 block text-[0.66rem] font-medium">보컬·반주 2개 스템</span>
               </button>
-              <button type="button" className={`seg-tab ${proTier === "master" ? "active" : ""}`} onClick={() => setProTier("master")}>
+              <button
+                type="button"
+                className={`seg-tab ${proTier === "master" ? "active" : ""}`}
+                onClick={() => {
+                  setProTier("master");
+                  setFileError(null);
+                }}
+              >
                 🏆 최고의 마스터링 스튜디오
                 <span className="mt-0.5 block text-[0.66rem] font-medium">통짜 WAV 1개 · 6스템 자동 분리</span>
               </button>

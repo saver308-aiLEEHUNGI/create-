@@ -598,6 +598,7 @@ input[type="checkbox"] {
   display: block;
   flex: 1;
   min-width: 3px;
+  height: 100%;
   border-radius: 999px;
   background: linear-gradient(180deg, #a5b4fc 0%, #22d3ee 100%);
   transform-origin: center;
