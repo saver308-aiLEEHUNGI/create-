@@ -21,19 +21,16 @@ export function FilePick({
 }) {
   return (
     <div>
-      <label
-        className="flex cursor-pointer items-center justify-between rounded-[10px] px-3.5 py-2.5"
-        style={{ background: "#fef08a", border: "2px solid #eab308" }}
-      >
-        <span>
-          <span className="block text-[0.84rem] font-extrabold" style={{ color: "#713f12" }}>
+      <label className={`filepick ${file ? "has-file" : ""}`}>
+        <span className="min-w-0">
+          <span className="block break-all text-[0.82rem] font-extrabold">
             {file ? `✅ ${file.name}` : label}
           </span>
-          <span className="mt-0.5 block text-[0.7rem]" style={{ color: "#854d0e" }}>
+          <span className="mt-0.5 block text-[0.7rem] text-muted">
             {file ? `${(file.size / 1024 / 1024).toFixed(1)}MB · 교체하려면 다시 누르세요` : sub}
           </span>
         </span>
-        <span className="text-[0.7rem] font-bold" style={{ color: "#713f12" }}>
+        <span className="shrink-0 rounded-full border border-line bg-surface px-2.5 py-1 text-[0.7rem] font-bold">
           찾아보기
         </span>
         <input
@@ -71,6 +68,8 @@ export function QuickPanel({
   keyShift,
   setKeyShift,
   disabled,
+  hideFiles = false,
+  hideKeyShift = false,
 }: {
   vocalFile: File | null;
   instFile: File | null;
@@ -83,13 +82,17 @@ export function QuickPanel({
   keyShift: number;
   setKeyShift: (v: number) => void;
   disabled: boolean;
+  hideFiles?: boolean;
+  hideKeyShift?: boolean;
 }) {
   return (
     <div className="flex flex-col gap-2">
-      <div className="grid gap-2 sm:grid-cols-2">
-        <FilePick label="🎤 보컬 스템 WAV 선택" sub="Suno 등에서 분리한 보컬 스템" file={vocalFile} onPick={onVocal} disabled={disabled} />
-        <FilePick label="🎹 반주 스템 WAV 선택" sub="보컬을 뺀 반주(Inst) 스템" file={instFile} onPick={onInst} disabled={disabled} />
-      </div>
+      {!hideFiles ? (
+        <div className="grid gap-2 sm:grid-cols-2">
+          <FilePick label="🎤 보컬 스템 WAV 선택" sub="Suno 등에서 분리한 보컬 스템" file={vocalFile} onPick={onVocal} disabled={disabled} />
+          <FilePick label="🎹 반주 스템 WAV 선택" sub="보컬을 뺀 반주(Inst) 스템" file={instFile} onPick={onInst} disabled={disabled} />
+        </div>
+      ) : null}
 
       <div className="step-box flex flex-col gap-2.5">
         <SliderRow
@@ -152,18 +155,20 @@ export function QuickPanel({
           onChange={(v) => setQuick({ stereoWidthPct: v })}
           format={(v) => `${v}%`}
         />
-        <SliderRow
-          label="🎵 키(음높이) 조절"
-          hint="속도 유지 · 반키 단위"
-          value={keyShift}
-          min={-3}
-          max={3}
-          step={0.5}
-          defaultValue={0}
-          disabled={disabled}
-          onChange={setKeyShift}
-          format={(v) => keyShiftLabel(v)}
-        />
+        {!hideKeyShift ? (
+          <SliderRow
+            label="🎵 키(음높이) 조절"
+            hint="속도 유지 · 반키 단위"
+            value={keyShift}
+            min={-3}
+            max={3}
+            step={0.5}
+            defaultValue={0}
+            disabled={disabled}
+            onChange={setKeyShift}
+            format={(v) => keyShiftLabel(v)}
+          />
+        ) : null}
         <SliderRow
           label="저음 펀치 EQ (100Hz)"
           hint="킥·베이스 두께"
@@ -269,6 +274,7 @@ export function MasterPanel({
   phase,
   setPhase,
   disabled,
+  hideFiles = false,
 }: {
   masterFile: File | null;
   onMaster: (f: File | null) => void;
@@ -289,16 +295,19 @@ export function MasterPanel({
   phase: "linear" | "analog";
   setPhase: (v: "linear" | "analog") => void;
   disabled: boolean;
+  hideFiles?: boolean;
 }) {
   return (
     <div className="flex flex-col gap-2">
-      <FilePick
-        label="🎧 통짜 마스터 WAV 선택 (6스템 자동 분리)"
-        sub="AI가 Demucs 6스템으로 분리한 뒤 EQ·LUFS·리미팅을 적용합니다"
-        file={masterFile}
-        onPick={onMaster}
-        disabled={disabled}
-      />
+      {!hideFiles ? (
+        <FilePick
+          label="🎧 통짜 마스터 WAV 선택 (6스템 자동 분리)"
+          sub="AI가 Demucs 6스템으로 분리한 뒤 EQ·LUFS·리미팅을 적용합니다"
+          file={masterFile}
+          onPick={onMaster}
+          disabled={disabled}
+        />
+      ) : null}
 
       <div className="step-box flex flex-col gap-2.5">
         <b className="text-[0.8rem]">🎚️ 6-Band 파라메트릭 EQ</b>

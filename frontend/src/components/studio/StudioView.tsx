@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
-import { Alert, Card, Empty, Meter, SectionTitle, SliderRow, Spinner, Tag } from "@/components/ui";
+import { Alert, Card, Meter, SectionTitle, SliderRow, Tag } from "@/components/ui";
 import { FilePick, MasterPanel, QuickPanel, type QuickMutes } from "./ProPanels";
+import { DropZone, ProcessingSteps, StepBar, StepHead, type StudioStep } from "./StudioParts";
 import { apiFetch, ApiClientError, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { studioEntitlement, planOf, FREE_BETA, isFreeBetaActive } from "@/lib/plans";
 import type { SurveyState } from "@/lib/survey";
@@ -15,9 +16,9 @@ import {
   DEFAULT_QUICK_PRO,
   DEFAULT_STEMS,
   OUTPUT_MODES,
-  STUDIO_MODES,
   defaultStudioRequest,
   keyShiftLabel,
+  lufsLabel,
   outputModeInfo,
   type EqBandId,
   type QuickProParam,
@@ -32,6 +33,37 @@ type ProTier = "quick" | "master";
 interface UploadResult {
   key: string;
   demo: boolean;
+}
+
+/** 원클릭 추천 프리셋 — 소비자 말 설명 */
+const PRESET_ICON: Record<OutputMode, string> = {
+  natural: "🌿",
+  stream: "🎧",
+  loud: "⚡",
+  video: "📱",
+  license: "🏢",
+};
+
+const PRESET_PLAIN: Record<OutputMode, string> = {
+  natural: "원음의 여유와 생동감을 살려요. 발라드·CCM·어쿠스틱에 잘 어울려요.",
+  stream: "유튜브·스포티파이 기준 음량. 어떤 곡에나 무난한 기본값이에요.",
+  loud: "작은 스피커에서도 힘 있게 들려요. 댄스·록·트로트에 좋아요.",
+  video: "유튜브·쇼츠·릴스에 맞춘 균형. 영상에 올릴 곡이면 이걸 고르세요.",
+  license: "광고·매장·홍보영상에 어울리는 여유 있는 음량이에요.",
+};
+
+function presetName(label: string): string {
+  return label.replace(/^\S+\s+/, "");
+}
+
+function fmtElapsed(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function fmtLufs(v: number | null | undefined): string {
+  return typeof v === "number" ? v.toFixed(1) : "-";
 }
 
 export function StudioView() {
@@ -72,7 +104,18 @@ export function StudioView() {
   const [surveyOpen, setSurveyOpen] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+
+  const [abMode, setAbMode] = useState<"before" | "after">("after");
+  const [matchVol, setMatchVol] = useState(true);
+  const abAudioRef = useRef<HTMLAudioElement | null>(null);
+  const pendingSeek = useRef<{ time: number; play: boolean } | null>(null);
+
+  const step1Ref = useRef<HTMLDivElement>(null);
+  const step2Ref = useRef<HTMLDivElement>(null);
+  const step3Ref = useRef<HTMLDivElement>(null);
 
   /* 유료 전환 의향 설문 상태 — 2회 사용 후 3번째 업로드·실행에서 1회 노출 */
   async function loadSurvey() {
@@ -126,6 +169,27 @@ export function StudioView() {
     return () => clearInterval(timer);
   }, [job]);
 
+  const jobActive = !!job && ["queued", "dispatched", "running"].includes(job.status);
+  const jobDone = job?.status === "succeeded";
+
+  /* 처리 중 경과 시간 */
+  useEffect(() => {
+    if (!job || !jobActive) return;
+    const start = Date.parse(job.createdAt) || Date.now();
+    const tick = () => setElapsed(Math.max(0, Math.floor((Date.now() - start) / 1000)));
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job?.id, jobActive]);
+
+  /* 작업이 생기면 3단계(결과)로 부드럽게 안내 */
+  useEffect(() => {
+    if (!job?.id) return;
+    const t = setTimeout(() => step3Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
+    return () => clearTimeout(t);
+  }, [job?.id]);
+
   const setQuick = (patch: Partial<QuickProParam>) => setQuickState((prev) => ({ ...prev, ...patch }));
   const setMutes = (patch: Partial<QuickMutes>) => setMutesState((prev) => ({ ...prev, ...patch }));
   const setMb = (patch: Partial<typeof mb>) => setMbState((prev) => ({ ...prev, ...patch }));
@@ -140,6 +204,15 @@ export function StudioView() {
     setLufs(info.targetLufs);
     setTruePeak(info.truePeakDbtp);
   };
+
+  /** 새 곡을 고르면 이전 결과는 지운다 (다른 곡 결과와 헷갈리지 않도록) */
+  function resetForNewSong() {
+    setJob(null);
+    setNotice(null);
+    setError(null);
+    setFileError(null);
+    setAbMode("after");
+  }
 
   async function uploadFile(file: File): Promise<UploadResult> {
     const init = await apiFetch<{ key: string; uploadUrl: string | null; demo: boolean }>("/api/studio/upload", {
@@ -228,8 +301,9 @@ export function StudioView() {
   }
 
   async function run(skipSurveyCheck = false) {
-    if (busy) return;
+    if (busy || jobActive) return;
     setError(null);
+    setFileError(null);
     setNotice(null);
     if (!user) {
       openLogin();
@@ -241,12 +315,13 @@ export function StudioView() {
     }
 
     const need: string[] = [];
-    if (mode === "simple" && !simpleFile) need.push("완성 WAV");
+    if (mode === "simple" && !simpleFile) need.push("곡(WAV)");
     if (mode === "quick_pro" && !vocalFile) need.push("보컬 스템");
     if (mode === "quick_pro" && !instFile) need.push("반주 스템");
     if (mode === "master_pro" && !masterFile) need.push("통짜 마스터 WAV");
     if (need.length) {
-      setError(`${need.join(", ")} 파일을 선택해 주세요.`);
+      setFileError(`아직 ${need.join(", ")} 파일이 없어요. 1단계에서 곡을 먼저 올려 주세요.`);
+      step1Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
 
@@ -273,6 +348,7 @@ export function StudioView() {
         { method: "POST", body: JSON.stringify(payload) },
       );
 
+      setAbMode("after");
       setJob({
         id: res.jobId,
         songId: null,
@@ -305,15 +381,11 @@ export function StudioView() {
     }
   }
 
-  const disabled = !user || !entitlement.allowed || busy;
-  const statusLabel: Record<string, string> = {
-    queued: "대기열 접수",
-    dispatched: "GPU 배정",
-    running: "처리 중",
-    succeeded: "완료",
-    failed: "실패",
-    canceled: "취소",
-  };
+  const disabled = busy || (!!user && !entitlement.allowed);
+  const hasSource = mode === "simple" ? !!simpleFile : mode === "quick_pro" ? !!(vocalFile && instFile) : !!masterFile;
+  const currentStep: StudioStep = job ? 3 : hasSource ? 2 : 1;
+  const betaActive = isFreeBetaActive();
+
   const report = (job?.report ?? null) as
     | {
         input?: { lufs?: number; true_peak_dbtp?: number };
@@ -326,47 +398,213 @@ export function StudioView() {
       }
     | null;
 
+  const inLufs = report?.input?.lufs;
+  const outLufs = report?.output?.lufs;
+  const canMatchVol = typeof inLufs === "number" && typeof outLufs === "number" && Math.abs(outLufs - inLufs) > 0.05;
+
+  /* 음량 맞춤 A/B — 더 큰 쪽을 낮춰 같은 음량으로 비교 */
+  function matchGain(kind: "before" | "after"): number {
+    if (!matchVol || !canMatchVol) return 1;
+    const d = (outLufs as number) - (inLufs as number);
+    const g = Math.pow(10, -Math.abs(d) / 20);
+    if (d > 0) return kind === "after" ? g : 1;
+    return kind === "before" ? g : 1;
+  }
+
+  useEffect(() => {
+    const a = abAudioRef.current;
+    if (a) a.volume = matchGain(abMode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [abMode, matchVol, inLufs, outLufs, job?.id]);
+
+  function switchAb(next: "before" | "after") {
+    if (next === abMode) return;
+    const a = abAudioRef.current;
+    if (a) pendingSeek.current = { time: a.currentTime, play: !a.paused };
+    setAbMode(next);
+  }
+
+  const beforeLabel = mode === "quick_pro" ? "원본(보컬 스템)" : "원본(전)";
+  const modeNote =
+    tab === "simple"
+      ? "곡 하나만 올리고 장르·프리셋만 고르면 AI가 알아서 다듬어요."
+      : proTier === "quick"
+        ? "보컬·반주 두 파일을 올려 밸런스를 직접 잡아요."
+        : "6밴드 EQ·멀티밴드 컴프·6스템 믹서까지 세밀하게 조절해요.";
+
   return (
     <div className="flex flex-col gap-3">
+      {/* ============ 헤더 ============ */}
       <Card>
-        <SectionTitle title="🎛️ AI 스튜디오" right={demo ? "체험 모드" : plan ? `${plan.label} · 재처리 ${plan.retriesPerSong}회` : "로그인 필요"} />
-        <div className="mt-2 flex gap-1.5">
+        <SectionTitle
+          title="🎛️ AI 믹싱·마스터링 스튜디오"
+          right={demo ? "체험 모드" : plan ? `${plan.label} · 재처리 ${plan.retriesPerSong}회` : "로그인 필요"}
+        />
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {betaActive ? <span className="tag tag-sel">🎁 무료 오픈 베타 {FREE_BETA.periodLabel}</span> : null}
+          {betaActive ? <span className="tag tag-bgm">월 {FREE_BETA.monthlyUploads}곡 무료</span> : null}
+          <span className="tag">무손실 WAV 전용</span>
+        </div>
+        <p className="mt-2 text-[0.82rem] leading-relaxed text-muted">
+          Suno 등으로 만든 곡(WAV)을 올리면 AI가 음색과 음량을 다듬어 스트리밍에 맞는 사운드로 만들어 드립니다. 음향을 몰라도
+          <b className="text-ink"> 3단계</b>면 충분해요.
+        </p>
+        <div className="mt-3 flex gap-1.5">
           <button type="button" className={`seg-tab ${tab === "simple" ? "active" : ""}`} onClick={() => setTab("simple")}>
-            🟢 일반용 (원클릭 자동)
+            🟢 간편 모드
+            <span className="mt-0.5 block text-[0.66rem] font-medium">원클릭 자동</span>
           </button>
           <button type="button" className={`seg-tab ${tab === "pro" ? "active" : ""}`} onClick={() => setTab("pro")}>
-            🎛️ 전문가용 (2스템 정밀 수동)
+            🎛️ 전문가 모드
+            <span className="mt-0.5 block text-[0.66rem] font-medium">스템 · 세부 조절</span>
           </button>
         </div>
-        <p className="mt-2 text-[0.72rem] leading-relaxed text-muted">
-          {STUDIO_MODES.find((m) => m.id === mode)?.sub} · 무손실 WAV 16/24-bit · 실제 Service 는 GPU 워커가 Demucs·EQ·LUFS·트루피크
-          리미팅을 수행합니다.
-        </p>
+        <p className="mt-2 text-[0.74rem] leading-relaxed text-muted">{modeNote}</p>
+      </Card>
 
-        {user && plan?.tier === "free" && isFreeBetaActive() ? (
-          <p className="mt-1.5 text-[0.72rem] font-semibold text-primary">
-            🎉 무료 오픈 베타 ({FREE_BETA.periodLabel}) — 월 {FREE_BETA.monthlyUploads}곡 · 전문가 스튜디오까지 전 기능 무료
-          </p>
-        ) : null}
+      {/* ============ 스텝 바 ============ */}
+      <StepBar current={currentStep} done1={hasSource} done2={jobDone} />
 
-        {user && !entitlement.allowed ? (
-          <div className="mt-2">
-            <Alert tone={entitlement.previewOnly ? "warn" : "info"}>
-              {entitlement.previewOnly ? <b>👀 미리보기 모드: </b> : null}
-              {entitlement.reason}{" "}
-              {entitlement.previewOnly ? (
-                <Link href="/room" className="font-bold underline">
-                  요금제 안내
-                </Link>
-              ) : null}
-            </Alert>
+      {/* ============ 1단계 · 곡 올리기 ============ */}
+      <Card>
+        <div ref={step1Ref} className="scroll-mt-24" />
+        <StepHead
+          no={1}
+          title="곡 올리기"
+          sub={tab === "simple" ? "믹싱·마스터링할 노래 한 곡을 올려 주세요. WAV 파일 하나면 충분해요." : "전문가 모드에서 쓸 스템 파일을 올려 주세요."}
+          done={hasSource}
+          right={<span className="text-[0.68rem] font-bold text-muted">WAV 16/24-bit · 150MB 이하</span>}
+        />
+
+        {tab === "simple" ? (
+          <div className="mt-3 flex flex-col gap-2.5">
+            <DropZone
+              file={simpleFile}
+              disabled={disabled}
+              onPick={(f) => {
+                resetForNewSong();
+                setSimpleFile(f);
+              }}
+              onReject={(m) => {
+                resetForNewSong();
+                setFileError(m);
+              }}
+            />
+            {fileError ? <Alert tone="warn">{fileError}</Alert> : null}
+            <div className="fmt-chips">
+              <span className="fmt-chip ok">✅ WAV 16/24-bit · 44.1/48kHz</span>
+              <span className="fmt-chip">⏱ 보컬 6분 / 연주곡 10분</span>
+              <span className="fmt-chip">📦 150MB 이하</span>
+              <span className="fmt-chip">ℹ️ MP3·FLAC은 WAV로 변환 후</span>
+            </div>
+            {simpleFile && beforeUrl ? (
+              <div className="rounded-2xl border border-line bg-surface2 p-2.5">
+                <div className="mb-1 px-1 text-[0.7rem] font-bold text-muted">🎧 올린 곡 미리 듣기 — 맞는 곡인지 확인하세요</div>
+                <audio controls src={beforeUrl} className="w-full" />
+              </div>
+            ) : null}
           </div>
-        ) : null}
+        ) : (
+          <div className="mt-3 flex flex-col gap-2.5">
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              <button type="button" className={`seg-tab ${proTier === "quick" ? "active" : ""}`} onClick={() => setProTier("quick")}>
+                ⚡ 빠른 전문가 믹싱
+                <span className="mt-0.5 block text-[0.66rem] font-medium">보컬·반주 2개 스템</span>
+              </button>
+              <button type="button" className={`seg-tab ${proTier === "master" ? "active" : ""}`} onClick={() => setProTier("master")}>
+                🏆 최고의 마스터링 스튜디오
+                <span className="mt-0.5 block text-[0.66rem] font-medium">통짜 WAV 1개 · 6스템 자동 분리</span>
+              </button>
+            </div>
+            {proTier === "quick" ? (
+              <div className="grid gap-2 sm:grid-cols-2">
+                <DropZone
+                  file={vocalFile}
+                  icon="🎤"
+                  title="보컬 스템(WAV) 올리기"
+                  sub="Suno·DAW에서 분리한 보컬 파일"
+                  cta="🎤 보컬 고르기"
+                  disabled={disabled}
+                  onPick={(f) => {
+                    resetForNewSong();
+                    setVocalFile(f);
+                  }}
+                  onReject={(m) => {
+                    resetForNewSong();
+                    setFileError(m);
+                  }}
+                />
+                <DropZone
+                  file={instFile}
+                  icon="🎹"
+                  title="반주 스템(WAV) 올리기"
+                  sub="보컬을 뺀 반주(Inst) 파일"
+                  cta="🎹 반주 고르기"
+                  disabled={disabled}
+                  onPick={(f) => {
+                    resetForNewSong();
+                    setInstFile(f);
+                  }}
+                  onReject={(m) => {
+                    resetForNewSong();
+                    setFileError(m);
+                  }}
+                />
+              </div>
+            ) : (
+              <DropZone
+                file={masterFile}
+                icon="🎧"
+                title="통짜 마스터 WAV 올리기"
+                sub="AI가 6스템으로 나눠 EQ·음압·리미팅을 정밀하게 다듬어요."
+                cta="🎧 곡 고르기"
+                disabled={disabled}
+                onPick={(f) => {
+                  resetForNewSong();
+                  setMasterFile(f);
+                }}
+                onReject={(m) => {
+                  resetForNewSong();
+                  setFileError(m);
+                }}
+              />
+            )}
+            {fileError ? <Alert tone="warn">{fileError}</Alert> : null}
+          </div>
+        )}
 
-        <div className="mt-2 grid gap-2 sm:grid-cols-2">
-          <label className="flex flex-col gap-1 text-[0.78rem] font-semibold">
-            장르
-            <select className="field" value={genre} onChange={(e) => setGenre(e.target.value)}>
+        {hasSource ? (
+          <button
+            type="button"
+            className="btn btn-block btn-lg mt-3"
+            onClick={() => step2Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          >
+            다음: 마스터링 설정 →
+          </button>
+        ) : null}
+      </Card>
+
+      {/* ============ 2단계 · 마스터링 다듬기 ============ */}
+      <Card>
+        <div ref={step2Ref} className="scroll-mt-24" />
+        <StepHead
+          no={2}
+          title="마스터링 다듬기"
+          sub={
+            mode === "master_pro"
+              ? "EQ·멀티밴드·6스템 밸런스·출력 음압을 세밀하게 조절하세요."
+              : "장르를 고르면 어울리는 프리셋을 추천해 드려요. 하나만 고르면 나머지는 AI가 알아서 맞춰요."
+          }
+          done={jobDone}
+        />
+
+        <div className="mt-3 flex flex-col gap-3">
+          <label className="flex flex-col gap-1 text-[0.8rem] font-extrabold">
+            <span className="flex flex-wrap items-center justify-between gap-1">
+              <span>🎼 장르</span>
+              <span className="text-[0.68rem] font-semibold text-muted">장르에 맞춰 추천 프리셋이 바뀌어요</span>
+            </span>
+            <select className="field" value={genre} onChange={(e) => setGenre(e.target.value)} disabled={disabled}>
               {GENRES.map((g) => (
                 <option key={g} value={g}>
                   {g}
@@ -374,120 +612,45 @@ export function StudioView() {
               ))}
             </select>
           </label>
-          <div className="flex flex-col gap-1 text-[0.78rem] font-semibold">
-            <span>키(음높이) 조절</span>
-            <div className="rounded-[9px] border border-line bg-surface2 px-2.5 py-2 font-mono text-[0.8rem]">{keyShiftLabel(keyShift)}</div>
-          </div>
-        </div>
-        <div className="mt-1">
-          <SliderRow
-            label="🎵 반키 단위 조절"
-            hint="속도 유지 · -3.0 ~ +3.0"
-            value={keyShift}
-            min={-3}
-            max={3}
-            step={0.5}
-            defaultValue={0}
-            disabled={disabled}
-            onChange={setKeyShift}
-            format={keyShiftLabel}
-          />
-        </div>
-      </Card>
 
-      <Card>
-        <SectionTitle title="🎯 레퍼런스 곡 매칭" right="선택 · 상업 1티어 음질" />
-        <p className="mt-1 text-[0.72rem] leading-relaxed text-muted">
-          좋아하는 상업 음반(WAV)을 올리면 그 곡의 32밴드 톤 발런스·음압·밀도를 측정해 내 곡을 그쪽으로 맞춥니다. 6밴드 EQ 뒤에서
-          제로 위상으로 적용되고, 최종 음압은 위에서 고른 목표 LUFS 를 그대로 따릅니다.
-        </p>
-        <div className="mt-2">
-          <FilePick
-            label="🎯 기준곡 WAV 선택 (선택)"
-            sub="톤 밸런스를 맞출 상업 음원 1곡"
-            file={refFile}
-            onPick={setRefFile}
-            disabled={disabled}
-          />
-        </div>
-        <div className="mt-2">
-          <SliderRow
-            label="매칭 강도"
-            hint="0% = 끔 · 100% = 기준곡에 최대한 맞춤"
-            value={matchStrength}
-            min={0}
-            max={100}
-            step={5}
-            defaultValue={0}
-            disabled={disabled}
-            onChange={setMatchStrength}
-            format={(v) => `${v}%`}
-          />
-        </div>
-        {matchStrength > 0 && !refFile ? (
-          <div className="mt-1">
-            <Alert tone="warn">기준곡 파일을 고르지 않으면 매칭 없이 진행됩니다.</Alert>
-          </div>
-        ) : null}
-        {matchStrength > 0 && refFile ? (
-          <p className="mt-1 text-[0.7rem] font-semibold text-primary">
-            ✅ {refFile.name} · 강도 {matchStrength}% 로 매칭합니다
-          </p>
-        ) : null}
-      </Card>
-
-      {tab === "simple" ? (
-        <Card>
-          <SectionTitle title="🟢 일반용 · 원클릭 자동" right="분석 → 자동 EQ → LUFS → 리미팅" />
-          <div className="mt-2">
-            <FilePick
-              label="📁 무손실 WAV 음원 파일 선택"
-              sub="클릭하여 PC 또는 스마트폰에서 WAV 파일을 불러오세요"
-              file={simpleFile}
-              onPick={setSimpleFile}
-              disabled={disabled}
-            />
-            <p className="mt-1 text-[0.7rem] text-muted">
-              무손실 WAV(16/24-bit) · <b>보컬 6분 / 경음악 10분 (150MB 이하)</b> · 보컬·반주 2스템은 위 [전문가용] 탭에서 이용
-            </p>
-          </div>
-
-          <div className="mt-3">
-            <b className="text-[0.82rem]">출력모드 선택</b>
-            <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-              {OUTPUT_MODES.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => changeOutputMode(m.id)}
-                  className={`rounded-[10px] border px-2 py-2 text-left text-[0.74rem] font-bold leading-tight ${
-                    outputMode === m.id ? "border-primary bg-primary-soft text-primary" : "border-line bg-surface text-ink"
-                  }`}
-                >
-                  {m.label}
-                  {recommended === m.id ? <span className="ml-1 text-[0.62rem] text-gold">⭐ AI 추천</span> : null}
-                  <span className="mt-0.5 block text-[0.66rem] font-medium text-muted">
-                    {m.sub} · {m.targetLufs} LUFS
-                  </span>
-                </button>
-              ))}
+          {mode !== "master_pro" ? (
+            <div>
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
+                <b className="text-[0.84rem]">✨ 원클릭 추천 프리셋</b>
+                <span className="text-[0.68rem] text-muted">음향을 몰라도 ⭐ AI 추천을 고르면 돼요</span>
+              </div>
+              <div className="preset-grid" role="group" aria-label="원클릭 추천 프리셋">
+                {OUTPUT_MODES.map((m) => {
+                  const on = outputMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => changeOutputMode(m.id)}
+                      disabled={disabled}
+                      className={`preset-tile ${on ? "active" : ""}`}
+                    >
+                      <span className="preset-ico" aria-hidden="true">
+                        {PRESET_ICON[m.id]}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="preset-name block pr-12">{presetName(m.label)}</span>
+                        <span className="preset-desc block">{PRESET_PLAIN[m.id]}</span>
+                        <span className="preset-meta block">
+                          {m.sub} · 목표 음량 {m.targetLufs} LUFS ({lufsLabel(m.targetLufs)})
+                        </span>
+                      </span>
+                      {recommended === m.id ? <span className="preset-rec">⭐ AI 추천</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        </Card>
-      ) : (
-        <Card>
-          <div className="grid gap-1.5 sm:grid-cols-2">
-            <button type="button" className={`seg-tab ${proTier === "quick" ? "active" : ""}`} onClick={() => setProTier("quick")}>
-              ⚡ 빠른 전문가 믹싱
-              <span className="mt-0.5 block text-[0.66rem] font-medium">2스템 · 직관 조절</span>
-            </button>
-            <button type="button" className={`seg-tab ${proTier === "master" ? "active" : ""}`} onClick={() => setProTier("master")}>
-              🏆 최고의 마스터링 스튜디오
-              <span className="mt-0.5 block text-[0.66rem] font-medium">6스템 · 멀티밴드 · LUFS</span>
-            </button>
-          </div>
-          <div className="mt-2">
-            {proTier === "quick" ? (
+          ) : null}
+
+          {tab === "pro" ? (
+            proTier === "quick" ? (
               <QuickPanel
                 vocalFile={vocalFile}
                 instFile={instFile}
@@ -500,6 +663,7 @@ export function StudioView() {
                 keyShift={keyShift}
                 setKeyShift={setKeyShift}
                 disabled={disabled}
+                hideFiles
               />
             ) : (
               <MasterPanel
@@ -522,122 +686,326 @@ export function StudioView() {
                 phase={phase}
                 setPhase={setPhase}
                 disabled={disabled}
+                hideFiles
               />
-            )}
-          </div>
-        </Card>
-      )}
-
-      <Card>
-        <div className="flex flex-col gap-2">
-          {busy && uploadPct > 0 ? (
-            <div className="flex flex-col gap-1">
-              <span className="text-[0.72rem] text-muted">R2 업로드 {uploadPct}%</span>
-              <Meter value={uploadPct} />
-            </div>
+            )
           ) : null}
+
+          <details className="adv">
+            <summary>🎚️ 고급 설정 (선택) — 키 조절 · 레퍼런스 곡 매칭</summary>
+            <div className="adv-body">
+              {mode !== "quick_pro" ? (
+                <div className="flex flex-col gap-1.5">
+                  <b className="text-[0.8rem]">🎵 키(음높이) 조절</b>
+                  <div className="rounded-[10px] border border-line bg-surface px-2.5 py-2 font-mono text-[0.8rem]">
+                    {keyShiftLabel(keyShift)}
+                  </div>
+                  <SliderRow
+                    label="반키 단위 조절"
+                    hint="속도는 그대로 · -3.0 ~ +3.0"
+                    value={keyShift}
+                    min={-3}
+                    max={3}
+                    step={0.5}
+                    defaultValue={0}
+                    disabled={disabled}
+                    onChange={setKeyShift}
+                    format={keyShiftLabel}
+                  />
+                </div>
+              ) : null}
+
+              <div className="flex flex-col gap-1.5">
+                <b className="text-[0.8rem]">🎯 레퍼런스 곡 매칭 — 좋아하는 음반 톤에 맞추기</b>
+                <p className="text-[0.72rem] leading-relaxed text-muted">
+                  상업 음반(WAV)을 기준곡으로 올리면 그 곡의 32밴드 톤 밸런스·음압·밀도를 측정해 내 곡을 그쪽으로 맞춥니다.
+                  최종 음량은 위에서 고른 프리셋을 따릅니다.
+                </p>
+                <FilePick
+                  label="🎯 기준곡 WAV 선택 (선택)"
+                  sub="톤 밸런스를 맞출 상업 음원 1곡"
+                  file={refFile}
+                  onPick={setRefFile}
+                  disabled={disabled}
+                />
+                <SliderRow
+                  label="매칭 강도"
+                  hint="0% = 끔 · 100% = 기준곡에 최대한 맞춤"
+                  value={matchStrength}
+                  min={0}
+                  max={100}
+                  step={5}
+                  defaultValue={0}
+                  disabled={disabled}
+                  onChange={setMatchStrength}
+                  format={(v) => `${v}%`}
+                />
+                {matchStrength > 0 && !refFile ? <Alert tone="warn">기준곡 파일을 고르지 않으면 매칭 없이 진행됩니다.</Alert> : null}
+                {matchStrength > 0 && refFile ? (
+                  <p className="text-[0.72rem] font-bold text-primary">✅ {refFile.name} · 강도 {matchStrength}% 로 매칭합니다</p>
+                ) : null}
+              </div>
+            </div>
+          </details>
+
+          {user && !entitlement.allowed ? (
+            <Alert tone={entitlement.previewOnly ? "warn" : "info"}>
+              {entitlement.previewOnly ? <b>👀 미리보기 모드: </b> : null}
+              {entitlement.reason}{" "}
+              {entitlement.previewOnly ? (
+                <Link href="/room" className="font-bold underline">
+                  요금제 안내
+                </Link>
+              ) : null}
+            </Alert>
+          ) : null}
+
           {error ? <Alert tone="error">{error}</Alert> : null}
           {notice ? <Alert tone="info">{notice}</Alert> : null}
 
-          <button type="button" className="btn" onClick={() => void run()} disabled={disabled}>
-            {busy ? "처리 준비 중…" : user ? "▶ 믹싱·마스터링 시작" : "로그인하고 시작하기"}
+          {busy && uploadPct > 0 ? (
+            <div className="flex flex-col gap-1">
+              <span className="text-[0.72rem] text-muted">파일 올리는 중… {uploadPct}%</span>
+              <Meter value={uploadPct} />
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            className="btn btn-block btn-lg"
+            onClick={() => void run()}
+            disabled={disabled || jobActive}
+          >
+            {busy
+              ? "처리 준비 중…"
+              : jobActive
+                ? "처리 중… (아래 3단계에서 진행 상황을 보여 드려요)"
+                : !user
+                  ? "🔑 로그인하고 무료로 시작하기"
+                  : jobDone
+                    ? "🔁 새 설정으로 다시 시작"
+                    : "▶ AI 믹싱·마스터링 시작"}
           </button>
+          <p className="text-center text-[0.7rem] leading-relaxed text-muted">
+            {betaActive ? `무료 베타 기간이라 지금은 월 ${FREE_BETA.monthlyUploads}곡까지 무료예요. ` : ""}
+            시작하면 3단계에서 진행 상황과 결과를 볼 수 있어요.
+          </p>
+        </div>
+      </Card>
 
-          {job ? (
-            <div className="step-box flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <b className="text-[0.82rem]">
-                  {statusLabel[job.status] ?? job.status} · 목표 {job.targetLufs} LUFS / {job.truePeakDbtp} dBTP
-                </b>
-                <Tag tone={job.status === "succeeded" ? "bgm" : job.status === "failed" ? "default" : "sel"}>
-                  {job.demo ? "체험" : "실제 렌더"}
-                </Tag>
+      {/* ============ 3단계 · 전/후 비교 · WAV 저장 ============ */}
+      <Card>
+        <div ref={step3Ref} className="scroll-mt-24" />
+        <StepHead
+          no={3}
+          title="전/후 비교 · WAV 저장"
+          sub="원본과 마스터를 번갈아 들으며 확인하고, 무손실 WAV로 저장하세요."
+          done={jobDone}
+        />
+
+        <div className="mt-3">
+          {!job ? (
+            <div className="step-box flex flex-col items-center gap-1 py-6 text-center">
+              <div className="text-[0.88rem] font-extrabold">아직 만든 결과가 없어요</div>
+              <p className="max-w-[420px] text-[0.76rem] leading-relaxed text-muted">
+                1단계에서 곡을 올리고 2단계에서 <b className="text-ink">[▶ AI 믹싱·마스터링 시작]</b>을 누르면, 이곳에 진행 상황과
+                결과, 큰 [WAV 저장] 버튼이 나타납니다.
+              </p>
+            </div>
+          ) : job.status === "failed" ? (
+            <Alert tone="error">
+              처리에 실패했어요: {job.error ?? "알 수 없는 오류"} — 위의 [▶ AI 믹싱·마스터링 시작]을 다시 눌러 주세요.
+            </Alert>
+          ) : jobActive ? (
+            <>
+              <ProcessingSteps status={job.status} progress={job.progress} />
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[0.72rem] text-muted">
+                <span>⏱ 경과 {fmtElapsed(elapsed)} · 보통 2~4분 걸려요 (곡 길이에 따라 달라요)</span>
+                <span className="font-mono">작업 ID {job.id.slice(0, 8)}</span>
               </div>
-              <Meter value={job.progress} tone={job.status === "failed" ? "gold" : "primary"} />
-              <span className="font-mono text-[0.7rem] text-muted">
-                {job.status === "failed" ? job.error ?? "처리 실패" : `${job.progress}% · 작업 ID ${job.id.slice(0, 8)}`}
-              </span>
+              <p className="mt-2 text-[0.72rem] leading-relaxed text-muted">
+                화면을 닫지 마세요. 처리가 끝나면 결과와 [WAV 저장] 버튼이 저절로 나타납니다. 잠시 숫자가 멈춘 듯 보여도 서버에서
+                계속 처리 중이에요.
+              </p>
+            </>
+          ) : jobDone ? (
+            <>
+              {/* 성공 배너 */}
+              <div className="result-hero">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="rounded-full border border-emerald-200/30 bg-white/10 px-2.5 py-1 text-[0.66rem] font-extrabold">
+                    ✨ 완성!
+                  </span>
+                  <Tag tone="bgm">{job.demo ? "체험 결과" : "실제 렌더 완료"}</Tag>
+                </div>
+                <div className="mt-2 text-[1.15rem] font-black tracking-tight">마스터링이 끝났어요. 들어 보세요!</div>
+                <p className="mt-1 text-[0.78rem] leading-relaxed text-cyan-50/75">
+                  아래 A / B 버튼으로 원본과 마스터를 <b>같은 음량</b>으로 번갈아 들으며 차이를 확인하세요.
+                </p>
 
-              {job.status === "succeeded" ? (
-                <>
+                {report?.output ? (
+                  <div className="compare-row mt-3">
+                    <div className="compare-pill">
+                      <span className="text-[0.66rem] font-bold text-cyan-50/70">원본 음량 (LUFS)</span>
+                      <b>{fmtLufs(report.input?.lufs)} LUFS</b>
+                      <small>유튜브·스포티파이 표준은 -14 LUFS</small>
+                    </div>
+                    <span aria-hidden="true">→</span>
+                    <div
+                      className="compare-pill"
+                      style={{ borderColor: "rgba(110,231,183,.5)", background: "rgba(16,185,129,.16)" }}
+                    >
+                      <span className="text-[0.66rem] font-bold text-emerald-100/85">마스터 음량 (LUFS)</span>
+                      <b>{fmtLufs(report.output.lufs)} LUFS</b>
+                      <small>
+                        {lufsLabel(report.output.lufs ?? -14)} · 소리 찢어짐 한계 {report.output.true_peak_dbtp ?? "-"} dBTP
+                      </small>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* A/B 플레이어 */}
+              {job.resultUrl ? (
+                <div className="mt-3 rounded-2xl border border-line bg-surface2 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="ab-switch" role="group" aria-label="원본과 마스터 전환">
+                      <button type="button" className={`ab-btn ${abMode === "before" ? "on" : ""}`} onClick={() => switchAb("before")}>
+                        A · {beforeLabel}
+                      </button>
+                      <button
+                        type="button"
+                        className={`ab-btn after ${abMode === "after" ? "on" : ""}`}
+                        onClick={() => switchAb("after")}
+                      >
+                        B · ✨ 마스터
+                      </button>
+                    </div>
+                    {canMatchVol ? (
+                      <label className="flex items-center gap-1.5 text-[0.74rem] font-bold">
+                        <input type="checkbox" checked={matchVol} onChange={(e) => setMatchVol(e.target.checked)} />
+                        🔊 음량 같게 맞춰 듣기
+                      </label>
+                    ) : null}
+                  </div>
+                  <audio
+                    ref={abAudioRef}
+                    controls
+                    src={(abMode === "before" ? beforeUrl : job.resultUrl) ?? undefined}
+                    className="mt-2 w-full"
+                    onLoadedMetadata={(e) => {
+                      const p = pendingSeek.current;
+                      if (!p) return;
+                      pendingSeek.current = null;
+                      try {
+                        e.currentTarget.currentTime = Math.min(p.time, e.currentTarget.duration || p.time);
+                      } catch {
+                        /* 메타데이터 없음 */
+                      }
+                      if (p.play) void e.currentTarget.play().catch(() => {});
+                    }}
+                  />
+                  <p className="mt-1.5 text-[0.7rem] leading-relaxed text-muted">
+                    {canMatchVol && matchVol
+                      ? "음량 차이를 자동으로 맞춘 공정 비교예요. 음색·질감·선명함 차이만 들려요."
+                      : "원본과 마스터의 실제 음량 그대로 들려줍니다. ‘음량 같게 맞춰 듣기’를 켜면 공정하게 비교할 수 있어요."}
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-3 rounded-2xl border border-line bg-surface2 p-3">
+                  {beforeUrl ? <audio controls src={beforeUrl} className="w-full" /> : null}
+                  <p className="mt-1.5 text-[0.7rem] leading-relaxed text-muted">
+                    체험 모드에서는 실제 결과 파일이 만들어지지 않습니다. 실제 배포에서는 서버가 만든 마스터 WAV를 여기서 듣고
+                    저장합니다.
+                  </p>
+                </div>
+              )}
+
+              {/* 큰 저장 버튼 */}
+              {job.resultUrl ? (
+                <a className="dl-big mt-3" href={job.resultUrl} download={`K-AI_MUSIC_${job.id.slice(0, 8)}.wav`}>
+                  💾 완성된 WAV 저장
+                  {job.resultBytes ? (
+                    <span className="text-[0.76rem] font-bold opacity-70">({(job.resultBytes / 1024 / 1024).toFixed(1)}MB)</span>
+                  ) : null}
+                </a>
+              ) : (
+                <button type="button" className="btn btn-block btn-lg mt-3" disabled>
+                  💾 완성된 WAV 저장 (체험 모드에서는 파일 없음)
+                </button>
+              )}
+
+              {/* 상세 측정값 */}
+              <details className="adv mt-3">
+                <summary>📊 상세 측정값 보기 — 쉬운 말로 풀어 보기</summary>
+                <div className="adv-body">
+                  <p className="text-[0.72rem] leading-relaxed text-muted">
+                    <b className="text-ink">LUFS</b> = 스트리밍 서비스가 맞추는 <b>표준 음량</b>이에요. 유튜브·스포티파이는 -14
+                    LUFS를 기준으로 삼아요. <b className="text-ink">트루피크(dBTP)</b> = 소리가 찢어지지 않게 지키는{" "}
+                    <b>최대 한계선</b>이에요(-1.0 이하면 안전). <b className="text-ink">LRA(다이내믹)</b> = 소리가 작게·크게
+                    숨쉬는 폭, 곧 <b>생동감</b>이에요.
+                  </p>
                   {report?.output ? (
-                    <div className="grid grid-cols-2 gap-1.5 text-[0.72rem]">
-                      <div className="rounded-[8px] border border-line bg-surface px-2 py-1.5">
-                        <b>입력</b>
+                    <div className="grid grid-cols-2 gap-1.5 text-[0.74rem]">
+                      <div className="rounded-[12px] border border-line bg-surface px-2.5 py-2">
+                        <b>원본</b>
                         <div className="text-muted">
-                          {report.input?.lufs ?? "-"} LUFS · TP {report.input?.true_peak_dbtp ?? "-"} dB
+                          {report.input?.lufs ?? "-"} LUFS · 트루피크 {report.input?.true_peak_dbtp ?? "-"} dBTP
                         </div>
                       </div>
-                      <div className="rounded-[8px] border border-line bg-surface px-2 py-1.5">
-                        <b>출력</b>
+                      <div className="rounded-[12px] border border-line bg-surface px-2.5 py-2">
+                        <b>마스터</b>
                         <div className="text-muted">
-                          {report.output.lufs ?? "-"} LUFS · TP {report.output.true_peak_dbtp ?? "-"} dB
+                          {report.output.lufs ?? "-"} LUFS · 트루피크 {report.output.true_peak_dbtp ?? "-"} dBTP
                         </div>
                       </div>
                     </div>
                   ) : null}
-
                   {report?.applied?.reference_match?.enabled ? (
-                    <p className="text-[0.7rem] leading-relaxed text-muted">
+                    <p className="text-[0.72rem] leading-relaxed text-muted">
                       🎯 레퍼런스 매칭: 톤 차이 {report.applied.reference_match.tonal_distance_before_db ?? "-"}dB →{" "}
                       <b className="text-primary">{report.applied.reference_match.tonal_distance_after_db ?? "-"}dB</b>
                     </p>
                   ) : null}
                   {report?.applied?.pitch_engine && report.applied.pitch_engine !== "none" ? (
-                    <p className="text-[0.7rem] text-muted">
+                    <p className="text-[0.72rem] text-muted">
                       🎵 키 조절 엔진: {report.applied.pitch_engine === "rubberband" ? "Rubberband (포먼트 보존)" : "폴백 엔진"}
                     </p>
                   ) : null}
+                  <p className="text-[0.72rem] text-muted">
+                    출력 설정: 목표 {job.targetLufs} LUFS · 트루피크 한계 {job.truePeakDbtp} dBTP · {mode === "master_pro" && exportFmt === "32_96" ? "32-bit / 96kHz" : "24-bit / 48kHz"} WAV
+                  </p>
+                </div>
+              </details>
 
-                  <div className="grid gap-1.5 sm:grid-cols-2">
-                    {beforeUrl ? (
-                      <div className="rounded-[8px] border border-line bg-surface px-2 py-1.5">
-                        <div className="text-[0.7rem] font-bold">원본(전) 듣기</div>
-                        <audio controls src={beforeUrl} className="mt-1 w-full" />
-                      </div>
-                    ) : null}
-                    {job.resultUrl ? (
-                      <div className="rounded-[8px] border border-primary bg-surface px-2 py-1.5">
-                        <div className="text-[0.7rem] font-bold text-primary">✨ 믹싱·마스터링(후) 듣기</div>
-                        <audio controls src={job.resultUrl} className="mt-1 w-full" />
-                      </div>
-                    ) : (
-                      <div className="rounded-[8px] border border-line bg-surface px-2 py-1.5 text-[0.7rem] text-muted">
-                        체험 모드에서는 결과 파일이 생성되지 않습니다. 실제 배포에서 R2 서명 URL 로 재생·저장됩니다.
-                      </div>
-                    )}
-                  </div>
-
-                  {job.resultUrl ? (
-                    <a className="btn text-center" href={job.resultUrl} download={`K-AI_MUSIC_${job.id.slice(0, 8)}.wav`}>
-                      💾 믹싱·마스터링 WAV 저장
-                    </a>
-                  ) : (
-                    <button type="button" className="btn opacity-45" disabled>
-                      💾 믹싱·마스터링 WAV 저장
-                    </button>
-                  )}
-
-                  <Link className="btn-sub text-center" href="/room">
-                    📤 완성곡을 내 방에서 심사 접수하기
-                  </Link>
-                </>
-              ) : null}
-            </div>
-          ) : (
-            <Empty>파일을 올리고 [믹싱·마스터링 시작]을 누르면 1차 분석 → 처리 → 저장 순서로 진행됩니다.</Empty>
-          )}
+              <div className="mt-3 grid gap-1.5 sm:grid-cols-2">
+                <Link className="btn-sub text-center" href="/room">
+                  📤 완성곡을 내 방에서 심사 접수하기
+                </Link>
+                <button
+                  type="button"
+                  className="btn-sub text-center"
+                  onClick={() => step1Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                >
+                  ↺ 다른 곡도 다듬기
+                </button>
+              </div>
+            </>
+          ) : null}
         </div>
       </Card>
 
+      {/* 로그인 안내 (비로그인) */}
       {!user ? (
         <Card>
-          <p className="text-[0.78rem] leading-relaxed text-muted">
-            스튜디오는 로그인 후 사용할 수 있습니다. 체험 모드에서는 실제 파일 전송 없이 화면과 큐 흐름을 확인할 수 있습니다.
-          </p>
-          <button type="button" className="btn-sub mt-2" onClick={openLogin}>
-            로그인 / 체험 시작
-          </button>
+          <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-[0.8rem] leading-relaxed text-muted">
+              스튜디오는 로그인 후 사용할 수 있어요. 지금은 파일을 골라 화면을 미리 둘러볼 수 있습니다.
+            </p>
+            <button type="button" className="btn shrink-0" onClick={openLogin}>
+              🔑 로그인 / 체험 시작
+            </button>
+          </div>
         </Card>
       ) : null}
 

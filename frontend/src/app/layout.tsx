@@ -4,13 +4,13 @@ import { SessionProvider } from "@/components/SessionProvider";
 import { AppShell } from "@/components/AppShell";
 
 export const metadata: Metadata = {
-  title: "K-AI MUSIC · AI 음악 평가·믹싱·매장 BGM",
+  title: "K-AI MUSIC · AI 믹싱·마스터링 · 공정 심사 · 매장 BGM",
   description:
-    "AI 음악을 5단계로 심사하고, 6스템 마스터링으로 다듬어 공정 차트와 매장 BGM 수익까지 연결하는 한국AI음악협회 공식 플랫폼.",
+    "AI 음악을 무료로 믹싱·마스터링하고, 5단계 공정 심사로 차트와 매장 BGM 수익까지 연결하는 한국AI음악협회 공식 플랫폼.",
   applicationName: "K-AI MUSIC",
   openGraph: {
     title: "K-AI MUSIC",
-    description: "AI 음악, 평가받고 다듬어 매장 수익으로.",
+    description: "AI 음악을, 무대에 올릴 사운드로 — 무료 AI 믹싱·마스터링과 공정 심사.",
     type: "website",
   },
   robots: { index: true, follow: true },
@@ -21,14 +21,21 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f4f6fb" },
-    { media: "(prefers-color-scheme: dark)", color: "#0b0f19" },
+    { media: "(prefers-color-scheme: light)", color: "#f4f4fb" },
+    { media: "(prefers-color-scheme: dark)", color: "#06070f" },
   ],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="ko">
+      <head>
+        <link rel="preconnect" href="https://cdn.jsdelivr.net" crossOrigin="anonymous" />
+        <link
+          rel="stylesheet"
+          href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
+        />
+      </head>
       <body>
         <SessionProvider>
           <AppShell>{children}</AppShell>

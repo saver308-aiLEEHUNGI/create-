@@ -289,18 +289,16 @@ export function RoomView() {
               </div>
             ) : null}
 
-            <label
-              className="flex cursor-pointer items-center justify-between rounded-[10px] px-3.5 py-2.5"
-              style={{ background: "#fef08a", border: "2px solid #eab308" }}
-            >
-              <span>
-                <span className="block text-[0.84rem] font-extrabold" style={{ color: "#713f12" }}>
+            <label className={`filepick ${file ? "has-file" : ""}`}>
+              <span className="min-w-0">
+                <span className="block break-all text-[0.82rem] font-extrabold">
                   {file ? `✅ ${file.name}` : "📁 믹싱·마스터링 끝난 WAV 파일 선택"}
                 </span>
-                <span className="mt-0.5 block text-[0.7rem]" style={{ color: "#854d0e" }}>
+                <span className="mt-0.5 block text-[0.7rem] text-muted">
                   {file ? `${(file.size / 1024 / 1024).toFixed(1)}MB` : "저장해 둔 완성 WAV 파일을 고르거나 스튜디오 완료곡을 올리세요"}
                 </span>
               </span>
+              <span className="shrink-0 rounded-full border border-line bg-surface px-2.5 py-1 text-[0.7rem] font-bold">찾아보기</span>
               <input
                 type="file"
                 accept="audio/wav,.wav"
@@ -396,7 +394,7 @@ export function RoomView() {
               </div>
             ) : null}
 
-            <button type="button" className="btn" disabled={uploading} onClick={() => void upload()} style={{ background: "#059669" }}>
+            <button type="button" className="btn btn-green" disabled={uploading} onClick={() => void upload()}>
               {uploading ? "업로드·검증 중…" : "📤 심사 업로드 시작 (1차 AI 판단 즉시 실행)"}
             </button>
           </div>

@@ -16,10 +16,34 @@ const ROADMAP = [
   { label: "매장·차트", desc: "PREMIUM · BGM 정산", tone: "primary" },
 ];
 
+const STUDIO_STEPS = [
+  { n: 1, title: "곡 올리기", desc: "Suno 등으로 만든 WAV를 끌어다 놓기만 하면 돼요." },
+  { n: 2, title: "AI 믹싱·마스터링", desc: "장르만 고르면 음색·음압을 스트리밍 표준에 맞춰요." },
+  { n: 3, title: "전/후 비교 · WAV 저장", desc: "음량을 맞춘 A/B로 듣고 무손실 WAV로 저장하세요." },
+];
+
+const FEATURES = [
+  {
+    icon: "🎯",
+    title: "원클릭 AI 마스터링",
+    desc: "장르를 고르면 AI가 EQ·컴프·리미팅을 자동으로 세팅합니다. 음향을 몰라도 2~4분이면 끝나요.",
+  },
+  {
+    icon: "🎚️",
+    title: "6밴드 콘솔 · 레퍼런스 매칭",
+    desc: "좋아하는 상업 음반을 기준곡으로 올리면 톤 밸런스를 그쪽으로 맞춰 줍니다. 세밀 조절도 열려 있어요.",
+  },
+  {
+    icon: "🔊",
+    title: "음량 맞춘 진짜 A/B 비교",
+    desc: "소리만 커진 착시 없이 원본과 마스터를 같은 음량으로 번갈아 들으며 차이를 확인합니다.",
+  },
+];
+
 const GUIDE = [
   {
     title: "① 어떤 파일을 올릴 수 있나요?",
-    body: "무손실 WAV(16/24-bit, 44.1/48kHz)만 접수합니다. MP3·M4A·영상 파일은 받지 않으며, 영상은 유튜브 링크로만 등록합니다. 보컬곡 6분·경음악 10분, 150MB 이하입니다.",
+    body: "무손실 WAV(16/24-bit, 44.1/48kHz)만 접수합니다. MP3·M4A·영상 파일은 받지 않으며, MP3·FLAC는 무손실 WAV로 변환해 올려 주세요. 영상은 유튜브 링크로만 등록합니다. 보컬곡 6분·경음악 10분, 150MB 이하입니다.",
   },
   {
     title: "② AI가 내 곡을 학습에 쓰나요?",
@@ -46,6 +70,18 @@ const GUIDE = [
     body: "마이페이지에서 언제든 원클릭 해지할 수 있습니다. 다만 이미 처리된 마스터링·심사는 청약철회가 제한되며, 무료 체험 후 자동 유료 전환은 하지 않습니다(전환 30일 전 동의).",
   },
 ];
+
+/** 히어로용 장식 파형 (CSS 애니메이션) */
+function HeroWave() {
+  const bars = [0.35, 0.55, 0.8, 0.5, 0.95, 0.65, 0.4, 0.85, 1, 0.6, 0.45, 0.75, 0.92, 0.5, 0.7, 0.38, 0.82, 0.58, 0.9, 0.48, 0.66, 0.34];
+  return (
+    <div className="wave" aria-hidden="true">
+      {bars.map((h, i) => (
+        <i key={i} style={{ ["--h" as string]: String(h), ["--i" as string]: String(i) }} />
+      ))}
+    </div>
+  );
+}
 
 export function HomeView() {
   const { user, openLogin } = useSession();
@@ -101,56 +137,107 @@ export function HomeView() {
   );
 
   return (
-    <div className="flex flex-col gap-3">
-      {/* HERO */}
-      <Card>
-        <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap gap-1.5">
-            <Tag tone="sel">AI 학습 절대 미사용</Tag>
-            <Tag>무손실 WAV 전용</Tag>
-            <Tag tone="bgm">미신탁 · 공연권료 0원</Tag>
+    <div className="flex flex-col gap-4 sm:gap-5">
+      {/* ============ HERO ============ */}
+      <section className="hero">
+        <span className="hero-glow g1" aria-hidden="true" />
+        <span className="hero-glow g2" aria-hidden="true" />
+        <div className="relative z-10 grid gap-7 lg:grid-cols-[1.08fr_0.92fr] lg:items-center lg:gap-10">
+          <div>
+            <div className="flex flex-wrap gap-2">
+              <span className="hero-chip">✨ 한국AI음악협회 공식</span>
+              <span className="hero-chip">🔒 AI 학습 미사용</span>
+              {betaActive ? <span className="hero-chip gold">🎁 무료 오픈 베타 · 월 5곡 무료</span> : null}
+            </div>
+
+            <h1 className="hero-title">
+              당신의 AI 음악을,
+              <br />
+              <span className="hero-accent">무대에 올릴 사운드로.</span>
+            </h1>
+            <p className="hero-sub">
+              Suno 등으로 만든 곡을 WAV로 올리면 AI 믹싱·마스터링부터 5단계 공정 심사, 차트와 매장 BGM 수익까지 한 곳에서
+              이어집니다.
+            </p>
+
+            <div className="mt-6 flex flex-wrap items-center gap-2.5">
+              <Link href="/studio" className="btn btn-lg hero-cta">
+                🎵 내 곡 올리고 무료로 시작
+              </Link>
+              <Link href="/chart" className="hero-ghost">
+                📊 공정차트 보기
+              </Link>
+              {!user ? (
+                <button type="button" className="hero-ghost" onClick={openLogin}>
+                  체험 로그인
+                </button>
+              ) : null}
+            </div>
+            <p className="hero-note">
+              {betaActive
+                ? `무료 오픈 베타 ${FREE_BETA.periodLabel} · 월 ${FREE_BETA.monthlyUploads}곡 무료 · 무손실 WAV 전용`
+                : "무손실 WAV 16/24-bit 전용 · 보컬 6분 / 연주곡 10분 · 150MB 이하"}
+            </p>
           </div>
-          <h1 className="text-[1.28rem] font-black leading-snug">AI 음악, 평가받고 다듬어 매장 수익으로</h1>
-          <p className="text-[0.82rem] leading-relaxed text-muted">
-            5단계 공정 심사 · 6스템 AI 마스터링 · 매장 BGM 정산까지 한 곳에서. Suno 등으로 만든 곡을 무손실 WAV로 올리면
-            AI 청음부터 전문가 심사, 차트·매장 배치까지 이어집니다.
-          </p>
-          <div className="mt-1 flex flex-wrap gap-2">
-            <Link className="btn" href="/studio">
-              🎛️ AI 스튜디오 시작
-            </Link>
-            <Link className="btn-sub" href="/chart">
-              📊 공정차트 보기
-            </Link>
-            {!user ? (
-              <button type="button" className="btn-sub" onClick={openLogin}>
-                체험 로그인
-              </button>
-            ) : null}
+
+          {/* 히어로 글래스 패널: 파형 + 3단계 */}
+          <div className="hero-panel floaty">
+            <div className="flex items-center justify-between gap-2">
+              <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[0.66rem] font-extrabold text-white/90">
+                🎛️ AI 스튜디오 미리보기
+              </span>
+              <span className="text-[0.66rem] font-bold text-white/60">WAV → 2~4분</span>
+            </div>
+            <div className="mt-3 rounded-2xl border border-white/10 bg-black/25 px-3 py-2">
+              <HeroWave />
+              <div className="mt-1.5 flex justify-between font-mono text-[0.62rem] text-white/55">
+                <span>BEFORE · 원본</span>
+                <span className="text-cyan-200">AFTER · 마스터</span>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-col gap-2">
+              {STUDIO_STEPS.map((s) => (
+                <div key={s.n} className="hero-step">
+                  <b>{s.n}</b>
+                  <div className="min-w-0">
+                    <div className="text-[0.82rem] font-extrabold leading-tight text-white">{s.title}</div>
+                    <div className="mt-0.5 text-[0.68rem] leading-snug text-white/60">{s.desc}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
-      </Card>
+      </section>
 
-      {/* 로드맵 */}
+      {/* ============ FEATURES ============ */}
+      <section className="grid gap-3 md:grid-cols-3">
+        {FEATURES.map((f) => (
+          <div key={f.title} className="feature-card">
+            <div className="feature-ico" aria-hidden="true">
+              {f.icon}
+            </div>
+            <h3>{f.title}</h3>
+            <p className="mt-1.5 text-[0.8rem] leading-relaxed text-muted">{f.desc}</p>
+          </div>
+        ))}
+      </section>
+
+      {/* ============ 로드맵 ============ */}
       <Card>
         <SectionTitle title="🗺️ 유료 AI 곡 5단계 배치 로드맵" right="업로드 → AI → 블라인드 → 전문가 → 매장" />
-        <div className="mt-2 grid grid-cols-5 gap-1.5">
+        <div className="timeline mt-3">
           {ROADMAP.map((step, i) => (
-            <div
-              key={step.label}
-              className={`rounded-[10px] border p-1.5 text-center ${
-                step.tone === "primary" ? "border-primary bg-primary-soft" : "border-line bg-surface2"
-              }`}
-            >
-              <div className="text-[0.62rem] font-black text-muted">{i + 1}</div>
-              <div className="text-[0.7rem] font-bold leading-tight">{step.label}</div>
-              <div className="mt-0.5 text-[0.6rem] leading-tight text-muted">{step.desc}</div>
+            <div key={step.label} className={`timeline-item ${step.tone === "primary" ? "now" : ""}`}>
+              <span className="timeline-num">{i + 1}</span>
+              <div className="text-[0.78rem] font-extrabold leading-tight">{step.label}</div>
+              <div className="mt-0.5 text-[0.66rem] leading-snug text-muted">{step.desc}</div>
             </div>
           ))}
         </div>
       </Card>
 
-      {/* 차트 TOP 5 */}
+      {/* ============ 차트 TOP 5 ============ */}
       <Card>
         <SectionTitle title="🏆 오늘의 PREMIUM · SELECTED" right={<Link href="/chart">전체보기 ›</Link>} />
         {loading ? (
@@ -162,10 +249,16 @@ export function HomeView() {
         ) : (
           <div className="mt-2 flex flex-col gap-1.5">
             {top.map((item) => (
-              <div key={item.songId} className="flex items-center gap-2 rounded-[9px] border border-line bg-surface2 px-2.5 py-2">
-                <b className="w-6 text-center font-mono text-[0.85rem] text-primary">{item.rank}</b>
+              <div key={item.songId} className="flex items-center gap-2.5 rounded-2xl border border-line bg-surface2 px-3 py-2.5 transition hover:border-primary">
+                <b
+                  className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl font-mono text-[0.86rem] ${
+                    item.rank <= 3 ? "bg-gradient-to-br from-amber-300 to-amber-500 text-amber-950" : "bg-surface text-primary"
+                  }`}
+                >
+                  {item.rank}
+                </b>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[0.82rem] font-bold">{item.title}</div>
+                  <div className="truncate text-[0.86rem] font-extrabold">{item.title}</div>
                   <div className="truncate text-[0.7rem] text-muted">
                     {item.artist} · {item.genre}
                   </div>
@@ -173,7 +266,7 @@ export function HomeView() {
                 <Tag tone={item.grade === "PREMIUM" ? "prem" : item.grade === "BGM" ? "bgm" : "sel"}>
                   {item.grade === "PREMIUM" ? "PREMIUM" : item.grade === "BGM" ? "매장BGM" : "SELECTED"}
                 </Tag>
-                <span className="hidden font-mono text-[0.7rem] text-muted sm:inline">{item.chartScore.toFixed(1)}</span>
+                <span className="hidden font-mono text-[0.72rem] font-bold text-primary sm:inline">{item.chartScore.toFixed(1)}</span>
               </div>
             ))}
           </div>
@@ -183,16 +276,13 @@ export function HomeView() {
       <div className="grid gap-3 md:grid-cols-2">
         {/* 플랜/쿼터 */}
         <Card>
-          <SectionTitle
-            title="💳 회원 플랜 & 이번 달 업로드"
-            right={user ? plan?.label : "로그인 필요"}
-          />
+          <SectionTitle title="💳 회원 플랜 & 이번 달 업로드" right={user ? plan?.label : "로그인 필요"} />
           <div className="mt-2 flex flex-col gap-2">
             {user ? (
               <>
-                <div className="flex justify-between text-[0.78rem]">
+                <div className="flex justify-between text-[0.8rem]">
                   <b>이번 달 업로드</b>
-                  <span className="font-mono">
+                  <span className="font-mono font-bold">
                     {user.uploadsThisMonth} / {user.uploadLimit}곡
                   </span>
                 </div>
@@ -210,28 +300,33 @@ export function HomeView() {
                 <p className="text-[0.72rem] leading-relaxed text-muted">{plan?.note}</p>
               </>
             ) : (
-              <p className="text-[0.78rem] leading-relaxed text-muted">
+              <p className="text-[0.8rem] leading-relaxed text-muted">
                 {freePlan.label}: 월 {freePlan.monthlyUploads}곡 업로드
-                {freePlan.proStudio === "full" ? "·전문가 스튜디오(스템 믹싱)까지 전 기능" : ""}·5단계 진단·블라인드
-                평가 참여를 제공합니다{betaActive ? ` (${FREE_BETA.periodLabel})` : ""}. 일반 10,000원(월 20곡), 실버
-                15,000원(월 30곡·전문가 스튜디오), 골드 20,000원(월 50곡·6스템)입니다.
+                {freePlan.proStudio === "full" ? "·전문가 스튜디오(스템 믹싱)까지 전 기능" : ""}·5단계 진단·블라인드 평가 참여를
+                제공합니다{betaActive ? ` (${FREE_BETA.periodLabel})` : ""}. 일반 10,000원(월 20곡), 실버 15,000원(월 30곡·전문가
+                스튜디오), 골드 20,000원(월 50곡·6스템)입니다.
               </p>
             )}
-            <Link className="btn-sub text-center" href="/room">
-              내 방에서 업로드하기
-            </Link>
+            <div className="flex flex-wrap gap-1.5">
+              <Link className="btn flex-1" href="/studio">
+                🎛️ 스튜디오에서 곡 다듬기
+              </Link>
+              <Link className="btn-sub flex-1" href="/room">
+                내 방에서 업로드하기
+              </Link>
+            </div>
           </div>
         </Card>
 
         {/* A/B 체험 */}
         <Card>
           <SectionTitle title="🔊 음량 매칭 A/B 체험" right="실제 Web Audio 테스트" />
-          <p className="mt-1 text-[0.76rem] leading-relaxed text-muted">
-            원본과 마스터링본은 음량이 달라 크게 들리는 쪽이 좋게 느껴집니다. 아래는 동일 음량으로 맞춘 비교
-            사운드입니다(테스트 톤).
+          <p className="mt-1 text-[0.78rem] leading-relaxed text-muted">
+            원본과 마스터링본은 음량이 달라 크게 들리는 쪽이 좋게 느껴집니다. 아래는 동일 음량으로 맞춘 비교 사운드입니다(테스트
+            톤).
           </p>
-          <div className="mt-2 flex items-center gap-1.5 rounded-[10px] border border-line bg-surface2 p-2">
-            <span className="text-[0.72rem] font-bold text-primary">
+          <div className="mt-2 flex items-center gap-2 rounded-2xl border border-line bg-surface2 p-2.5">
+            <span className="text-[0.74rem] font-bold text-primary">
               {abMode === "orig" ? "원본 (음량 낮음)" : "✨ AI 마스터 (동일 음압)"}
             </span>
             <svg viewBox="0 0 320 36" className="h-8 min-w-0 flex-1" preserveAspectRatio="none">
@@ -253,18 +348,40 @@ export function HomeView() {
         </Card>
       </div>
 
-      {/* 안내서 */}
+      {/* ============ 안내서 ============ */}
       <Card>
         <SectionTitle title="📘 회원 이용 안내서 (7가지)" right="펼쳐서 확인" />
         <div className="mt-2 flex flex-col divide-y divide-line">
           {GUIDE.map((item) => (
-            <details key={item.title} className="py-2">
-              <summary className="cursor-pointer text-[0.8rem] font-bold">{item.title}</summary>
-              <p className="mt-1 text-[0.76rem] leading-relaxed text-muted">{item.body}</p>
+            <details key={item.title} className="group py-2.5">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[0.83rem] font-bold">
+                {item.title}
+                <span className="text-muted transition group-open:rotate-45">＋</span>
+              </summary>
+              <p className="mt-1.5 text-[0.78rem] leading-relaxed text-muted">{item.body}</p>
             </details>
           ))}
         </div>
       </Card>
+
+      {/* ============ CTA BAND ============ */}
+      <section className="cta-band">
+        <span className="hero-glow g1" aria-hidden="true" />
+        <div className="relative z-10 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+          <div>
+            <div className="hero-chip">🎁 무료 베타 진행 중</div>
+            <h2 className="mt-3 text-[1.35rem] font-black leading-snug tracking-tight sm:text-[1.7rem]">
+              지금 내 곡을 올려, 스트리밍 표준 사운드로 다듬어 보세요.
+            </h2>
+            <p className="mt-1.5 text-[0.82rem] text-white/70">
+              WAV 업로드 → AI 믹싱·마스터링 → 전/후 비교 → 무손실 WAV 저장. 음향 지식 없이도 됩니다.
+            </p>
+          </div>
+          <Link href="/studio" className="btn btn-lg hero-cta shrink-0">
+            🎵 스튜디오 시작하기
+          </Link>
+        </div>
+      </section>
     </div>
   );
 }
