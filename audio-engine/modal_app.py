@@ -3,6 +3,8 @@ Modal 배포 — 같은 FastAPI 앱을 서버리스 GPU로 올린다.
 
   pip install modal
   modal secret create kaim-audio ENGINE_API_KEY=... WORKER_CALLBACK_SECRET=...
+  modal secret create kaim-r2 R2_ACCOUNT_ID=... R2_ACCESS_KEY_ID=... \
+      R2_SECRET_ACCESS_KEY=... R2_BUCKET=kaim-audio     # (선택) 워커가 R2 를 직접 읽을 때
   modal deploy modal_app.py
 
 배포 후 URL 예: https://<workspace>--kaim-audio-engine.modal.run
@@ -46,7 +48,12 @@ volume = modal.Volume.from_name("kaim-models", create_if_missing=True)
     timeout=1800,
     memory=16384,
     volumes={"/models": volume},
-    secrets=[modal.Secret.from_name("kaim-audio")],
+    secrets=[
+        modal.Secret.from_name("kaim-audio"),
+        # 입력·결과는 presigned URL 로 주고받으므로 지금은 필수가 아니다.
+        # 워커가 R2 객체를 직접 list/get 해야 하는 작업이 생겼을 때 쓴다.
+        modal.Secret.from_name("kaim-r2"),
+    ],
     env={"TORCH_HOME": "/models/torch", "STEM_SEPARATOR": "auto"},
 )
 @modal.concurrent(max_inputs=1)
