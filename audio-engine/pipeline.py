@@ -55,11 +55,11 @@ ROOT_PC_BY_GENRE = {
 
 # 프로토타입 STUDIO_GENRE_PROFILES 와 같은 취지의 장르 프리셋
 GENRE_PRESETS: dict[str, dict[str, Any]] = {
-    "발라드": {"low": (250, -1.4), "presence": (3200, 1.5), "air": (10000, 1.8), "comp": (-20.0, 2.5), "deess": -1.2},
-    "트로트": {"low": (120, 1.4), "presence": (2600, 1.3), "air": (9000, 0.8), "comp": (-18.0, 3.0), "deess": -1.0},
-    "K-POP": {"low": (90, 1.6), "presence": (3600, 2.0), "air": (10000, 1.6), "comp": (-16.0, 4.0), "deess": -1.5},
-    "CCM": {"low": (300, -1.0), "presence": (2800, 1.0), "air": (11000, 2.2), "comp": (-22.0, 2.2), "deess": -1.0},
-    "그 외": {"low": (200, -0.8), "presence": (3000, 1.2), "air": (10000, 1.4), "comp": (-20.0, 2.5), "deess": -1.2},
+    "발라드": {"low": (250, -0.8), "presence": (3200, 1.3), "air": (9500, 2.4), "comp": (-20.0, 2.5), "deess": -1.2},
+    "트로트": {"low": (120, 1.2), "presence": (2600, 1.3), "air": (9000, 1.8), "comp": (-18.0, 3.0), "deess": -1.0},
+    "K-POP": {"low": (90, 1.2), "presence": (3400, 1.6), "air": (9500, 2.8), "comp": (-16.0, 3.6), "deess": -1.4},
+    "CCM": {"low": (300, -0.8), "presence": (2800, 1.1), "air": (10000, 2.6), "comp": (-22.0, 2.2), "deess": -1.0},
+    "그 외": {"low": (300, -1.2), "presence": (3200, 0.8), "air": (10500, 1.5), "comp": (-20.0, 2.5), "deess": -1.0},
 }
 
 OUTPUT_TILT = {
@@ -106,11 +106,13 @@ def _mix_stems(stems: dict[str, np.ndarray], params: list[dict]) -> tuple[np.nda
     out = np.zeros((2, n), dtype=np.float32)
     muted: list[str] = []
     applied: list[dict] = []
+    seen: set[str] = set()
     for p in params:
         name = str(p.get("name"))
         stem = stems.get(name)
         if stem is None:
             continue
+        seen.add(name)
         gain_db = float(p.get("gain_db", 0.0))
         if p.get("muted"):
             muted.append(name)
@@ -121,6 +123,13 @@ def _mix_stems(stems: dict[str, np.ndarray], params: list[dict]) -> tuple[np.nda
         out[0] += layer[0] * g * gl
         out[1] += layer[1] * g * gr
         applied.append({"name": name, "gain_db": gain_db, "pan": p.get("pan", 0.0)})
+    # 4스템 UI 등에서 빠진 스템(guitar, piano 등)은 버리지 않고 원음 비율(0dB)로 유지
+    for name, stem in stems.items():
+        if name in seen:
+            continue
+        layer = _fit(stem, n)
+        out[0] += layer[0]
+        out[1] += layer[1]
     return out, muted, applied
 
 
@@ -211,12 +220,22 @@ def _quick_chain(vocal: np.ndarray, inst: np.ndarray, sr: int, params: dict, rep
 def _master_chain(x: np.ndarray, sr: int, params: dict, report: dict) -> np.ndarray:
     separation = "none"
     stems: dict[str, np.ndarray] = {}
-    if params.get("stems") or params.get("add_instruments"):
+    stem_params = params.get("stems") or [
+        {"name": "vocals", "gain_db": 1.2},
+        {"name": "drums", "gain_db": 0.4},
+        {"name": "bass", "gain_db": 0.0},
+        {"name": "other", "gain_db": -0.6},
+    ]
+    needs_stem_mix = any(
+        bool(s.get("muted")) or abs(float(s.get("gain_db", 0.0))) >= 0.05 or abs(float(s.get("pan", 0.0))) >= 0.01
+        for s in stem_params
+    )
+    if needs_stem_mix or params.get("add_instruments"):
         prefer = os.environ.get("STEM_SEPARATOR", "auto")
         stems, separation = separate_six_stems(x, sr, prefer=prefer)
         report["applied"]["separation"] = separation
 
-        mix, muted, applied = _mix_stems(stems, params.get("stems") or [])
+        mix, muted, applied = _mix_stems(stems, stem_params)
         if applied or muted:
             # 스템 합이 0이 되지 않도록(전부 제거) 원본으로 대체
             if float(np.max(np.abs(mix))) < 1e-6:
@@ -237,9 +256,25 @@ def _master_chain(x: np.ndarray, sr: int, params: dict, report: dict) -> np.ndar
             report["applied"]["instrument_key"] = {"root": root_name, "confidence": round(confidence, 3), "bpm": round(bpm, 1)}
 
     eq_bands = params.get("eq_bands") or []
-    if eq_bands:
+    has_active_eq = any(abs(float(b.get("gain_db", b.get("gainDb", 0.0)))) >= 0.05 for b in eq_bands)
+    if has_active_eq:
         x = apply_eq(x, sr, eq_bands, phase_mode=str(params.get("phase_mode", "linear")))
         report["applied"]["eq_bands"] = eq_bands
+    else:
+        # 사용자 커스텀 EQ가 비어 있을 때도 장르별 맑은 에어/저중역 정리를 기본 적용
+        genre = str(params.get("genre") or "그 외")
+        preset = GENRE_PRESETS.get(genre, GENRE_PRESETS["그 외"])
+        default_bands = [
+            {"type": "high_pass", "freq": 30, "gain_db": 0, "q": 0.707},
+            {"type": "peak", "freq": preset["low"][0], "gain_db": preset["low"][1], "q": 1.0},
+            {"type": "peak", "freq": preset["presence"][0], "gain_db": round(preset["presence"][1], 2), "q": 0.9},
+            {"type": "peak", "freq": 6500, "gain_db": preset["deess"], "q": 1.3},
+            {"type": "high_shelf", "freq": preset["air"][0], "gain_db": preset["air"][1], "q": 0.7},
+        ]
+        x = apply_eq(x, sr, default_bands, phase_mode=str(params.get("phase_mode", "linear")))
+        x = stereo_width(x, 106.0)
+        report["applied"]["eq_bands"] = default_bands
+        report["applied"]["auto_polish"] = {"genre": genre, "stereo_width_pct": 106.0}
 
     mb = params.get("multiband") or {}
     x = multiband_compress(
@@ -382,7 +417,7 @@ def render(
 
     step(92)
     out_path = os.path.join(workdir, "master.wav")
-    subtype = "FLOAT" if bit_depth == 32 else "PCM_24"
+    subtype = "FLOAT" if bit_depth == 32 else ("PCM_16" if bit_depth == 16 else "PCM_24")
     sf.write(out_path, x.T, sr, subtype=subtype)
 
     out_metrics = analyze_short(x, sr)
