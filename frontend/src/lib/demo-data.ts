@@ -13,6 +13,7 @@ export const DEMO_USER: SessionUser = {
   name: "체험 계정",
   plan: "gold",
   role: "admin",
+  admin: true,
   points: 2400,
   pendingPoints: 600,
   uploadsThisMonth: 7,

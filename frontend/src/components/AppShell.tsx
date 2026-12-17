@@ -29,8 +29,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { user, demo, loading, openLogin, signOut } = useSession();
   const plan = user ? planOf(user.plan) : null;
-  // 관리자 전용 메뉴는 관리자에게만 노출(페이지·API 자체도 role 을 검사한다)
-  const visibleMoreNav = () => MORE_NAV.filter((n) => !n.adminOnly || user?.role === "admin");
+  // 관리자 전용 메뉴는 관리자에게만 노출 (role='admin' 또는 ADMIN_EMAILS)
+  const isAdminUser = Boolean(user?.admin || user?.role === "admin");
+  const visibleMoreNav = () => MORE_NAV.filter((n) => !n.adminOnly || isAdminUser);
 
   return (
     <div className="min-h-dvh bg-bg">

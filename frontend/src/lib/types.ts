@@ -48,6 +48,8 @@ export interface SessionUser {
   name: string;
   plan: PlanTier;
   role: UserRole;
+  /** 관리자(role='admin' 또는 ADMIN_EMAILS) — 관리자 전용 메뉴 노출에 쓴다 */
+  admin: boolean;
   points: number;
   pendingPoints: number;
   uploadsThisMonth: number;

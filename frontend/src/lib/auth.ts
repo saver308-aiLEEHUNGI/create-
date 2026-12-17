@@ -1,6 +1,6 @@
-import { isDemoMode } from "./env";
+import { env, isDemoMode } from "./env";
 import { getUserFromRequest, getServiceClient } from "./supabase";
-import { planOf } from "./plans";
+import { isAdmin, planOf } from "./plans";
 import type { PlanTier, SessionUser, UserRole } from "./types";
 import { DEMO_USER } from "./demo-data";
 
@@ -90,6 +90,7 @@ export async function resolveSession(req: Request): Promise<Session | null> {
       name: row.display_name ?? row.email.split("@")[0],
       plan: row.plan,
       role: row.role,
+      admin: isAdmin(row.role, row.email, env.adminEmails),
       points: row.points ?? 0,
       pendingPoints: row.pending_points ?? 0,
       uploadsThisMonth: count ?? 0,
