@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch, ApiClientError, errorMessage } from "@/lib/client-api";
-import { SURVEY_COMMENT_MAX, type SurveyState } from "@/lib/survey";
+import { SURVEY_COMMENT_MAX, SURVEY_QUESTION, SURVEY_REASONS, type SurveyState } from "@/lib/survey";
 import { Alert } from "@/components/ui";
 
 interface Props {
@@ -57,7 +57,12 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
     return () => clearTimeout(timer);
   }, [done, finish]);
 
-  const side = useMemo(() => (willing === null ? null : willing ? state?.reasons.yes ?? [] : state?.reasons.no ?? []), [willing, state]);
+  // 상태를 아직 못 받았어도 이유 목록은 항상 보여 준다 (서버가 먼저 403 을 돌려준 경우)
+  const side = useMemo(() => {
+    if (willing === null) return null;
+    const fallback = willing ? SURVEY_REASONS.yes : SURVEY_REASONS.no;
+    return (willing ? state?.reasons?.yes : state?.reasons?.no) ?? fallback;
+  }, [willing, state]);
 
   if (!open) return null;
 
@@ -128,8 +133,7 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
         ) : (
           <>
             <p className="mt-1 text-[0.82rem] leading-relaxed">
-              {state?.question ??
-                "더 나은 AI 믹싱·마스터링 서비스를 준비하기 위해 짧은 의견을 여쭙습니다. 향후 정식 유료 서비스로 전환된다면 계속 이용하실 의향이 있으신가요? 솔직한 답변이 큰 도움이 됩니다."}
+              {state?.question ?? SURVEY_QUESTION}
             </p>
 
             <div className="mt-3 grid grid-cols-2 gap-1.5">
