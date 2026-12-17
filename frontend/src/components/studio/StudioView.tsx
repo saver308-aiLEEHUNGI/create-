@@ -438,7 +438,7 @@ export function StudioView() {
       <Card>
         <SectionTitle
           title="🎛️ AI 믹싱·마스터링 스튜디오"
-          right={demo ? "체험 모드" : plan ? `${plan.label} · 재처리 ${plan.retriesPerSong}회` : "로그인 필요"}
+          right={demo ? "체험 모드" : plan ? plan.label : "로그인 필요"}
         />
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {betaActive ? <span className="tag tag-sel">🎁 무료 오픈 베타 {FREE_BETA.periodLabel}</span> : null}
