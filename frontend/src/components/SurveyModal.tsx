@@ -1,0 +1,216 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { apiFetch, ApiClientError, errorMessage } from "@/lib/client-api";
+import { SURVEY_COMMENT_MAX, type SurveyState } from "@/lib/survey";
+import { Alert } from "@/components/ui";
+
+interface Props {
+  open: boolean;
+  state: SurveyState | null;
+  onCancel: () => void;
+  /** 응답 완료 — 이어서 원래 하려던 업로드·실행을 진행한다 */
+  onSubmitted: () => void;
+}
+
+interface PostResult {
+  ok: boolean;
+  brief: { total: number; yesCount: number; noCount: number; yesPct: number; noPct: number } | null;
+}
+
+/**
+ * 유료 전환 의향 설문 모달.
+ * 2회 사용을 마친 회원이 3번째 업로드·실행을 할 때 한 번만 뜬다.
+ * 응답을 제출해야 다음 단계로 진행된다.
+ */
+export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
+  const [willing, setWilling] = useState<boolean | null>(null);
+  const [reasons, setReasons] = useState<string[]>([]);
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<PostResult | null>(null);
+  const finished = useRef(false);
+
+  // 열릴 때마다 초기화
+  useEffect(() => {
+    if (!open) return;
+    setWilling(null);
+    setReasons([]);
+    setComment("");
+    setError(null);
+    setDone(null);
+    finished.current = false;
+  }, [open]);
+
+  /** 자동 진행과 버튼이 겹쳐도 한 번만 이어서 진행한다 */
+  const finish = useCallback(() => {
+    if (finished.current) return;
+    finished.current = true;
+    onSubmitted();
+  }, [onSubmitted]);
+
+  // 제출 완료 후 잠시 감사 인사를 보여 주고 이어서 진행
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(finish, 1200);
+    return () => clearTimeout(timer);
+  }, [done, finish]);
+
+  const side = useMemo(() => (willing === null ? null : willing ? state?.reasons.yes ?? [] : state?.reasons.no ?? []), [willing, state]);
+
+  if (!open) return null;
+
+  const toggleReason = (code: string) => {
+    setReasons((prev) => (prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]));
+  };
+
+  const submit = async () => {
+    if (willing === null) {
+      setError("찬성·반대 중 하나를 먼저 골라 주세요.");
+      return;
+    }
+    if (reasons.length === 0) {
+      setError("이유를 하나 이상 골라 주세요.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await apiFetch<PostResult>("/api/survey", {
+        method: "POST",
+        body: JSON.stringify({ willing, reasons, comment: comment.trim() || null }),
+      });
+      setDone(res);
+    } catch (err) {
+      if (err instanceof ApiClientError && err.code === "survey_already_answered") {
+        // 이미 응답한 회원 — 그대로 진행
+        setDone({ ok: true, brief: null });
+        return;
+      }
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 pt-[6vh]" role="dialog" aria-modal="true" aria-labelledby="survey-title">
+      <div className="card w-full max-w-[520px]">
+        <div className="mb-2 flex items-start justify-between gap-2">
+          <div>
+            <b id="survey-title" className="text-[0.98rem]">
+              📝 짧은 의견 부탁드립니다
+            </b>
+            <p className="mt-0.5 text-[0.68rem] text-muted">
+              {state ? `${state.usageCount}회 사용 완료 · 이 설문은 회원당 한 번만 뜹니다` : "이 설문은 회원당 한 번만 뜹니다"}
+            </p>
+          </div>
+          <button type="button" className="btn-sub px-2 py-0.5 text-[0.72rem]" onClick={onCancel} aria-label="닫기">
+            ✕
+          </button>
+        </div>
+
+        {done ? (
+          <div className="flex flex-col gap-2 py-3 text-center">
+            <b className="text-[1rem] text-primary">🙏 응답해 주셔서 감사합니다!</b>
+            {done.brief && done.brief.total > 0 ? (
+              <p className="text-[0.78rem] leading-relaxed text-muted">
+                지금까지 <b className="text-ink">{done.brief.total}명</b>이 응답했고, 그중{" "}
+                <b className="text-primary">{done.brief.yesCount}명({done.brief.yesPct}%)</b>이 유료 이용 의향이 있다고 답했습니다.
+              </p>
+            ) : null}
+            <p className="text-[0.74rem] text-muted">잠시 후 이어서 진행합니다…</p>
+            <button type="button" className="btn" onClick={finish}>
+              ▶ 지금 바로 계속하기
+            </button>
+          </div>
+        ) : (
+          <>
+            <p className="mt-1 text-[0.82rem] leading-relaxed">
+              {state?.question ??
+                "더 나은 AI 믹싱·마스터링 서비스를 준비하기 위해 짧은 의견을 여쭙습니다. 향후 정식 유료 서비스로 전환된다면 계속 이용하실 의향이 있으신가요? 솔직한 답변이 큰 도움이 됩니다."}
+            </p>
+
+            <div className="mt-3 grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setWilling(true);
+                  setReasons([]);
+                  setError(null);
+                }}
+                className={`rounded-[10px] border px-2 py-2.5 text-[0.82rem] font-bold ${willing === true ? "border-primary bg-primary-soft text-primary" : "border-line bg-surface text-ink"}`}
+              >
+                👍 찬성
+                <span className="mt-0.5 block text-[0.64rem] font-medium text-muted">유료여도 계속 이용</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWilling(false);
+                  setReasons([]);
+                  setError(null);
+                }}
+                className={`rounded-[10px] border px-2 py-2.5 text-[0.82rem] font-bold ${willing === false ? "border-primary bg-primary-soft text-primary" : "border-line bg-surface text-ink"}`}
+              >
+                👎 반대
+                <span className="mt-0.5 block text-[0.64rem] font-medium text-muted">무료일 때만 이용</span>
+              </button>
+            </div>
+
+            {side && side.length > 0 ? (
+              <div className="mt-3 flex flex-col gap-1.5">
+                <b className="text-[0.78rem]">가장 큰 이유를 골라 주세요 (복수 선택 가능)</b>
+                {side.map((reason) => {
+                  const on = reasons.includes(reason.code);
+                  return (
+                    <label
+                      key={reason.code}
+                      className={`flex cursor-pointer items-start gap-2 rounded-[9px] border px-2.5 py-2 text-[0.78rem] leading-snug ${on ? "border-primary bg-primary-soft" : "border-line bg-surface"}`}
+                    >
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 accent-[var(--primary)]"
+                        checked={on}
+                        onChange={() => toggleReason(reason.code)}
+                      />
+                      <span>{reason.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            <input
+              className="field mt-3"
+              type="text"
+              maxLength={SURVEY_COMMENT_MAX}
+              placeholder="(선택) 하고 싶은 말 한 줄 — 예: 이 기능이 있으면 좋겠어요"
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+            />
+
+            {error ? (
+              <div className="mt-2">
+                <Alert tone="error">{error}</Alert>
+              </div>
+            ) : null}
+
+            <div className="mt-3 flex gap-1.5">
+              <button type="button" className="btn-sub flex-1 justify-center" onClick={onCancel} disabled={busy}>
+                나중에
+              </button>
+              <button type="button" className="btn flex-[1.8]" onClick={() => void submit()} disabled={busy || willing === null || reasons.length === 0}>
+                {busy ? "보내는 중…" : "응답 제출하고 계속"}
+              </button>
+            </div>
+            <p className="mt-2 text-[0.68rem] leading-relaxed text-muted">
+              응답은 서비스 개선을 위한 집계에만 쓰입니다. 응답을 제출해야 다음 업로드로 진행됩니다.
+            </p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

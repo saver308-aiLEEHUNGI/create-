@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
 import { Alert, Card, Kpi, SectionTitle, Spinner } from "@/components/ui";
 import { apiFetch, errorMessage } from "@/lib/client-api";
@@ -150,6 +151,15 @@ export function AdminView() {
                   <Kpi key={plan} label={plan} value={`${count.toLocaleString()}명`} />
                 ))}
               </div>
+            </Card>
+            <Card>
+              <SectionTitle title="📊 유료 전환 의향 설문" right="2회 사용 후 1회" />
+              <p className="mt-2 text-[0.78rem] leading-relaxed text-muted">
+                회원이 2회 사용을 마치고 3번째 업로드에 들어갈 때 찬반·이유를 한 번 묻습니다. 응답은 즉시 집계됩니다.
+              </p>
+              <Link className="btn-sub mt-2 inline-block" href="/survey-stats">
+                찬반·이유 집계 보기 →
+              </Link>
             </Card>
           </div>
         </>

@@ -10,6 +10,7 @@ import { runFirstPassAnalysis } from "@/lib/song-service";
 import { GENRES, type Song } from "@/lib/types";
 import { DEMO_MY_SONGS } from "@/lib/demo-data";
 import { DEMO_UPLOAD_COOKIE, readDemoUploads, serializeDemoUploads } from "@/lib/demo-state";
+import { enforceSurveyGate } from "@/lib/survey-gate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -86,6 +87,10 @@ export async function POST(req: Request) {
   const parsed = await readJson(req, initSchema);
   if (!parsed.ok) return parsed.response;
   const body = parsed.data;
+
+  // 2회 사용 후 첫 업로드 전 설문 응답이 필요하다.
+  const gate = await enforceSurveyGate(session);
+  if (gate) return gate;
 
   const plan = planOf(session.user.plan);
   if (session.user.uploadsThisMonth >= plan.monthlyUploads) {

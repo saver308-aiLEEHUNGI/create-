@@ -8,6 +8,7 @@ import { getServiceClient } from "@/lib/supabase";
 import { buildResultKey, presignGet, presignPut } from "@/lib/r2";
 import { dispatchRender, type RenderInput } from "@/lib/audio-engine";
 import { demoJobState, demoReport, isDemoJobId, newDemoJobId, parseDemoJobId } from "@/lib/demo-jobs";
+import { enforceSurveyGate } from "@/lib/survey-gate";
 import type { StudioJob } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -25,6 +26,10 @@ export async function POST(req: Request) {
   const parsed = await readJson(req, studioRequestSchema);
   if (!parsed.ok) return parsed.response;
   const request = parsed.data;
+
+  // 0) 유료 전환 의향 설문 게이트 (2회 사용 후 1회)
+  const gate = await enforceSurveyGate(session);
+  if (gate) return gate;
 
   // 1) 요금제 권한 (일반회원의 전문가용 탭은 미리보기 전용)
   const entitlement = studioEntitlement(session.user.plan, request.mode);

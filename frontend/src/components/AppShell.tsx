@@ -14,10 +14,11 @@ const MAIN_NAV = [
   { href: "/room", icon: "👤", label: "내 방" },
 ];
 
-const MORE_NAV = [
+const MORE_NAV: { href: string; icon: string; label: string; adminOnly?: boolean }[] = [
   { href: "/bgm", icon: "☕", label: "매장 BGM" },
   { href: "/expert", icon: "🎓", label: "전문가 콘솔" },
-  { href: "/admin", icon: "🧾", label: "관리자" },
+  { href: "/survey-stats", icon: "📊", label: "전환 설문", adminOnly: true },
+  { href: "/admin", icon: "🧾", label: "관리자", adminOnly: true },
 ];
 
 function isActive(pathname: string, href: string): boolean {
@@ -28,8 +29,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { user, demo, loading, openLogin, signOut } = useSession();
   const plan = user ? planOf(user.plan) : null;
-  // 관리자 메뉴는 관리자에게만 노출(페이지 자체도 role 을 검사한다)
-  const visibleMoreNav = () => (user?.role === "admin" ? MORE_NAV : MORE_NAV.filter((n) => n.href !== "/admin"));
+  // 관리자 전용 메뉴는 관리자에게만 노출(페이지·API 자체도 role 을 검사한다)
+  const visibleMoreNav = () => MORE_NAV.filter((n) => !n.adminOnly || user?.role === "admin");
 
   return (
     <div className="min-h-dvh bg-bg">

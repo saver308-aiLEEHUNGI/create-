@@ -5,8 +5,10 @@ import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
 import { Alert, Card, Empty, Meter, SectionTitle, SliderRow, Spinner, Tag } from "@/components/ui";
 import { FilePick, MasterPanel, QuickPanel, type QuickMutes } from "./ProPanels";
-import { apiFetch, errorMessage, putToSignedUrl } from "@/lib/client-api";
+import { apiFetch, ApiClientError, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { studioEntitlement, planOf, FREE_BETA, isFreeBetaActive } from "@/lib/plans";
+import type { SurveyState } from "@/lib/survey";
+import { SurveyModal } from "@/components/SurveyModal";
 import {
   DEFAULT_EQ_BANDS,
   DEFAULT_MULTIBAND,
@@ -66,9 +68,29 @@ export function StudioView() {
 
   const [job, setJob] = useState<StudioJob | null>(null);
   const [busy, setBusy] = useState(false);
+  const [survey, setSurvey] = useState<SurveyState | null>(null);
+  const [surveyOpen, setSurveyOpen] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  /* 유료 전환 의향 설문 상태 — 2회 사용 후 3번째 업로드·실행에서 1회 노출 */
+  async function loadSurvey() {
+    if (!user) {
+      setSurvey(null);
+      return;
+    }
+    try {
+      setSurvey(await apiFetch<SurveyState>("/api/survey/status"));
+    } catch {
+      /* 상태 조회 실패 시 서버 가드가 한 번 더 막는다 */
+    }
+  }
+
+  useEffect(() => {
+    void loadSurvey();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
 
   const plan = user ? planOf(user.plan) : null;
   const entitlement = user
@@ -205,7 +227,8 @@ export function StudioView() {
     };
   }
 
-  async function run() {
+  async function run(skipSurveyCheck = false) {
+    if (busy) return;
     setError(null);
     setNotice(null);
     if (!user) {
@@ -224,6 +247,12 @@ export function StudioView() {
     if (mode === "master_pro" && !masterFile) need.push("통짜 마스터 WAV");
     if (need.length) {
       setError(`${need.join(", ")} 파일을 선택해 주세요.`);
+      return;
+    }
+
+    // 2회 사용 완료 후 첫 업로드·실행 전 설문 (회원당 1회)
+    if (!skipSurveyCheck && survey?.required) {
+      setSurveyOpen(true);
       return;
     }
 
@@ -262,8 +291,14 @@ export function StudioView() {
         demo: res.demo,
       });
       if (res.message) setNotice(res.message);
+      void loadSurvey();
     } catch (err) {
-      setError(errorMessage(err));
+      if (err instanceof ApiClientError && err.code === "survey_required") {
+        setSurvey((prev) => (prev ? { ...prev, required: true } : prev));
+        setSurveyOpen(true);
+      } else {
+        setError(errorMessage(err));
+      }
     } finally {
       setBusy(false);
       setUploadPct(0);
@@ -605,6 +640,17 @@ export function StudioView() {
           </button>
         </Card>
       ) : null}
+
+      <SurveyModal
+        open={surveyOpen}
+        state={survey}
+        onCancel={() => setSurveyOpen(false)}
+        onSubmitted={() => {
+          setSurveyOpen(false);
+          setSurvey((prev) => (prev ? { ...prev, responded: true, required: false } : prev));
+          void run(true);
+        }}
+      />
     </div>
   );
 }

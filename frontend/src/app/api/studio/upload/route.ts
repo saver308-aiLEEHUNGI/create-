@@ -4,6 +4,7 @@ import { fail, json, readJson } from "@/lib/http";
 import { isDemoMode, isR2Configured } from "@/lib/env";
 import { buildStudioInputKey, presignPut } from "@/lib/r2";
 import { WAV_POLICY } from "@/lib/wav";
+import { enforceSurveyGate } from "@/lib/survey-gate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,6 +25,10 @@ export async function POST(req: Request) {
 
   const parsed = await readJson(req, schema);
   if (!parsed.ok) return parsed.response;
+
+  // 2회 사용 후 첫 업로드 전 설문 응답이 필요하다.
+  const gate = await enforceSurveyGate(session);
+  if (gate) return gate;
 
   if (session.demo || isDemoMode() || !isR2Configured()) {
     return json(
