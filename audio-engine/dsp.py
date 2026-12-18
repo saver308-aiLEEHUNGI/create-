@@ -12,7 +12,7 @@ import subprocess
 from typing import Iterable, Sequence
 
 import numpy as np
-from scipy.ndimage import maximum_filter1d
+from scipy.ndimage import maximum_filter1d, uniform_filter1d
 from scipy.signal import lfilter, resample_poly, sosfilt, sosfiltfilt
 
 EPS = 1e-9
@@ -235,41 +235,84 @@ def limit_true_peak(
     x: np.ndarray,
     sr: int,
     ceiling_db: float = -1.0,
-    lookahead_ms: float = 5.0,
-    release_ms: float = 45.0,
+    lookahead_ms: float = 3.0,
+    release_ms: float = 80.0,
+    attack_ms: float = 1.5,
+    oversample: int = 4,
 ) -> tuple[np.ndarray, float]:
     """
-    4배 오버샘플링으로 트루피크를 검출하는 룩어헤드 리미터.
-    천장을 넘으면 동적 게인 리덕션 → 남은 초과분은 정적 트림으로 정확히 맞춘다.
+    4배 오버샘플링 트루피크 리미터 (스테레오 링크 · 룩어헤드 어택 · 지수 릴리즈).
+
+    동작:
+      1) 4x 오버샘플 파형에서 천장을 넘는 샘플의 '필요 감쇠량(dB)'을 구한다.
+      2) 룩어헤드(lookahead_ms)만큼 미리 같은 감쇠를 걸어 어택을 준비한다.
+      3) dB 도메인의 지수 릴리즈  env[n] = max(att[n], env[n-1] - c) 를
+         max-plus 닫힌 식(max_{k<=n}(att[k] + c*k) - c*n)으로 벡터화해 계산한다.
+      4) 어택 구간을 짧게 평탄화(이동평균 2회)하고, 오버샘플 게인을 원래 샘플
+         그리드로 최소값 다운샘플한 뒤 신호에 곱한다.
+
+    이전 구현은 max 필터를 건 포락선에 느린 1극 저역통과(45ms)를 다시 걸어
+    피크가 거의 반영되지 않았고(게인이 항상 1), 결국 남은 초과분을 신호 전체
+    정적 트림으로 깎아 음압이 5~6 dB 날아갔다. 이 버전은 피크마다 정확히 필요한
+    만큼만 게인을 내리고 릴리즈로 복귀한다.
     """
-    ceiling = db_to_lin(ceiling_db)
-    tp = true_peak_db(x, sr)
-    if tp <= ceiling_db:
-        return x, tp
-
-    os = 4
-    up = resample_poly(x, os, 1, axis=-1)
-    env = np.abs(up).max(axis=0)
-    look = max(1, int(sr * os * lookahead_ms / 1000.0))
-    env = maximum_filter1d(env, size=look, mode="nearest")
-    a_rel = math.exp(-1.0 / max(sr * os * release_ms / 1000.0, 1.0))
-    env = lfilter([1 - a_rel], [1, -a_rel], env)
-    gain_up = np.minimum(1.0, ceiling / np.maximum(env, EPS))
-
+    x = np.asarray(x, dtype=np.float32)
     n = x.shape[-1]
-    if gain_up.size < n * os:
-        gain_up = np.pad(gain_up, (0, n * os - gain_up.size), mode="edge")
-    gain = gain_up[: n * os].reshape(n, os).min(axis=1)
-    a_s = math.exp(-1.0 / max(sr * 0.002, 1.0))
-    gain = lfilter([1 - a_s], [1, -a_s], gain)
+    os = int(oversample)
+    tp = true_peak_db(x, sr, os)
+    if tp <= ceiling_db:
+        return x, round(tp, 2)
+
+    ceiling = db_to_lin(ceiling_db)
+    up = resample_poly(x, os, 1, axis=-1)
+    peak = np.abs(up).max(axis=0).astype(np.float32)
+    del up
+    m = peak.shape[0]
+
+    # 1) 오버샘플 그리드에서 천장 초과분(dB)
+    att = np.maximum(0.0, 20.0 * np.log10(np.maximum(peak, 1e-9) / ceiling)).astype(np.float32)
+    del peak
+
+    # 2) 룩어헤드: att_f[i] = max(att[i .. i+L])
+    L = max(1, int(round(sr * os * lookahead_ms / 1000.0)))
+    size = min(L + 1, m)
+    if size > 1:
+        att_f = maximum_filter1d(att, size=size, origin=-(size // 2), mode="constant", cval=0.0)
+    else:
+        att_f = att
+
+    # 3) 지수 릴리즈 (dB 도메인, 정확한 max-plus 닫힌 식)
+    c = np.float32((20.0 / math.log(10.0)) / max(release_ms / 1000.0 * sr * os, 1.0))
+    k = np.arange(m, dtype=np.float32)
+    env = np.maximum.accumulate(att_f + c * k) - c * k
+    env = np.maximum(env, att)
+    del att_f, k
+
+    # 4) 어택 평탄화 — 룩어헤드 구간 안에서 게인이 급격히 꺾이지 않도록 이동평균 2회
+    S = max(1, int(round(sr * os * attack_ms / 1000.0)))
+    if S > 1 and m > 2 * S + 1:
+        env = uniform_filter1d(env, size=2 * S + 1, mode="nearest")
+        env = uniform_filter1d(env, size=2 * S + 1, mode="nearest")
+
+    gain_up = (np.float32(10.0) ** (-env / np.float32(20.0))).astype(np.float32)
+    del env
+
+    # 오버샘플 4개 중 최소 게인을 대표값으로 사용(보수적 → 트루피크 보장)
+    need = n * os
+    if gain_up.shape[0] < need:
+        gain_up = np.pad(gain_up, (0, need - gain_up.shape[0]), mode="edge")
+    gain = gain_up[:need].reshape(n, os).min(axis=1).astype(np.float32)
+    del gain_up
 
     y = (x * gain).astype(np.float32)
+
+    # 5) 잔여 초과분(보통 0.05 dB 미만)만 정적 트림으로 확실히 마감
     for _ in range(3):
-        tp = true_peak_db(y, sr)
-        if tp <= ceiling_db + 0.05:
+        tp = true_peak_db(y, sr, os)
+        if tp <= ceiling_db + 0.01:
             break
         y = (y * db_to_lin(ceiling_db - tp)).astype(np.float32)
-        tp = true_peak_db(y, sr)
+    tp = true_peak_db(y, sr, os)
     return y, round(tp, 2)
 
 

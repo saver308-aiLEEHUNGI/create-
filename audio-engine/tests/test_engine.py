@@ -284,3 +284,74 @@ def test_health_reports_engines():
     assert body["ok"] is True
     assert body["pitch_engine"] in ("rubberband", "pedalboard", "none")
     assert body["reference_match"] == reference_match.ENGINE_NAME
+
+
+# --------------------------------------------------------------------------- #
+# 4) 트루피크 리미터 · 목표 음압(LUFS) 마감
+# --------------------------------------------------------------------------- #
+def test_limiter_limits_peaks_without_dropping_loudness():
+    """천장 위로 8 dB 올린 고다이내믹 신호 — 리미터는 피크만 깎고 음압을 지켜야 한다.
+
+    (이전 구현은 게인이 1로 남아 신호 전체를 정적 트림해 음압이 5~6 dB 날아갔다.)
+    """
+    x = _synth(seed=3, seconds=4.0, rms_db=-20.0)
+    hot = (x * dsp.db_to_lin(8.0)).astype(np.float32)
+    assert dsp.true_peak_db(hot, SR) > 0.0
+    y, tp = dsp.limit_true_peak(hot, SR, ceiling_db=-1.0)
+    assert tp <= -0.95
+    assert dsp.true_peak_db(y, SR) <= -0.9
+    # 피크만 깎였으므로 음압은 트림 전보다 거의 그대로여야 한다 (정적 트림이면 6 dB 이상 손실)
+    lufs_in = dsp.integrated_lufs(hot, SR)
+    lufs_out = dsp.integrated_lufs(y, SR)
+    assert lufs_out > lufs_in - 2.0
+
+
+def test_pipeline_reaches_low_target_lufs_with_true_peak_ceiling(tmp_path):
+    """고다이내믹 신호를 -11 LUFS 로 — 목표 근접 + 트루피크 -1 dBTP 준수."""
+    x = _synth(seed=5, seconds=6.0, rms_db=-22.0)
+    path = _write(str(tmp_path / "quiet.wav"), x)
+    result = pipeline.render(
+        {
+            "mode": "master_pro",
+            "params": {
+                "genre": "K-POP",
+                "key_shift": 0,
+                "target_lufs": -11.0,
+                "true_peak_dbtp": -1.0,
+                "eq_bands": [],
+                "multiband": {"low": 2.75, "mid": 3.25, "high": 2.25},
+                "stems": [],
+                "add_instruments": [],
+                "phase_mode": "linear",
+            },
+            "output": {"sample_rate": SR, "bit_depth": 24},
+        },
+        {"master": path},
+        str(tmp_path),
+    )
+    applied = result.report["applied"]
+    achieved = applied["lufs_normalize"]["achieved"]
+    assert abs(achieved - (-11.0)) <= 0.5, achieved
+    assert applied["true_peak_limiter"]["measured_dbtp"] <= -0.95
+    verify = pipeline.verify_output(result.path, -11.0, -1.0)
+    assert verify["lufs_ok"] is True and verify["true_peak_ok"] is True
+
+
+def test_pipeline_does_not_raise_already_loud_song(tmp_path):
+    """이미 목표보다 큰 곡은 목표 위로 올리지 않는다 (리미팅/증폭 없이 게인만)."""
+    x = _synth(seed=7, seconds=5.0, rms_db=-12.0)
+    path = _write(str(tmp_path / "loud.wav"), x)
+    result = pipeline.render(
+        {
+            "mode": "simple",
+            "params": {"genre": "K-POP", "key_shift": 0, "target_lufs": -14.0, "true_peak_dbtp": -1.0},
+            "output": {"sample_rate": SR, "bit_depth": 24},
+        },
+        {"master": path},
+        str(tmp_path),
+    )
+    applied = result.report["applied"]
+    assert applied["lufs_normalize"]["achieved"] <= -14.0 + 0.15
+    assert applied["lufs_normalize"]["gain_db"] <= 0.0
+    assert applied["true_peak_limiter"]["measured_dbtp"] <= -0.95
+

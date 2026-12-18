@@ -44,7 +44,7 @@ from analysis import analyze_file
 from dsp import available_pitch_engine
 from pipeline import render, verify_output
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 ENGINE_API_KEY = os.environ.get("ENGINE_API_KEY", "").strip()
 CALLBACK_SECRET = os.environ.get("WORKER_CALLBACK_SECRET", "").strip()
 MAX_INPUT_BYTES = int(os.environ.get("MAX_INPUT_BYTES", str(400 * 1024 * 1024)))
@@ -292,6 +292,7 @@ def health() -> dict[str, Any]:
         "separator": os.environ.get("STEM_SEPARATOR", "auto"),
         "pitch_engine": available_pitch_engine(),
         "reference_match": "kaim-refmatch-32band-v1",
+        "limiter": "lookahead-truepeak-v2",
         "run_sync": RUN_SYNC,
         "callback_signing": bool(CALLBACK_SECRET),
     }

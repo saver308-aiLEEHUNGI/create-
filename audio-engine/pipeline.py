@@ -36,7 +36,6 @@ from dsp import (
     normalize_lufs,
     pitch_shift,
     resample_audio,
-    soft_clip,
     stereo_width,
     true_peak_db,
 )
@@ -308,7 +307,7 @@ def render(
     report: dict[str, Any] = {
         "mode": mode,
         "applied": {},
-        "engine": "kaim-audio-engine 0.1.0",
+        "engine": "kaim-audio-engine 0.2.0",
     }
 
     step(10)
@@ -374,43 +373,53 @@ def render(
         sr = target_sr
 
     step(80)
-    # LUFS 정규화 → 트루피크 리미팅을 2~3회 반복해 목표 음압과 천장을 동시에 만족시킨다.
-    # (리미터가 다이나믹을 줄이면 음압이 내려가므로, 남은 차이만큼 다시 올려 재리미팅)
-    measured_lufs = None
-    gain_db = 0.0
+    # --- 목표 음압(LUFS) · 트루피크(TP) 마감 루프 -----------------------------
+    # 1) 원신호 음압을 재고, 목표까지의 게인(이미 크면 감쇠)을 구한다.
+    # 2) '게인 → 4x 오버샘플 트루피크 리미터 → LUFS 실측'을 반복하며
+    #    리미터가 깎은 만큼만 게인을 더한다. (dLUFS/d게인 <= 1 이라 목표를 넘지 않는다)
+    # 3) 이미 목표보다 큰 곡(예: Suno 완성곡 -9~-11 LUFS)은 목표 위로 올리지 않고
+    #    게인만 맞춘다(리미터가 걸리지 않아 다이내믹이 그대로 유지된다).
+    measured_lufs = integrated_lufs(x, sr)
     tp = true_peak_db(x, sr)
-    achieved = integrated_lufs(x, sr)
-    ceiling_lin = db_to_lin(ceiling)
-    for attempt in range(4):
-        x, measured, gain = normalize_lufs(x, sr, target_lufs)
-        if attempt == 0:
-            measured_lufs, gain_db = measured, gain
-        x, tp = limit_true_peak(x, sr, ceiling_db=ceiling)
-        achieved = integrated_lufs(x, sr)
-        if achieved is None or abs(achieved - target_lufs) <= 0.3:
-            break
-        # 리미터가 다이내믹을 줄여 목표에 못 미치면, 소프트 클립으로 피크만 정리하며 음압을 채운다.
-        if achieved < target_lufs:
-            x = (x * db_to_lin(min(target_lufs - achieved, 2.5))).astype(np.float32)
-            x = soft_clip(x, threshold=min(0.999, ceiling_lin * 1.02))
+    x_orig = x
+    achieved = measured_lufs
+    gain_db = 0.0
+    passes = 0
+    MAX_PASSES = 12
+    TOL_LU = 0.08
 
-    # 천장(headroom) 확보 루프: 리미터 → 부족분 게인 + 클리퍼 → 다시 리미터.
-    # 마지막 동작은 항상 리미터로 끝내 트루피크 천장을 보장한다.
-    for _ in range(4):
+    if measured_lufs is None:
+        # 무음·초단편 파일: 기존 RMS 기반 폴백
+        x, _, gain_db = normalize_lufs(x, sr, target_lufs)
         x, tp = limit_true_peak(x, sr, ceiling_db=ceiling)
         achieved = integrated_lufs(x, sr)
-        if achieved is None or achieved >= target_lufs - 0.35:
-            break
-        x = (x * db_to_lin(min(target_lufs - achieved, 1.5))).astype(np.float32)
-        x = soft_clip(x, threshold=db_to_lin(ceiling - 0.1))
-    x, tp = limit_true_peak(x, sr, ceiling_db=ceiling)
-    achieved = integrated_lufs(x, sr)
+        passes = 1
+    else:
+        gain_db = target_lufs - measured_lufs
+        best = (x, tp, achieved, gain_db)
+        for i in range(MAX_PASSES):
+            cand = (x_orig * db_to_lin(gain_db)).astype(np.float32)
+            y, tp_y = limit_true_peak(cand, sr, ceiling_db=ceiling)
+            lufs_y = integrated_lufs(y, sr)
+            passes = i + 1
+            best = (y, tp_y, lufs_y, gain_db)
+            if lufs_y is None:
+                break
+            diff = target_lufs - lufs_y
+            if abs(diff) <= TOL_LU:
+                break
+            if diff > 0:
+                gain_db += diff          # 부족분만 추가 (목표를 넘기지 않음)
+            else:
+                gain_db += diff * 0.6    # 미세 초과 시 백오프
+        x, tp, achieved, gain_db = best
+
     report["applied"]["lufs_normalize"] = {
         "measured_before": measured_lufs,
         "target": target_lufs,
         "achieved": round(achieved, 2) if achieved is not None else None,
-        "gain_db": gain_db,
-        "passes": attempt + 1,
+        "gain_db": round(gain_db, 2),
+        "passes": passes,
     }
     report["applied"]["true_peak_limiter"] = {"ceiling_dbtp": ceiling, "measured_dbtp": tp}
     x = fade(x, sr)
