@@ -132,7 +132,7 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
               📝 짧은 의견 부탁드립니다
             </b>
             <p className="mt-0.5 text-[0.68rem] text-muted">
-              {state ? `${state.usageCount}회 사용 완료 · 이 설문은 회원당 한 번만 뜹니다` : "이 설문은 회원당 한 번만 뜹니다"}
+              {state ? `${state.usageCount}회 사용 완료 · ` : ""}다음 업로드를 위해 한 번만 응답해 주시면 이어서 진행됩니다
             </p>
           </div>
           <button type="button" className="btn-sub px-2 py-0.5 text-[0.72rem]" onClick={onCancel} aria-label="닫기">
@@ -260,7 +260,7 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
               </button>
             </div>
             <p className="mt-2 text-[0.68rem] leading-relaxed text-muted">
-              응답은 서비스 개선을 위한 집계에만 쓰입니다. 응답을 제출해야 다음 업로드로 진행됩니다.
+              응답은 서비스 개선을 위한 집계에만 쓰입니다. 응답을 남겨 주시면 다음 업로드로 진행됩니다.
             </p>
           </>
         )}
