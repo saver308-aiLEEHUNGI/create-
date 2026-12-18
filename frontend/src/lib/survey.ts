@@ -43,6 +43,44 @@ export const SURVEY_REASONS: { yes: SurveyReasonDef[]; no: SurveyReasonDef[] } =
 
 export const SURVEY_COMMENT_MAX = 200;
 
+/** 유료 전환 의향 설문 — 선호 요금제 문항 (찬성 응답자에게만, 두 가지 중 단일 선택·필수) */
+export type SurveyPlanCode = "starter" | "pro";
+
+export interface SurveyPlanDef {
+  code: SurveyPlanCode;
+  label: string;
+  price: string;
+  qty: string;
+  features: string;
+}
+
+export const SURVEY_PLAN_QUESTION = "유료로 전환되면 어떤 요금제를 이용하실 것 같나요?";
+
+export const SURVEY_PLANS: SurveyPlanDef[] = [
+  {
+    code: "starter",
+    label: "Starter",
+    price: "월 ₩6,900 ($4.90)",
+    qty: "월 30곡",
+    features: "24bit · 6밴드 콘솔 · Match EQ 1곡",
+  },
+  {
+    code: "pro",
+    label: "Pro",
+    price: "월 ₩12,900 ($9.90)",
+    qty: "무제한",
+    features: "4스템 밸런서 · Match EQ 3곡 · 세션 악기",
+  },
+];
+
+export function isSurveyPlan(code: string): code is SurveyPlanCode {
+  return SURVEY_PLANS.some((p) => p.code === code);
+}
+
+export function planLabel(code: string | null | undefined): string {
+  return SURVEY_PLANS.find((p) => p.code === code)?.label ?? "";
+}
+
 export function reasonDefs(willing: boolean): SurveyReasonDef[] {
   return willing ? SURVEY_REASONS.yes : SURVEY_REASONS.no;
 }
@@ -91,19 +129,27 @@ export interface SurveyState {
   required: boolean;
   answeredAt: string | null;
   willing: boolean | null;
+  planChoice: SurveyPlanCode | null;
   comment: string | null;
   question: string;
+  planQuestion: string;
+  plans: SurveyPlanDef[];
   reasons: { yes: SurveyReasonDef[]; no: SurveyReasonDef[] };
 }
 
 export async function getSurveyState(db: SupabaseClient, userId: string): Promise<SurveyState> {
   const [usageCount, response] = await Promise.all([
     countUsage(db, userId),
-    db.from("beta_surveys").select("willing,comment,created_at").eq("user_id", userId).maybeSingle(),
+    db.from("beta_surveys").select("willing,plan_choice,comment,created_at").eq("user_id", userId).maybeSingle(),
   ]);
   if (response.error) throw new Error(`설문 응답 조회 실패: ${response.error.message}`);
 
-  const row = response.data as { willing: boolean; comment: string | null; created_at: string } | null;
+  const row = response.data as {
+    willing: boolean;
+    plan_choice: string | null;
+    comment: string | null;
+    created_at: string;
+  } | null;
   const responded = Boolean(row);
   return {
     usageCount,
@@ -112,8 +158,11 @@ export async function getSurveyState(db: SupabaseClient, userId: string): Promis
     required: usageCount >= SURVEY_THRESHOLD && !responded,
     answeredAt: row?.created_at ?? null,
     willing: row ? Boolean(row.willing) : null,
+    planChoice: row?.plan_choice && isSurveyPlan(row.plan_choice) ? row.plan_choice : null,
     comment: row?.comment ?? null,
     question: SURVEY_QUESTION,
+    planQuestion: SURVEY_PLAN_QUESTION,
+    plans: SURVEY_PLANS,
     reasons: SURVEY_REASONS,
   };
 }
@@ -130,10 +179,12 @@ export interface SurveySummary {
   yesPct: number;
   noPct: number;
   reasons: { code: string; label: string; side: "yes" | "no"; count: number; pct: number }[];
+  /** 찬성 응답자 선호 요금제 — pct는 찬성 응답자 수 기준 */
+  plans: { code: SurveyPlanCode; label: string; count: number; pct: number }[];
   /** 최근 14일 일별 응답 수 */
   daily: { date: string; yes: number; no: number }[];
   /** 최근 응답(익명) — 관리자 화면용 */
-  recent: { at: string; willing: boolean; reasons: string[]; comment: string | null }[];
+  recent: { at: string; willing: boolean; plan_choice: SurveyPlanCode | null; reasons: string[]; comment: string | null }[];
   generatedAt: string;
 }
 
@@ -142,11 +193,17 @@ const round1 = (v: number) => Math.round(v * 10) / 10;
 export async function summarizeSurveys(db: SupabaseClient, recentLimit = 12): Promise<SurveySummary> {
   const { data, error } = await db
     .from("beta_surveys")
-    .select("willing,reasons,comment,created_at")
+    .select("willing,plan_choice,reasons,comment,created_at")
     .order("created_at", { ascending: false });
   if (error) throw new Error(`설문 집계 실패: ${error.message}`);
 
-  const rows = (data ?? []) as { willing: boolean; reasons: string[] | null; comment: string | null; created_at: string }[];
+  const rows = (data ?? []) as {
+    willing: boolean;
+    plan_choice: string | null;
+    reasons: string[] | null;
+    comment: string | null;
+    created_at: string;
+  }[];
   const total = rows.length;
   const yesCount = rows.filter((r) => r.willing).length;
   const noCount = total - yesCount;
@@ -167,6 +224,24 @@ export async function summarizeSurveys(db: SupabaseClient, recentLimit = 12): Pr
       side: r.side,
       count,
       pct: total === 0 ? 0 : round1((count / total) * 100),
+    };
+  });
+
+  // 찬성 응답자 선호 요금제 (찬성 응답자 수 기준 비율)
+  const planCounts = new Map<string, number>();
+  for (const row of rows) {
+    if (!row.willing) continue;
+    if (row.plan_choice && isSurveyPlan(row.plan_choice)) {
+      planCounts.set(row.plan_choice, (planCounts.get(row.plan_choice) ?? 0) + 1);
+    }
+  }
+  const plans = SURVEY_PLANS.map((p) => {
+    const count = planCounts.get(p.code) ?? 0;
+    return {
+      code: p.code,
+      label: p.label,
+      count,
+      pct: yesCount === 0 ? 0 : round1((count / yesCount) * 100),
     };
   });
 
@@ -192,24 +267,15 @@ export async function summarizeSurveys(db: SupabaseClient, recentLimit = 12): Pr
     yesPct: total === 0 ? 0 : round1((yesCount / total) * 100),
     noPct: total === 0 ? 0 : round1((noCount / total) * 100),
     reasons,
+    plans,
     daily: days,
     recent: rows.slice(0, recentLimit).map((r) => ({
       at: r.created_at,
       willing: r.willing,
+      plan_choice: r.plan_choice && isSurveyPlan(r.plan_choice) ? r.plan_choice : null,
       reasons: r.reasons ?? [],
       comment: r.comment ?? null,
     })),
     generatedAt: new Date().toISOString(),
-  };
-}
-
-/** 응답 직후 화면에 보여 줄 짧은 집계 (개인 응답자에게도 총계만 노출) */
-export function summaryBrief(summary: SurveySummary) {
-  return {
-    total: summary.total,
-    yesCount: summary.yesCount,
-    noCount: summary.noCount,
-    yesPct: summary.yesPct,
-    noPct: summary.noPct,
   };
 }

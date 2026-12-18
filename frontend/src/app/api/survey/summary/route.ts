@@ -3,7 +3,7 @@ import { fail, json } from "@/lib/http";
 import { env } from "@/lib/env";
 import { isAdmin } from "@/lib/plans";
 import { getServiceClient } from "@/lib/supabase";
-import { SURVEY_REASONS, summarizeSurveys } from "@/lib/survey";
+import { SURVEY_PLANS, SURVEY_REASONS, summarizeSurveys } from "@/lib/survey";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,6 +30,7 @@ export async function GET(req: Request) {
         ...SURVEY_REASONS.yes.map((r) => ({ ...r, side: "yes", count: 0, pct: 0 })),
         ...SURVEY_REASONS.no.map((r) => ({ ...r, side: "no", count: 0, pct: 0 })),
       ],
+      plans: SURVEY_PLANS.map((p) => ({ code: p.code, label: p.label, count: 0, pct: 0 })),
       daily: [],
       recent: [],
       generatedAt: new Date().toISOString(),

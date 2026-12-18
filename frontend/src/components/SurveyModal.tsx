@@ -2,7 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch, ApiClientError, errorMessage } from "@/lib/client-api";
-import { SURVEY_COMMENT_MAX, SURVEY_QUESTION, SURVEY_REASONS, type SurveyState } from "@/lib/survey";
+import {
+  SURVEY_COMMENT_MAX,
+  SURVEY_PLANS,
+  SURVEY_PLAN_QUESTION,
+  SURVEY_QUESTION,
+  SURVEY_REASONS,
+  type SurveyPlanCode,
+  type SurveyState,
+} from "@/lib/survey";
 import { Alert } from "@/components/ui";
 
 interface Props {
@@ -15,16 +23,17 @@ interface Props {
 
 interface PostResult {
   ok: boolean;
-  brief: { total: number; yesCount: number; noCount: number; yesPct: number; noPct: number } | null;
 }
 
 /**
  * 유료 전환 의향 설문 모달.
  * 2회 사용을 마친 회원이 3번째 업로드·실행을 할 때 한 번만 뜬다.
  * 응답을 제출해야 다음 단계로 진행된다.
+ * 응답 직후 집계(총계·비율 등)는 보여 주지 않는다 — 응답자가 집계에 영향 받지 않도록.
  */
 export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
   const [willing, setWilling] = useState<boolean | null>(null);
+  const [plan, setPlan] = useState<SurveyPlanCode | null>(null);
   const [reasons, setReasons] = useState<string[]>([]);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
@@ -36,6 +45,7 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
   useEffect(() => {
     if (!open) return;
     setWilling(null);
+    setPlan(null);
     setReasons([]);
     setComment("");
     setError(null);
@@ -64,6 +74,9 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
     return (willing ? state?.reasons?.yes : state?.reasons?.no) ?? fallback;
   }, [willing, state]);
 
+  const planDefs = state?.plans ?? SURVEY_PLANS;
+  const planQuestion = state?.planQuestion ?? SURVEY_PLAN_QUESTION;
+
   if (!open) return null;
 
   const toggleReason = (code: string) => {
@@ -75,6 +88,10 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
       setError("찬성·반대 중 하나를 먼저 골라 주세요.");
       return;
     }
+    if (willing && !plan) {
+      setError("요금제를 하나 골라 주세요.");
+      return;
+    }
     if (reasons.length === 0) {
       setError("이유를 하나 이상 골라 주세요.");
       return;
@@ -84,13 +101,18 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
     try {
       const res = await apiFetch<PostResult>("/api/survey", {
         method: "POST",
-        body: JSON.stringify({ willing, reasons, comment: comment.trim() || null }),
+        body: JSON.stringify({
+          willing,
+          plan_choice: willing ? plan : null,
+          reasons,
+          comment: comment.trim() || null,
+        }),
       });
       setDone(res);
     } catch (err) {
       if (err instanceof ApiClientError && err.code === "survey_already_answered") {
         // 이미 응답한 회원 — 그대로 진행
-        setDone({ ok: true, brief: null });
+        setDone({ ok: true });
         return;
       }
       setError(errorMessage(err));
@@ -98,6 +120,8 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
       setBusy(false);
     }
   };
+
+  const canSubmit = !busy && willing !== null && reasons.length > 0 && (!willing || plan !== null);
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 pt-[6vh]" role="dialog" aria-modal="true" aria-labelledby="survey-title">
@@ -119,12 +143,6 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
         {done ? (
           <div className="flex flex-col gap-2 py-3 text-center">
             <b className="text-[1rem] text-primary">🙏 응답해 주셔서 감사합니다!</b>
-            {done.brief && done.brief.total > 0 ? (
-              <p className="text-[0.78rem] leading-relaxed text-muted">
-                지금까지 <b className="text-ink">{done.brief.total}명</b>이 응답했고, 그중{" "}
-                <b className="text-primary">{done.brief.yesCount}명({done.brief.yesPct}%)</b>이 유료 이용 의향이 있다고 답했습니다.
-              </p>
-            ) : null}
             <p className="text-[0.74rem] text-muted">잠시 후 이어서 진행합니다…</p>
             <button type="button" className="btn" onClick={finish}>
               ▶ 지금 바로 계속하기
@@ -141,6 +159,7 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
                 type="button"
                 onClick={() => {
                   setWilling(true);
+                  setPlan(null);
                   setReasons([]);
                   setError(null);
                 }}
@@ -153,6 +172,7 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
                 type="button"
                 onClick={() => {
                   setWilling(false);
+                  setPlan(null);
                   setReasons([]);
                   setError(null);
                 }}
@@ -186,6 +206,36 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
               </div>
             ) : null}
 
+            {willing === true ? (
+              <div className="mt-3 flex flex-col gap-1.5">
+                <b className="text-[0.78rem]">{planQuestion}</b>
+                <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label={planQuestion}>
+                  {planDefs.map((p) => {
+                    const on = plan === p.code;
+                    return (
+                      <button
+                        key={p.code}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        onClick={() => {
+                          setPlan(p.code);
+                          setError(null);
+                        }}
+                        className={`flex flex-col items-start gap-0.5 rounded-[10px] border px-2.5 py-2 text-left ${on ? "border-primary bg-primary-soft text-primary" : "border-line bg-surface text-ink"}`}
+                      >
+                        <b className="text-[0.86rem]">{p.label}</b>
+                        <span className="text-[0.68rem] font-semibold text-muted">
+                          {p.price} · {p.qty}
+                        </span>
+                        <span className="text-[0.63rem] leading-snug text-muted">({p.features})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             <input
               className="field mt-3"
               type="text"
@@ -205,7 +255,7 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
               <button type="button" className="btn-sub flex-1 justify-center" onClick={onCancel} disabled={busy}>
                 나중에
               </button>
-              <button type="button" className="btn flex-[1.8]" onClick={() => void submit()} disabled={busy || willing === null || reasons.length === 0}>
+              <button type="button" className="btn flex-[1.8]" onClick={() => void submit()} disabled={!canSubmit}>
                 {busy ? "보내는 중…" : "응답 제출하고 계속"}
               </button>
             </div>

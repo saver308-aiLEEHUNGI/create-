@@ -518,11 +518,14 @@ create table if not exists public.beta_surveys (
   user_id uuid not null unique references public.users (id) on delete cascade,
   /** true = 유료 전환 후에도 계속 이용할 의향 있음 / false = 무료일 때만 이용 */
   willing boolean not null,
+  /** 찬성 응답자의 선호 요금제 — starter / pro, 반대 응답자는 null (2026-12-18 추가) */
+  plan_choice text,
   /** 이유 코드 — 찬성: quality·distribution·price_value / 반대: no_difference·free_alternative·rare_use_cost */
   reasons text[] not null default '{}'::text[],
   comment text check (comment is null or char_length(comment) <= 300),
   usage_count integer not null default 0 check (usage_count >= 0),
   created_at timestamptz not null default now(),
+  constraint beta_survey_plan_valid check (plan_choice is null or plan_choice in ('starter', 'pro')),
   constraint beta_survey_reasons_valid check (
     reasons <@ (
       case
@@ -695,7 +698,7 @@ select
 from public.settlement_ledger
 group by period, source, status;
 
-/** 유료 전환 의향 설문 자동 집계 — 총 응답·찬성/반대 수·이유별 건수 */
+/** 유료 전환 의향 설문 자동 집계 — 총 응답·찬성/반대 수·이유별 건수·선호 요금제 건수 */
 create or replace view public.v_beta_survey_summary as
 with base as (
   select * from public.beta_surveys
@@ -704,12 +707,19 @@ reason_counts as (
   select r.reason, count(*)::integer as cnt
   from base b, unnest(b.reasons) as r(reason)
   group by r.reason
+),
+plan_counts as (
+  select b.plan_choice as plan, count(*)::integer as cnt
+  from base b
+  where b.willing and b.plan_choice in ('starter', 'pro')
+  group by b.plan_choice
 )
 select
   (select count(*)::integer from base) as total,
   (select count(*)::integer from base where willing) as willing_count,
   (select count(*)::integer from base where not willing) as unwilling_count,
-  (select coalesce(jsonb_object_agg(reason, cnt), '{}'::jsonb) from reason_counts) as reason_counts;
+  (select coalesce(jsonb_object_agg(reason, cnt), '{}'::jsonb) from reason_counts) as reason_counts,
+  (select coalesce(jsonb_object_agg(plan, cnt), '{}'::jsonb) from plan_counts) as plan_counts;
 
 -- ------------------------------------------------------------------ RLS ----
 alter table public.users enable row level security;

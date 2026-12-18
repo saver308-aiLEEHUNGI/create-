@@ -1,7 +1,15 @@
 import { resolveSession } from "@/lib/auth";
 import { fail, json } from "@/lib/http";
 import { getServiceClient } from "@/lib/supabase";
-import { SURVEY_QUESTION, SURVEY_REASONS, SURVEY_THRESHOLD, getSurveyState, type SurveyState } from "@/lib/survey";
+import {
+  SURVEY_PLANS,
+  SURVEY_PLAN_QUESTION,
+  SURVEY_QUESTION,
+  SURVEY_REASONS,
+  SURVEY_THRESHOLD,
+  getSurveyState,
+  type SurveyState,
+} from "@/lib/survey";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,8 +31,11 @@ export async function GET(req: Request) {
       required: false,
       answeredAt: null,
       willing: null,
+      planChoice: null,
       comment: null,
       question: SURVEY_QUESTION,
+      planQuestion: SURVEY_PLAN_QUESTION,
+      plans: SURVEY_PLANS,
       reasons: SURVEY_REASONS,
     };
     return json({ ...demo, demo: true });

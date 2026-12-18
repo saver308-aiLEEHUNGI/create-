@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
 import { Alert, Card, Kpi, SectionTitle, Spinner } from "@/components/ui";
 import { apiFetch, errorMessage } from "@/lib/client-api";
+import { planLabel } from "@/lib/survey";
 
 interface Summary {
   total: number;
@@ -13,8 +14,9 @@ interface Summary {
   yesPct: number;
   noPct: number;
   reasons: { code: string; label: string; side: "yes" | "no"; count: number; pct: number }[];
+  plans: { code: "starter" | "pro"; label: string; count: number; pct: number }[];
   daily: { date: string; yes: number; no: number }[];
-  recent: { at: string; willing: boolean; reasons: string[]; comment: string | null }[];
+  recent: { at: string; willing: boolean; plan_choice: string | null; reasons: string[]; comment: string | null }[];
   generatedAt: string;
   demo: boolean;
 }
@@ -88,6 +90,8 @@ export function SurveyStatsView() {
 
   const yesReasons = data.reasons.filter((r) => r.side === "yes");
   const noReasons = data.reasons.filter((r) => r.side === "no");
+  const plans = data.plans ?? [];
+  const planChosen = plans.reduce((sum, p) => sum + p.count, 0);
   const maxDaily = Math.max(1, ...data.daily.map((d) => d.yes + d.no));
 
   return (
@@ -155,6 +159,34 @@ export function SurveyStatsView() {
       ))}
 
       <Card>
+        <SectionTitle title="💳 찬성 응답자 선호 요금제" right={`찬성 응답자 ${data.yesCount}명 기준`} />
+        {data.yesCount === 0 || planChosen === 0 ? (
+          <p className="mt-2 text-[0.78rem] text-muted">
+            {data.yesCount === 0
+              ? "찬성 응답자가 아직 없습니다. 찬성 응답자가 요금제를 고르면 이곳에 분포가 표시됩니다."
+              : "찬성 응답자 중 선호 요금제를 고른 응답이 아직 없습니다."}
+          </p>
+        ) : (
+          <div className="mt-2 flex flex-col gap-2">
+            {plans.map((p) => (
+              <div key={p.code} className="flex flex-col gap-1">
+                <div className="flex items-baseline justify-between gap-2 text-[0.78rem]">
+                  <span className="leading-snug font-bold">{p.label}</span>
+                  <b className="whitespace-nowrap font-mono text-[0.76rem]">
+                    {p.count}명 · {p.pct}%
+                  </b>
+                </div>
+                <div className="meter">
+                  <span style={{ width: `${Math.min(100, p.pct)}%`, background: p.code === "pro" ? "var(--gold)" : "var(--primary)" }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="mt-2 text-[0.68rem] text-muted">비율은 찬성(유료 이용 의향) 응답자 수 대비입니다. 반대 응답자는 요금제를 고르지 않습니다.</p>
+      </Card>
+
+      <Card>
         <SectionTitle title="📈 최근 14일 응답 추이" right="한국 시간" />
         <div className="mt-2 flex h-[92px] items-end gap-1">
           {data.daily.map((d) => {
@@ -180,7 +212,14 @@ export function SurveyStatsView() {
             {data.recent.map((r, i) => (
               <div key={`${r.at}-${i}`} className="rounded-[9px] border border-line bg-surface px-2.5 py-2 text-[0.76rem]">
                 <div className="flex items-center justify-between gap-2">
-                  <b className={r.willing ? "text-primary" : "text-gold"}>{r.willing ? "👍 찬성" : "👎 반대"}</b>
+                  <b className={r.willing ? "text-primary" : "text-gold"}>
+                    {r.willing ? "👍 찬성" : "👎 반대"}
+                    {r.willing && r.plan_choice ? (
+                      <span className="ml-1.5 rounded-full border border-line bg-surface px-1.5 py-0.5 text-[0.64rem] font-bold text-ink">
+                        {planLabel(r.plan_choice) || r.plan_choice}
+                      </span>
+                    ) : null}
+                  </b>
                   <span className="font-mono text-[0.66rem] text-muted">{fmtDate(r.at)}</span>
                 </div>
                 <div className="mt-0.5 text-[0.7rem] text-muted">{r.reasons.join(" · ") || "이유 미선택"}</div>
