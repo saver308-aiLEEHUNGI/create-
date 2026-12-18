@@ -84,7 +84,7 @@ export const PLANS: Record<PlanTier, PlanInfo> = {
 };
 
 /* ------------------------------------------------------------------ */
-/* AI MIXMASTER 무료 오픈 베타 (2026-12-16 ~ 2027-02-15)                */
+/* AI MIXMASTER 무료 오픈 베타 (2026-12-16 ~ 2027-01-14)                */
 /*  - 베타 기간에는 무료 회원도 월 5곡 + 간편·전문가 스튜디오 전 기능     */
 /*  - 유료 플랜(일반·실버·골드)의 가격·한도는 이 설정과 무관하게 그대로   */
 /*  - 베타가 끝나면 자동으로 PLANS.free(월 2곡·맛보기)로 돌아간다        */
@@ -92,8 +92,8 @@ export const PLANS: Record<PlanTier, PlanInfo> = {
 
 export const FREE_BETA = {
   startIso: "2026-12-16T00:00:00+09:00",
-  endIso: "2027-02-15T23:59:59+09:00",
-  periodLabel: "2026-12-16 ~ 2027-02-15",
+  endIso: "2027-01-14T23:59:59+09:00",
+  periodLabel: "2026-12-16 ~ 2027-01-14",
   monthlyUploads: 5,
   retriesPerSong: 1,
 } as const;
