@@ -8,6 +8,10 @@ import { useRef, useState, type ReactNode } from "react";
 
 export type StudioStep = 1 | 2 | 3;
 
+/** 업로드 허용 오디오 — WAV 권장, MP3·FLAC·M4A·OGG 등은 업로드 전 24bit WAV로 자동 변환된다 */
+export const AUDIO_ACCEPT = ".wav,.mp3,.flac,.m4a,.ogg,.aac,.opus,.weba,audio/*,audio/wav,audio/mpeg,audio/flac,audio/mp4,audio/ogg";
+const AUDIO_EXT_RE = /\.(wav|mp3|flac|m4a|ogg|aac|opus|weba)$/i;
+
 const STEP_LABELS: Record<StudioStep, { short: string; long: string }> = {
   1: { short: "곡 올리기", long: "곡 올리기·믹싱" },
   2: { short: "마스터링", long: "마스터링 다듬기" },
@@ -79,7 +83,7 @@ export function DropZone({
   sub = "PC에서 파일을 끌어다 놓아도 되고, 스마트폰에서는 눌러서 골라 주세요.",
   cta = "📁 내 곡 고르기",
   icon = "🎵",
-  accept = ".wav,audio/wav",
+  accept = AUDIO_ACCEPT,
   validateWav = true,
 }: {
   file: File | null;
@@ -99,8 +103,9 @@ export function DropZone({
   function tryPick(f: File | null) {
     if (!f) return;
     if (validateWav) {
-      if (!/\.wav$/i.test(f.name)) {
-        onReject?.(`'${f.name}' 은(는) WAV 파일이 아니에요. MP3·FLAC는 무손실 WAV로 변환한 뒤 올려 주세요.`);
+      const looksAudio = AUDIO_EXT_RE.test(f.name) || (!!f.type && f.type.startsWith("audio/"));
+      if (!looksAudio) {
+        onReject?.(`'${f.name}' 은(는) 오디오 파일이 아니에요. WAV·MP3·FLAC·M4A·OGG 파일을 올려 주세요.`);
         onPick(null);
         return;
       }
@@ -114,6 +119,7 @@ export function DropZone({
   }
 
   const sizeMb = file ? (file.size / 1024 / 1024).toFixed(1) : null;
+  const needsConvert = !!file && !/\.wav$/i.test(file.name);
 
   return (
     <div
@@ -154,7 +160,10 @@ export function DropZone({
       {file ? (
         <>
           <span className="dropzone-file">
-            {file.name} <small>{sizeMb}MB · 준비 완료</small>
+            {file.name}{" "}
+            <small>
+              {sizeMb}MB · {needsConvert ? "WAV 자동 변환 후 업로드" : "준비 완료"}
+            </small>
           </span>
           <span className="dropzone-sub">{disabled ? "지금은 교체할 수 없어요" : "다른 곡으로 바꾸려면 눌러 주세요"}</span>
           <span className="dropzone-cta">🔄 다른 곡 고르기</span>

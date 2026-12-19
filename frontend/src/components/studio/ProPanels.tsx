@@ -10,7 +10,7 @@ export function FilePick({
   file,
   onPick,
   disabled,
-  accept = "audio/wav,.wav",
+  accept = ".wav,.mp3,.flac,.m4a,.ogg,.aac,.opus,.weba,audio/*",
 }: {
   label: string;
   sub: string;
@@ -89,8 +89,8 @@ export function QuickPanel({
     <div className="flex flex-col gap-2">
       {!hideFiles ? (
         <div className="grid gap-2 sm:grid-cols-2">
-          <FilePick label="🎤 보컬 스템 WAV 선택" sub="Suno 등에서 분리한 보컬 스템" file={vocalFile} onPick={onVocal} disabled={disabled} />
-          <FilePick label="🎹 반주 스템 WAV 선택" sub="보컬을 뺀 반주(Inst) 스템" file={instFile} onPick={onInst} disabled={disabled} />
+          <FilePick label="🎤 보컬 스템 선택" sub="Suno 등에서 분리한 보컬 스템 (WAV·MP3 등)" file={vocalFile} onPick={onVocal} disabled={disabled} />
+          <FilePick label="🎹 반주 스템 선택" sub="보컬을 뺀 반주(Inst) 스템 (WAV·MP3 등)" file={instFile} onPick={onInst} disabled={disabled} />
         </div>
       ) : null}
 
@@ -301,8 +301,8 @@ export function MasterPanel({
     <div className="flex flex-col gap-2">
       {!hideFiles ? (
         <FilePick
-          label="🎧 통짜 마스터 WAV 선택 (6스템 자동 분리)"
-          sub="AI가 Demucs 6스템으로 분리한 뒤 EQ·LUFS·리미팅을 적용합니다"
+          label="🎧 통짜 마스터 선택 (6스템 자동 분리)"
+          sub="AI가 Demucs 6스템으로 분리한 뒤 EQ·LUFS·리미팅을 적용합니다 (WAV·MP3 등)"
           file={masterFile}
           onPick={onMaster}
           disabled={disabled}

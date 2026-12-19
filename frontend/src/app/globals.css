@@ -1171,6 +1171,110 @@ input[type="checkbox"] {
   color: #fff;
 }
 
+/* BEFORE / AFTER 샘플 듣기 (1단계 상단) */
+.demo-lm {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.demo-lm input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+}
+.demo-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+@media (min-width: 680px) {
+  .demo-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.demo-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-2);
+  padding: 12px;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.demo-card.is-playing {
+  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+  background: var(--surface);
+  box-shadow: 0 14px 30px -22px rgba(79, 70, 229, 0.75);
+}
+.demo-name {
+  font-size: 0.84rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.demo-stat {
+  margin-top: 2px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.demo-ctl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.demo-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 40px;
+  border: 0;
+  border-radius: 11px;
+  padding: 8px 12px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #fff;
+  background: var(--grad-primary);
+  box-shadow: 0 10px 20px -12px rgba(79, 70, 229, 0.8);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+}
+.demo-play:hover {
+  transform: translateY(-1px);
+  filter: saturate(1.08);
+}
+.demo-play.on {
+  background: var(--grad-green);
+  box-shadow: 0 10px 20px -12px rgba(5, 150, 105, 0.8);
+}
+.demo-ctl .ab-switch {
+  padding: 3px;
+  gap: 2px;
+  border-radius: 12px;
+}
+.demo-ctl .ab-btn {
+  min-height: 34px;
+  padding: 6px 9px;
+  font-size: 0.72rem;
+  border-radius: 9px;
+}
+.demo-note {
+  margin-top: 9px;
+  font-size: 0.68rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
 .compare-row {
   display: flex;
   align-items: center;

@@ -6,7 +6,9 @@ import { useSession } from "@/components/SessionProvider";
 import { Alert, Card, Meter, SectionTitle, SliderRow, Tag } from "@/components/ui";
 import { FilePick, MasterPanel, QuickPanel, type QuickMutes } from "./ProPanels";
 import { DropZone, ProcessingSteps, StepBar, StepHead, type StudioStep } from "./StudioParts";
+import { SampleDemos } from "./SampleDemos";
 import { apiFetch, ApiClientError, errorMessage, putToSignedUrl } from "@/lib/client-api";
+import { ensureWavFile, MAX_UPLOAD_BYTES } from "@/lib/audio-wav";
 import { studioEntitlement, planOf, FREE_BETA, isFreeBetaActive } from "@/lib/plans";
 import type { SurveyState } from "@/lib/survey";
 import { SurveyModal } from "@/components/SurveyModal";
@@ -214,7 +216,14 @@ export function StudioView() {
     setAbMode("after");
   }
 
-  async function uploadFile(file: File): Promise<UploadResult> {
+  async function uploadFile(raw: File): Promise<UploadResult> {
+    /* 이미 유효한 WAV는 그대로, MP3·FLAC·M4A·OGG 등은 원본 샘플레이트를 보존해 24bit WAV로 변환 */
+    const file = await ensureWavFile(raw);
+    if (file.size > MAX_UPLOAD_BYTES) {
+      throw new Error(
+        `'${file.name}' 은(는) WAV 변환 후 ${(file.size / 1024 / 1024).toFixed(0)}MB 로 150MB 제한을 넘습니다. 44.1kHz로 다시 저장하거나 곡을 나눠 주세요.`,
+      );
+    }
     const init = await apiFetch<{ key: string; uploadUrl: string | null; demo: boolean }>("/api/studio/upload", {
       method: "POST",
       body: JSON.stringify({ filename: file.name, fileSizeBytes: file.size, mode }),
@@ -315,10 +324,10 @@ export function StudioView() {
     }
 
     const need: string[] = [];
-    if (mode === "simple" && !simpleFile) need.push("곡(WAV)");
+    if (mode === "simple" && !simpleFile) need.push("곡 파일");
     if (mode === "quick_pro" && !vocalFile) need.push("보컬 스템");
     if (mode === "quick_pro" && !instFile) need.push("반주 스템");
-    if (mode === "master_pro" && !masterFile) need.push("통짜 마스터 WAV");
+    if (mode === "master_pro" && !masterFile) need.push("통짜 마스터");
     if (need.length) {
       setFileError(`아직 ${need.join(", ")} 파일이 없어요. 1단계에서 곡을 먼저 올려 주세요.`);
       step1Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -443,10 +452,11 @@ export function StudioView() {
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {betaActive ? <span className="tag tag-sel">🎁 무료 오픈 베타 {FREE_BETA.periodLabel}</span> : null}
           {betaActive ? <span className="tag tag-bgm">월 {FREE_BETA.monthlyUploads}곡 무료</span> : null}
-          <span className="tag">무손실 WAV 전용</span>
+          <span className="tag">WAV 권장 · MP3 자동 변환</span>
         </div>
         <p className="mt-2 text-[0.82rem] leading-relaxed text-muted">
-          Suno 등으로 만든 곡(WAV)을 올리면 AI가 음색과 음량을 다듬어 스트리밍에 맞는 사운드로 만들어 드립니다. 음향을 몰라도
+          Suno 등으로 만든 곡(WAV·MP3·FLAC·M4A·OGG)을 올리면 AI가 음색과 음량을 다듬어 스트리밍에 맞는 사운드로 만들어 드립니다.
+          최고 음질을 위해 원본 WAV를 권장하며, MP3 등도 추가 음질 손실 없이 WAV로 변환해 처리합니다. 음향을 몰라도
           <b className="text-ink"> 3단계</b>면 충분해요.
         </p>
         <div className="mt-3 flex gap-1.5">
@@ -478,6 +488,9 @@ export function StudioView() {
         <p className="mt-2 text-[0.74rem] leading-relaxed text-muted">{modeNote}</p>
       </Card>
 
+      {/* ============ BEFORE / AFTER 샘플 듣기 (1단계 상단) ============ */}
+      <SampleDemos />
+
       {/* ============ 스텝 바 ============ */}
       <StepBar current={currentStep} done1={hasSource} done2={jobDone} />
 
@@ -487,9 +500,13 @@ export function StudioView() {
         <StepHead
           no={1}
           title="곡 올리기"
-          sub={tab === "simple" ? "믹싱·마스터링할 노래 한 곡을 올려 주세요. WAV 파일 하나면 충분해요." : "전문가 모드에서 쓸 스템 파일을 올려 주세요."}
+          sub={
+            tab === "simple"
+              ? "믹싱·마스터링할 노래 한 곡을 올려 주세요. WAV 하나면 충분하고, MP3·FLAC·M4A·OGG도 자동으로 WAV로 변환돼요."
+              : "전문가 모드에서 쓸 스템 파일을 올려 주세요. WAV·MP3·FLAC·M4A·OGG 모두 가능해요."
+          }
           done={hasSource}
-          right={<span className="text-[0.68rem] font-bold text-muted">WAV 16/24-bit · 150MB 이하</span>}
+          right={<span className="text-[0.68rem] font-bold text-muted">WAV·MP3·FLAC·M4A·OGG · 150MB 이하</span>}
         />
 
         {tab === "simple" ? (
@@ -511,7 +528,7 @@ export function StudioView() {
               <span className="fmt-chip ok">✅ WAV 16/24-bit · 44.1/48kHz</span>
               <span className="fmt-chip">⏱ 보컬 6분 / 연주곡 10분</span>
               <span className="fmt-chip">📦 150MB 이하</span>
-              <span className="fmt-chip">ℹ️ MP3·FLAC은 WAV로 변환 후</span>
+              <span className="fmt-chip">🔄 MP3·FLAC·M4A·OGG → WAV 자동 변환</span>
             </div>
             {simpleFile && beforeUrl ? (
               <div className="rounded-2xl border border-line bg-surface2 p-2.5">
@@ -551,7 +568,7 @@ export function StudioView() {
                 <DropZone
                   file={vocalFile}
                   icon="🎤"
-                  title="보컬 스템(WAV) 올리기"
+                  title="보컬 스템 올리기"
                   sub="Suno·DAW에서 분리한 보컬 파일"
                   cta="🎤 보컬 고르기"
                   disabled={disabled}
@@ -567,7 +584,7 @@ export function StudioView() {
                 <DropZone
                   file={instFile}
                   icon="🎹"
-                  title="반주 스템(WAV) 올리기"
+                  title="반주 스템 올리기"
                   sub="보컬을 뺀 반주(Inst) 파일"
                   cta="🎹 반주 고르기"
                   disabled={disabled}
@@ -585,7 +602,7 @@ export function StudioView() {
               <DropZone
                 file={masterFile}
                 icon="🎧"
-                title="통짜 마스터 WAV 올리기"
+                title="통짜 마스터 올리기"
                 sub="AI가 6스템으로 나눠 EQ·음압·리미팅을 정밀하게 다듬어요."
                 cta="🎧 곡 고르기"
                 disabled={disabled}
@@ -748,11 +765,11 @@ export function StudioView() {
               <div className="flex flex-col gap-1.5">
                 <b className="text-[0.8rem]">🎯 레퍼런스 곡 매칭 — 좋아하는 음반 톤에 맞추기</b>
                 <p className="text-[0.72rem] leading-relaxed text-muted">
-                  상업 음반(WAV)을 기준곡으로 올리면 그 곡의 32밴드 톤 밸런스·음압·밀도를 측정해 내 곡을 그쪽으로 맞춥니다.
+                  상업 음반(WAV·MP3 등)을 기준곡으로 올리면 그 곡의 32밴드 톤 밸런스·음압·밀도를 측정해 내 곡을 그쪽으로 맞춥니다.
                   최종 음량은 위에서 고른 프리셋을 따릅니다.
                 </p>
                 <FilePick
-                  label="🎯 기준곡 WAV 선택 (선택)"
+                  label="🎯 기준곡 선택 (선택)"
                   sub="톤 밸런스를 맞출 상업 음원 1곡"
                   file={refFile}
                   onPick={setRefFile}
