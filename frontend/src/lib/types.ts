@@ -73,6 +73,14 @@ export interface ChartItem {
   completeRate: number | null;
   youtubeUrl: string | null;
   durationSec: number | null;
+  /** 차트에 오른 곡의 장르별 순위 · 해당 장르 전체 곡 수 */
+  genreRank: number | null;
+  genreTotal: number | null;
+  /** 전체 차트 순위 · 전체 곡 수 */
+  overallRank: number | null;
+  overallTotal: number | null;
+  /** 로그인한 본인 곡 여부 (다른 사용자에게는 항상 false) */
+  isMine: boolean;
 }
 
 export interface ChartResponse {
@@ -109,6 +117,12 @@ export interface Song {
   rejectionReason: string | null;
   createdAt: string;
   updatedAt: string;
+  /** 공정차트(일반)에 오른 곡의 장르별 순위 · 해당 장르 전체 곡 수. 차트 미등록/심사 중 곡은 null */
+  genreRank: number | null;
+  genreTotal: number | null;
+  /** 공정차트(일반) 전체 순위 · 전체 곡 수. 차트 미등록/심사 중 곡은 null */
+  overallRank: number | null;
+  overallTotal: number | null;
 }
 
 export interface StageStatus {

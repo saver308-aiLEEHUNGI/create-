@@ -221,6 +221,10 @@ export async function POST(req: Request) {
         rejectionReason: null,
         createdAt: String(row.created_at),
         updatedAt: String(row.updated_at),
+        genreRank: null,
+        genreTotal: null,
+        overallRank: null,
+        overallTotal: null,
       };
       const analysis = await runFirstPassAnalysis(songRow);
       return json(
@@ -365,6 +369,10 @@ export async function PUT(req: Request) {
       rejectionReason: null,
       createdAt: String(updated.created_at),
       updatedAt: String(updated.updated_at),
+      genreRank: null,
+      genreTotal: null,
+      overallRank: null,
+      overallTotal: null,
     };
 
     const analysis = await runFirstPassAnalysis(song);

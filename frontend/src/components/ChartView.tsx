@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Card, Empty, SectionTitle, Spinner, Tag } from "@/components/ui";
+import { useSession } from "@/components/SessionProvider";
 import { apiFetch, errorMessage } from "@/lib/client-api";
 import { GENRES, type ChartItem, type ChartResponse } from "@/lib/types";
 
@@ -12,6 +13,7 @@ const PERIODS = [
 ] as const;
 
 export function ChartView() {
+  const { user } = useSession();
   const [scope, setScope] = useState<"public" | "expert">("public");
   const [genre, setGenre] = useState("all");
   const [period, setPeriod] = useState<(typeof PERIODS)[number]["id"]>("weekly");
@@ -39,7 +41,7 @@ export function ChartView() {
     return () => {
       alive = false;
     };
-  }, [scope, genre, period, limit]);
+  }, [scope, genre, period, limit, user?.id]);
 
   const artistItems = artist ? items.filter((t) => t.artist === artist) : [];
 
@@ -117,7 +119,12 @@ export function ChartView() {
         ) : (
           <div className="flex flex-col gap-1.5">
             {items.map((item) => (
-              <div key={item.songId} className="flex items-center gap-2 rounded-[10px] border border-line bg-surface2 px-2.5 py-2">
+              <div
+                key={item.songId}
+                className={`flex items-center gap-2 rounded-[10px] border bg-surface2 px-2.5 py-2 ${
+                  item.isMine ? "border-primary" : "border-line"
+                }`}
+              >
                 <b
                   className={`w-7 shrink-0 text-center font-mono text-[0.9rem] ${
                     item.rank <= 3 ? "text-gold" : item.rank <= 10 ? "text-primary" : "text-muted"
@@ -126,11 +133,17 @@ export function ChartView() {
                   {item.rank}
                 </b>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="truncate text-[0.84rem] font-bold">{item.title}</span>
                     <Tag tone={item.grade === "PREMIUM" ? "prem" : item.grade === "BGM" ? "bgm" : "sel"}>
                       {item.grade === "PREMIUM" ? "PREMIUM" : item.grade === "BGM" ? "매장BGM" : "SELECTED"}
                     </Tag>
+                    {item.genreRank !== null ? (
+                      <Tag tone="rank">
+                        {item.genre} {item.genreRank}위
+                      </Tag>
+                    ) : null}
+                    {item.isMine ? <Tag tone="mine">내 곡</Tag> : null}
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[0.7rem] text-muted">
                     <button type="button" className="font-semibold text-primary hover:underline" onClick={() => setArtist(item.artist)}>
@@ -177,7 +190,9 @@ export function ChartView() {
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[0.8rem] font-bold">{item.title}</div>
                       <div className="text-[0.68rem] text-muted">
-                        {item.genre} · {item.chartScore.toFixed(1)}점
+                        {item.genre}
+                        {item.genreRank !== null ? ` ${item.genreRank}위` : ""} · {item.chartScore.toFixed(1)}점
+                        {item.isMine ? " · 내 곡" : ""}
                       </div>
                     </div>
                     {item.youtubeUrl ? (

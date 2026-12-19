@@ -432,6 +432,11 @@ export function RoomView() {
                   ) : (
                     <Tag>심사 중</Tag>
                   )}
+                  {song.genreRank !== null && song.genreTotal !== null ? (
+                    <Tag tone="rank">
+                      {song.genre} {song.genreRank}위 / {song.genreTotal}곡
+                    </Tag>
+                  ) : null}
                   <span className="text-[0.7rem] text-muted">
                     {song.genre} · {song.durationSec ? `${Math.floor(song.durationSec / 60)}:${String(Math.round(song.durationSec % 60)).padStart(2, "0")}` : "-"}
                   </span>

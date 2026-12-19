@@ -131,6 +131,10 @@ export function demoUploadToSong(upload: DemoUpload, stage: number): Song {
     rejectionReason: null,
     createdAt: upload.createdAt,
     updatedAt: upload.createdAt,
+    genreRank: null,
+    genreTotal: null,
+    overallRank: null,
+    overallTotal: null,
   };
   return applyDemoStage(base, stage);
 }

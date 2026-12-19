@@ -34,6 +34,10 @@ export function mapSongRow(row: Row): Song {
     rejectionReason: row.rejection_reason ? str(row.rejection_reason) : null,
     createdAt: str(row.created_at, new Date().toISOString()),
     updatedAt: str(row.updated_at, new Date().toISOString()),
+    genreRank: null,
+    genreTotal: null,
+    overallRank: null,
+    overallTotal: null,
   };
 }
 
@@ -53,5 +57,10 @@ export function mapChartRow(row: Row): ChartItem {
     completeRate: num(row.complete_rate),
     youtubeUrl: row.youtube_url ? str(row.youtube_url) : null,
     durationSec: num(row.duration_sec),
+    genreRank: null,
+    genreTotal: null,
+    overallRank: numOr(row.rank, 0),
+    overallTotal: null,
+    isMine: false,
   };
 }

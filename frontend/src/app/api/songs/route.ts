@@ -4,14 +4,37 @@ import { isDemoMode } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
 import { mapSongRow } from "@/lib/mappers";
 import { stageStatuses } from "@/lib/review-pipeline";
-import { DEMO_MY_SONGS } from "@/lib/demo-data";
+import { DEMO_CHART, DEMO_MY_SONGS } from "@/lib/demo-data";
 import { demoUploadToSong, demoSongsWithStage, readDemoStages, readDemoUploads } from "@/lib/demo-state";
+import { buildChartRankMap, fetchChartRankMap, type ChartRankInfo } from "@/lib/chart-rank";
 import type { Song } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** GET /api/songs — 내 방 목록 (5단계 진행 상태 포함) */
+/** 차트 순위 정보를 곡에 붙인다. 차트 미등록/심사 중 곡은 null. */
+function applyChartRank(song: Song, info: ChartRankInfo | null | undefined): Song {
+  return {
+    ...song,
+    genreRank: info?.genreRank ?? null,
+    genreTotal: info?.genreTotal ?? null,
+    overallRank: info?.overallRank ?? null,
+    overallTotal: info?.overallTotal ?? null,
+  };
+}
+
+/** 체험 모드: 샘플 차트에서 id 또는 제목·장르로 같은 곡의 순위를 찾는다. */
+function demoRankResolver(): (song: Song) => ChartRankInfo | null {
+  const map = buildChartRankMap(DEMO_CHART.map((c) => ({ song_id: c.songId, rank: c.rank, genre: c.genre })));
+  return (song) => {
+    const direct = map.get(song.id);
+    if (direct) return direct;
+    const same = DEMO_CHART.find((c) => c.title === song.title && c.genre === song.genre);
+    return same ? map.get(same.songId) ?? null : null;
+  };
+}
+
+/** GET /api/songs — 내 방 목록 (5단계 진행 상태 + 장르별 차트 순위 포함) */
 export async function GET(req: Request) {
   const session = await resolveSession(req);
   if (!session) return fail(401, "unauthorized", "로그인이 필요합니다.");
@@ -20,8 +43,12 @@ export async function GET(req: Request) {
     const stages = readDemoStages(req);
     const uploaded = readDemoUploads(req).map((u) => demoUploadToSong(u, stages[u.id] ?? 2));
     const songs = [...uploaded, ...demoSongsWithStage(stages, DEMO_MY_SONGS)];
+    const rankOf = demoRankResolver();
     return json({
-      songs: songs.map((song) => ({ song, stages: stageStatuses(song) })),
+      songs: songs.map((song) => {
+        const ranked = applyChartRank(song, rankOf(song));
+        return { song: ranked, stages: stageStatuses(ranked) };
+      }),
       demo: true,
     });
   }
@@ -36,7 +63,18 @@ export async function GET(req: Request) {
       .limit(60);
     if (error) return fail(500, "song_list_failed", error.message);
 
-    const songs = (data ?? []).map((row) => mapSongRow(row as Record<string, unknown>));
+    // 일반 공정차트(v_chart_public) 기준 장르별 순위 — 실패해도 내 방 목록은 그대로 내려준다.
+    let rankMap = new Map<string, ChartRankInfo>();
+    try {
+      rankMap = await fetchChartRankMap(db, "public");
+    } catch (err) {
+      console.warn("[api/songs] chart rank lookup failed:", (err as Error).message);
+    }
+
+    const songs = (data ?? []).map((row) => {
+      const song = mapSongRow(row as Record<string, unknown>);
+      return applyChartRank(song, rankMap.get(song.id));
+    });
     return json({ songs: songs.map((song: Song) => ({ song, stages: stageStatuses(song) })), demo: false });
   } catch (err) {
     return fail(500, "song_list_failed", (err as Error).message);

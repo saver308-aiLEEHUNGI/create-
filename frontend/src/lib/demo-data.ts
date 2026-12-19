@@ -6,6 +6,7 @@
 import type { ChartItem, SessionUser, Song } from "./types";
 import { computeChartScore } from "./scoring";
 import { calcExpertMinListenSeconds, expertListenRuleLabel } from "./expert-listen";
+import { buildChartRankMap } from "./chart-rank";
 
 export const DEMO_USER: SessionUser = {
   id: "11111111-1111-4111-8111-111111111111",
@@ -59,22 +60,42 @@ const DEMO_TRACKS: DemoSong[] = [
   { id: "a1000000-0000-4000-8000-000000000018", title: "할머니의 노래", artist: "박정우", genre: "트로트", grade: "SELECTED", ai: 80, blind: 84.8, expert: 83.8, topPct: 7.3, playCount: 380, completeRate: 88.0, durationSec: 247, youtubeUrl: null },
 ];
 
-export const DEMO_CHART: ChartItem[] = DEMO_TRACKS.map((t, idx) => ({
-  songId: t.id,
-  rank: idx + 1,
-  title: t.title,
-  artist: t.artist,
-  genre: t.genre,
-  grade: t.grade,
-  aiScore: t.ai,
-  blindScore: t.blind,
-  expertScore: t.expert,
-  chartScore: computeChartScore({ aiScore: t.ai, blindScore: t.blind, expertScore: t.expert, topPct: t.topPct, playCount: t.playCount }),
-  playCount: t.playCount,
-  completeRate: t.completeRate,
-  youtubeUrl: t.youtubeUrl,
-  durationSec: t.durationSec,
-})).sort((a, b) => b.chartScore - a.chartScore).map((item, i) => ({ ...item, rank: i + 1 }));
+export const DEMO_CHART: ChartItem[] = (() => {
+  const ranked = DEMO_TRACKS.map((t, idx) => ({
+    songId: t.id,
+    rank: idx + 1,
+    title: t.title,
+    artist: t.artist,
+    genre: t.genre,
+    grade: t.grade,
+    aiScore: t.ai,
+    blindScore: t.blind,
+    expertScore: t.expert,
+    chartScore: computeChartScore({ aiScore: t.ai, blindScore: t.blind, expertScore: t.expert, topPct: t.topPct, playCount: t.playCount }),
+    playCount: t.playCount,
+    completeRate: t.completeRate,
+    youtubeUrl: t.youtubeUrl,
+    durationSec: t.durationSec,
+    genreRank: null,
+    genreTotal: null,
+    overallRank: null,
+    overallTotal: null,
+    isMine: false,
+  }))
+    .sort((a, b) => b.chartScore - a.chartScore)
+    .map((item, i) => ({ ...item, rank: i + 1 }));
+  const rankMap = buildChartRankMap(ranked.map((r) => ({ song_id: r.songId, rank: r.rank, genre: r.genre })));
+  return ranked.map((item) => {
+    const info = rankMap.get(item.songId);
+    return {
+      ...item,
+      genreRank: info?.genreRank ?? null,
+      genreTotal: info?.genreTotal ?? null,
+      overallRank: info?.overallRank ?? item.rank,
+      overallTotal: ranked.length,
+    };
+  });
+})();
 
 /** 내 방 데모 곡 — 2차 블라인드 대기 곡이 하나 있게 구성 */
 export const DEMO_MY_SONGS: Song[] = [
@@ -102,6 +123,10 @@ export const DEMO_MY_SONGS: Song[] = [
     rejectionReason: null,
     createdAt: "2026-12-12T04:10:00.000Z",
     updatedAt: "2026-12-15T22:40:00.000Z",
+    genreRank: null,
+    genreTotal: null,
+    overallRank: null,
+    overallTotal: null,
   },
   {
     id: "b2000000-0000-4000-8000-000000000002",
@@ -127,6 +152,10 @@ export const DEMO_MY_SONGS: Song[] = [
     rejectionReason: null,
     createdAt: "2026-12-03T02:00:00.000Z",
     updatedAt: "2026-12-10T05:00:00.000Z",
+    genreRank: null,
+    genreTotal: null,
+    overallRank: null,
+    overallTotal: null,
   },
 ];
 

@@ -286,6 +286,21 @@ textarea {
   background: color-mix(in srgb, var(--green) 12%, transparent);
 }
 
+/* 장르별 전체 순위 배지 (예: 발라드 1위 / 19곡) */
+.tag-rank {
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+}
+
+/* 내 곡 강조 배지 */
+.tag-mine {
+  color: #fff;
+  border-color: transparent;
+  background: var(--grad-warm);
+  box-shadow: 0 4px 10px -5px rgba(239, 68, 68, 0.65);
+}
+
 .step-box {
   border: 1px solid var(--border);
   border-radius: 14px;

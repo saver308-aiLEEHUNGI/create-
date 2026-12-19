@@ -15,8 +15,19 @@ export function SectionTitle({ title, right }: { title: ReactNode; right?: React
   );
 }
 
-export function Tag({ children, tone = "default" }: { children: ReactNode; tone?: "default" | "prem" | "sel" | "bgm" }) {
-  const cls = tone === "prem" ? "tag tag-prem" : tone === "sel" ? "tag tag-sel" : tone === "bgm" ? "tag tag-bgm" : "tag";
+export function Tag({ children, tone = "default" }: { children: ReactNode; tone?: "default" | "prem" | "sel" | "bgm" | "rank" | "mine" }) {
+  const cls =
+    tone === "prem"
+      ? "tag tag-prem"
+      : tone === "sel"
+        ? "tag tag-sel"
+        : tone === "bgm"
+          ? "tag tag-bgm"
+          : tone === "rank"
+            ? "tag tag-rank"
+            : tone === "mine"
+              ? "tag tag-mine"
+              : "tag";
   return <span className={cls}>{children}</span>;
 }
 
