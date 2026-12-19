@@ -17,6 +17,7 @@ const MAIN_NAV = [
 const MORE_NAV: { href: string; icon: string; label: string; adminOnly?: boolean }[] = [
   { href: "/bgm", icon: "☕", label: "매장 BGM" },
   { href: "/expert", icon: "🎓", label: "전문가 콘솔" },
+  { href: "/cs", icon: "💬", label: "문의 · 의견" },
   { href: "/survey-stats", icon: "📊", label: "전환 설문", adminOnly: true },
   { href: "/admin", icon: "🧾", label: "관리자", adminOnly: true },
 ];
@@ -63,6 +64,12 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Link>
 
           <div className="flex items-center gap-2">
+            <Link
+              href="/cs"
+              className={`btn-sub hidden px-3 py-1.5 text-[0.74rem] sm:inline-flex ${isActive(pathname, "/cs") ? "border-primary text-primary" : ""}`}
+            >
+              💬 문의 · 의견
+            </Link>
             {demo ? <span className="tag tag-sel">체험 모드</span> : null}
             {user ? (
               <>
@@ -148,7 +155,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="mb-1 text-[0.74rem] font-extrabold text-ink">이지코리아 주식회사 · K-AI MUSIC · 한국AI음악협회</div>
         4개 저작권 신탁단체 미신탁 AI 곡만 유통 · 개인 정산 3.3% 원천징수
         <br />
-        문의: help@k-aimusic.com · 이용약관·개인정보처리방침·전문가 위탁계약서는 정식 오픈 전 게시됩니다.
+        문의: help@k-aimusic.com ·{" "}
+        <Link href="/cs" className="font-bold text-primary underline-offset-2 hover:underline">
+          💬 문의 · 의견 접수
+        </Link>{" "}
+        · 이용약관·개인정보처리방침·전문가 위탁계약서는 정식 오픈 전 게시됩니다.
       </footer>
     </div>
   );

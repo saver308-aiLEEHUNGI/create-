@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
+import { AdminCsPanel } from "@/components/AdminCsPanel";
 import { Alert, Card, Kpi, SectionTitle, Spinner } from "@/components/ui";
 import { apiFetch, errorMessage } from "@/lib/client-api";
 
@@ -34,6 +35,7 @@ export function AdminView() {
   const [data, setData] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<"summary" | "cs">("summary");
 
   useEffect(() => {
     if (!user) {
@@ -60,6 +62,23 @@ export function AdminView() {
 
   return (
     <div className="flex flex-col gap-3">
+      <div className="flex gap-1.5">
+        <button
+          type="button"
+          className={`seg-tab ${tab === "summary" ? "active" : ""}`}
+          onClick={() => setTab("summary")}
+        >
+          🧾 관리자 결산
+        </button>
+        <button type="button" className={`seg-tab ${tab === "cs" ? "active" : ""}`} onClick={() => setTab("cs")}>
+          💬 CS · 정책의견 관리
+        </button>
+      </div>
+
+      {tab === "cs" ? (
+        <AdminCsPanel />
+      ) : (
+        <>
       <Card>
         <SectionTitle title="🧾 관리자 결산" right={data ? `${data.month} · ${new Date(data.generatedAt).toLocaleString("ko-KR")}` : ""} />
         <p className="mt-1 text-[0.74rem] leading-relaxed text-muted">
@@ -162,6 +181,8 @@ export function AdminView() {
               </Link>
             </Card>
           </div>
+        </>
+      )}
         </>
       )}
     </div>

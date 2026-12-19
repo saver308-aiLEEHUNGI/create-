@@ -1,0 +1,93 @@
+/**
+ * CS · 정책의견 · 방향제시 접수/답변 — 공용 타입과 라벨.
+ * DB: public.cs_tickets (AI MIXMASTER · K-AI MUSIC 공용, app_name = 'k-aimusic')
+ */
+
+export type CsAppName = "ai-mixmaster" | "k-aimusic";
+export type CsCategory = "qa" | "policy" | "bug";
+export type CsStatus = "open" | "answered" | "closed";
+
+export interface CsTicket {
+  id: string;
+  app_name: CsAppName | string;
+  user_id: string | null;
+  user_email: string;
+  category: CsCategory | string;
+  title: string;
+  content: string;
+  status: CsStatus | string;
+  admin_reply: string | null;
+  replied_at: string | null;
+  reported_to_owner: boolean;
+  created_at: string;
+}
+
+export interface CsCounts {
+  total: number;
+  open: number;
+  answered: number;
+  closed: number;
+  policy: number;
+  qa: number;
+  bug: number;
+  "ai-mixmaster": number;
+  "k-aimusic": number;
+}
+
+export const CS_CATEGORY_LABEL: Record<string, string> = {
+  qa: "이용 문의(Q&A)",
+  policy: "정책 의견 · 방향 제시",
+  bug: "오류 · 결제 문의",
+};
+
+export const CS_CATEGORY_ICON: Record<string, string> = {
+  qa: "❓",
+  policy: "💡",
+  bug: "🛠️",
+};
+
+export const CS_STATUS_LABEL: Record<string, string> = {
+  open: "미답변",
+  answered: "답변완료",
+  closed: "종료",
+};
+
+export const CS_APP_LABEL: Record<string, string> = {
+  "ai-mixmaster": "AI MIXMASTER",
+  "k-aimusic": "K-AI MUSIC",
+};
+
+export const CS_CATEGORIES: CsCategory[] = ["qa", "policy", "bug"];
+export const CS_STATUSES: CsStatus[] = ["open", "answered", "closed"];
+
+export const CS_FAQ: { q: string; a: string }[] = [
+  {
+    q: "무료 오픈 베타 기간과 곡 수 한도는 얼마나 되나요?",
+    a: "무료 오픈 베타는 2026-12-16 ~ 2027-01-14 기간 동안 무료 회원(Free)에게 월 5곡과 간편·전문가 스튜디오 전 기능을 개방합니다. 베타가 끝나면 Free는 월 2곡으로 돌아가고, 일반 회원 월 10,000원(월 20곡) · 실버 월 15,000원(월 30곡) · 골드 월 20,000원(월 50곡) 요금제가 자동 적용됩니다.",
+  },
+  {
+    q: "브라우저 스튜디오와 GPU 서버 처리는 어떻게 다른가요?",
+    a: "브라우저 스튜디오는 업로드한 WAV를 이 기기 안에서만 처리해 한도 없이 가볍게 쓸 수 있습니다. GPU 서버·전문가 스튜디오는 Cloudflare R2에 올린 음원을 Modal GPU가 다시 처리해 더 무거운 밸런스·마스터링을 적용하며, 월 한도(베타 기준 5곡)에 포함됩니다.",
+  },
+  {
+    q: "다시 조정하기나 재처리는 한도에 차감되나요?",
+    a: "이미 완성된 곡을 '다시 조정하기'로 1단계에서 새로 실행하면 1곡이 추가로 차감됩니다. 같은 곡의 단순 재생·확인은 차감되지 않습니다. 곡당 재처리 횟수는 요금제(무료 0회 · 일반 1회 · 실버 2회 · 골드 3회)를 따릅니다.",
+  },
+  {
+    q: "결제·환불·구독 해지는 어떻게 하나요?",
+    a: "렌더·다운로드 전 7일 이내에는 전액 환불됩니다. 자동 결제 3일 전 안내하며, 구독 해지는 한 번의 클릭으로 다음 결제를 멈출 수 있습니다. 결제 관련 오류는 '오류 · 결제 문의'로 접수해 주시면 접수 내역에 답변드립니다.",
+  },
+  {
+    q: "정책 의견 · 방향 제시는 무엇을 적으면 되나요?",
+    a: "요금제·심사 기준·정산·수익 배분·새 기능처럼 서비스가 나아가길 바라는 방향이나 정책 제안을 자유롭게 적어 주세요. 접수된 의견은 운영자가 검토해 답변을 남기며, 필요하면 대표에게 보고됩니다.",
+  },
+];
+
+export function csFmtDate(iso: string | null | undefined): string {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const k = new Date(d.getTime() + 9 * 3600 * 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${k.getUTCFullYear()}-${p(k.getUTCMonth() + 1)}-${p(k.getUTCDate())} ${p(k.getUTCHours())}:${p(k.getUTCMinutes())}`;
+}
