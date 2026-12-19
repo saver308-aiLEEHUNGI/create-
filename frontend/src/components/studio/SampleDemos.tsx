@@ -20,7 +20,7 @@ interface DemoSample {
 const DEMOS: DemoSample[] = [
   { id: "kpop", title: "K-POP · 댄스 팝", before: "/demos/kpop_before.mp3", after: "/demos/kpop_after.mp3", lb: -18.4, la: -14.0 },
   { id: "ballad", title: "발라드 · 보컬 감성", before: "/demos/ballad_before.mp3", after: "/demos/ballad_after.mp3", lb: -19.1, la: -14.0 },
-  { id: "pophiphop", title: "팝 · 힙합", before: "/demos/pophiphop_before.mp3", after: "/demos/pophiphop_after.mp3", lb: -18.2, la: -14.0 },
+  { id: "pophiphop", title: "팝 · 힙합 · 기타", before: "/demos/pophiphop_before.mp3", after: "/demos/pophiphop_after.mp3", lb: -18.2, la: -14.0 },
 ];
 
 function clamp01(v: number): number {
