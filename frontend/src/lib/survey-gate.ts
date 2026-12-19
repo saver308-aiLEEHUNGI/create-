@@ -11,6 +11,8 @@ import { getSurveyState } from "./survey";
  */
 export async function enforceSurveyGate(session: Session): Promise<NextResponse | null> {
   if (session.demo) return null;
+  // 관리자(role='admin')는 회원 의견 설문 대상이 아니므로 게이트를 적용하지 않는다.
+  if (session.user.role === "admin" || session.user.admin) return null;
   try {
     const state = await getSurveyState(getServiceClient(), session.user.id);
     if (!state.required) return null;

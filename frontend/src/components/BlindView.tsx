@@ -31,19 +31,25 @@ export function BlindView() {
   const [error, setError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [listening, setListening] = useState(false);
+  const [audioActive, setAudioActive] = useState(false);
+  const [audioHint, setAudioHint] = useState<string | null>(null);
   const [scores, setScores] = useState<Record<string, number>>({});
   const [goodNote, setGoodNote] = useState("");
   const [fixNote, setFixNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const load = useCallback(async () => {
+    audioRef.current?.pause();
     setLoading(true);
     setError(null);
     setResult(null);
     setElapsed(0);
     setListening(false);
+    setAudioActive(false);
+    setAudioHint(null);
     setScores({});
     setGoodNote("");
     setFixNote("");
@@ -62,17 +68,73 @@ export function BlindView() {
     else setLoading(false);
   }, [user, load]);
 
+  /** 실제 <audio> 가 소리를 내며 재생 중인지 — 일시정지·음소거·볼륨 0·재생 종료면 누적하지 않는다. */
+  const syncAudioState = useCallback(() => {
+    const audio = audioRef.current;
+    const active = Boolean(audio && !audio.paused && !audio.muted && audio.volume > 0 && !audio.ended);
+    setAudioActive(active);
+    if (active) {
+      setAudioHint(null);
+      setListening(true);
+    }
+    return active;
+  }, []);
+
   useEffect(() => {
     if (!listening) return;
-    timerRef.current = setInterval(() => setElapsed((v) => v + 1), 1000);
+    timerRef.current = setInterval(() => {
+      const audio = audioRef.current;
+      // 실제 오디오 재생 상태(!paused && !muted && volume > 0)일 때만 청취 시간을 누적한다.
+      if (!audio || audio.paused || audio.muted || audio.volume <= 0 || audio.ended) {
+        setAudioActive(false);
+        return;
+      }
+      setAudioActive(true);
+      setElapsed((v) => v + 1);
+    }, 1000);
     return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
     };
   }, [listening]);
 
   const min = data?.minListenSec ?? 90;
   const allScored = (data?.criteria ?? []).every((c) => (scores[c.key] ?? 0) > 0);
   const canSubmit = elapsed >= min && allScored && !submitting;
+
+  const toggleListening = () => {
+    const audio = audioRef.current;
+    if (listening) {
+      audio?.pause();
+      setListening(false);
+      setAudioActive(false);
+      return;
+    }
+    if (!audio || !data?.track?.audioUrl) {
+      setAudioHint("음원을 불러오지 못해 청취 인증을 시작할 수 없습니다. 새로고침 후 다시 시도해 주세요.");
+      return;
+    }
+    if (elapsed >= min) return;
+    setAudioHint(null);
+    if (audio.muted || audio.volume <= 0) {
+      setAudioHint("음소거 또는 볼륨 0 상태에서는 청취 시간이 누적되지 않습니다. 소리를 켜고 들어 주세요.");
+    }
+    const playing = audio.play();
+    if (playing) {
+      void playing
+        .then(() => {
+          setListening(true);
+          syncAudioState();
+        })
+        .catch(() => {
+          setListening(false);
+          setAudioActive(false);
+          setAudioHint("오디오를 재생할 수 없습니다. 플레이어의 재생 버튼을 눌러 다시 시도해 주세요.");
+        });
+    }
+  };
 
   async function submit(skipped = false) {
     if (!data?.track) return;
@@ -99,6 +161,8 @@ export function BlindView() {
       });
       setResult(res.message);
       setListening(false);
+      audioRef.current?.pause();
+      setAudioActive(false);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -162,12 +226,40 @@ export function BlindView() {
 
             <div className="mt-2 rounded-[10px] border border-line bg-surface2 p-2">
               {data.track.audioUrl ? (
-                <audio controls src={data.track.audioUrl} className="w-full" />
+                <>
+                  <audio
+                    ref={audioRef}
+                    controls
+                    src={data.track.audioUrl}
+                    className="w-full"
+                    onPlay={syncAudioState}
+                    onPlaying={syncAudioState}
+                    onPause={() => {
+                      setListening(false);
+                      syncAudioState();
+                    }}
+                    onEnded={() => {
+                      setListening(false);
+                      syncAudioState();
+                    }}
+                    onVolumeChange={syncAudioState}
+                  />
+                  <p className="mt-1 text-[0.68rem] leading-relaxed text-muted">
+                    실제로 소리가 재생되는 동안에만 청취 시간이 누적됩니다(일시정지·음소거·볼륨 0 제외).
+                    {listening && !audioActive ? (
+                      <b className="text-gold"> 지금은 소리가 나지 않아 청취 시간이 멈춰 있습니다.</b>
+                    ) : null}
+                  </p>
+                  {audioHint ? <p className="mt-1 text-[0.7rem] font-bold text-gold">{audioHint}</p> : null}
+                </>
               ) : (
-                <p className="text-[0.74rem] leading-relaxed text-muted">
-                  체험 모드: 실제 음원 스트리밍 대신 90초 청취 타이머로 평가 흐름을 확인합니다. (R2 연결 시 원본 WAV 서명 URL
-                  재생)
-                </p>
+                <>
+                  <p className="text-[0.74rem] leading-relaxed text-muted">
+                    음원을 불러오지 못해 청취 인증을 진행할 수 없습니다. (체험 모드에서는 실제 스트리밍 없이 곡 정보만 표시됩니다.)
+                    새로고침 후 다시 시도해 주세요.
+                  </p>
+                  {audioHint ? <p className="mt-1 text-[0.7rem] font-bold text-gold">{audioHint}</p> : null}
+                </>
               )}
             </div>
 
@@ -178,10 +270,10 @@ export function BlindView() {
               <button
                 type="button"
                 className="btn-sub"
-                onClick={() => setListening((v) => !v)}
-                disabled={elapsed >= min && listening}
+                onClick={toggleListening}
+                disabled={elapsed >= min || !data.track.audioUrl}
               >
-                {listening ? "⏸ 일시정지" : elapsed > 0 ? "▶ 계속 청취" : "▶ 90초 청취 인증 시작"}
+                {elapsed >= min ? "✅ 청취 인증 완료" : listening ? "⏸ 일시정지" : elapsed > 0 ? "▶ 계속 청취" : "▶ 90초 청취 인증 시작"}
               </button>
             </div>
             <div className="mt-1">

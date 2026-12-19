@@ -63,7 +63,7 @@ const GUIDE = [
   },
   {
     title: "⑥ 수익은 어떻게 정산되나요?",
-    body: "매장 BGM 순매출 창작자 55%, 라이선스 원곡자 55%, 독점 Buyout 70%, CM송 참여 전문가 50~60%로 배분합니다. 개인은 3.3% 원천징수 후 익월 10일에 지급하고, 최소 정산액 미달 시 다음 달로 이월합니다.",
+    body: "매장 BGM 순매출 창작자 55%, 라이선스 원곡자 55%, 독점 Buyout 70%, CM송 참여 전문가 50~60%로 배분합니다. 순매출 기준: 실제 결제액에서 부가가치세·PG 결제수수료·환불 등 직접비용만 차감합니다(운영비 등 기타 비용은 임의 차감하지 않음). 개인은 3.3% 원천징수 후 익월 10일에 지급하고, 최소 정산액 미달 시 다음 달로 이월합니다.",
   },
   {
     title: "⑦ 환불·해지는 어떻게 하나요?",
@@ -105,7 +105,9 @@ export function HomeView() {
   const plan = user ? planOf(user.plan) : null;
   const freePlan = planOf("free");
   const betaActive = isFreeBetaActive();
-  const quotaPct = user && user.uploadLimit > 0 ? Math.min(100, (user.uploadsThisMonth / user.uploadLimit) * 100) : 0;
+  // 관리자 계정은 월 업로드 한도를 적용하지 않는다(무제한 표시).
+  const adminUnlimited = Boolean(user && (user.role === "admin" || user.admin));
+  const quotaPct = user && !adminUnlimited && user.uploadLimit > 0 ? Math.min(100, (user.uploadsThisMonth / user.uploadLimit) * 100) : 0;
 
   const playAb = useMemo(
     () => (mode: "orig" | "mast") => {
@@ -291,10 +293,14 @@ export function HomeView() {
                 <div className="flex justify-between text-[0.8rem]">
                   <b>이번 달 업로드</b>
                   <span className="font-mono font-bold">
-                    {user.uploadsThisMonth} / {user.uploadLimit}곡
+                    {adminUnlimited ? `${user.uploadsThisMonth}곡 / 관리자(무제한)` : `${user.uploadsThisMonth} / ${user.uploadLimit}곡`}
                   </span>
                 </div>
-                <Meter value={quotaPct} />
+                {adminUnlimited ? (
+                  <p className="text-[0.72rem] leading-relaxed text-muted">관리자 계정은 월 업로드 한도가 적용되지 않습니다.</p>
+                ) : (
+                  <Meter value={quotaPct} />
+                )}
                 <div className="grid grid-cols-2 gap-1.5 text-[0.74rem]">
                   <div className="step-box">
                     <b>{user.retriesPerSong}회</b>

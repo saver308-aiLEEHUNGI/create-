@@ -77,6 +77,8 @@ export function RoomView() {
   }, [user, load]);
 
   const plan = user ? planOf(user.plan) : null;
+  // 관리자 계정은 월 업로드 한도(예: 23 / 5)를 적용하지 않고 무제한으로 표시한다.
+  const adminUnlimited = Boolean(user && (user.role === "admin" || user.admin));
 
   const loadJobs = useCallback(async () => {
     try {
@@ -217,7 +219,7 @@ export function RoomView() {
         <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
           <div className="kpi">
             <b>
-              {user.uploadsThisMonth} / {user.uploadLimit}
+              {adminUnlimited ? `${user.uploadsThisMonth} / 관리자(무제한)` : `${user.uploadsThisMonth} / ${user.uploadLimit}`}
             </b>
             <span>이번 달 업로드</span>
           </div>
@@ -235,7 +237,11 @@ export function RoomView() {
           </div>
         </div>
         <div className="mt-2">
-          <Meter value={user.uploadLimit ? (user.uploadsThisMonth / user.uploadLimit) * 100 : 0} />
+          {adminUnlimited ? (
+            <p className="text-[0.72rem] text-muted">관리자 계정은 월 업로드 한도가 적용되지 않습니다.</p>
+          ) : (
+            <Meter value={user.uploadLimit ? (user.uploadsThisMonth / user.uploadLimit) * 100 : 0} />
+          )}
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
           <button type="button" className="btn" onClick={openForm}>

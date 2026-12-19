@@ -211,6 +211,7 @@ export function BgmView() {
             <li>송출 범위: 매장 내 상업 이용(방송·공연 제외), 협회 미신탁 AI 곡 한정</li>
             <li>공연권료: 4개 신탁단체 미신탁 곡으로 0원 (법률 검토 후 최종 문구 확정)</li>
             <li>정산: 매장 BGM 순매출 창작자 55% · 성과 풀 5% · 운영 40%</li>
+            <li>순매출 기준: 실제 결제액에서 부가가치세·PG 결제수수료·환불 등 직접비용만 차감 (운영비 등 기타 비용은 임의 차감하지 않음)</li>
           </ul>
           <p className="mt-1.5 text-[0.68rem] text-muted">{data?.certification.note}</p>
         </div>

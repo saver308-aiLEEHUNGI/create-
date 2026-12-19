@@ -24,6 +24,7 @@ export async function GET(req: Request) {
   const session = await resolveSession(req);
   if (!session) return fail(401, "unauthorized", "로그인이 필요합니다.");
   const plan = planOf(session.user.plan);
+  const adminUnlimited = isAdminSession(session);
   return json({
     policy: {
       format: "WAV (PCM 16/24-bit · 44.1/48kHz)",
@@ -35,14 +36,20 @@ export async function GET(req: Request) {
     },
     quota: {
       plan: plan.tier,
-      planLabel: plan.label,
+      planLabel: adminUnlimited ? `${plan.label} · 관리자(무제한)` : plan.label,
       used: session.user.uploadsThisMonth,
-      limit: plan.monthlyUploads,
-      remaining: Math.max(0, plan.monthlyUploads - session.user.uploadsThisMonth),
+      limit: adminUnlimited ? null : plan.monthlyUploads,
+      remaining: adminUnlimited ? null : Math.max(0, plan.monthlyUploads - session.user.uploadsThisMonth),
+      unlimited: adminUnlimited,
       extraSlotPointCost: plan.extraUploadPointCost,
     },
     demo: session.demo,
   });
+}
+
+/** 관리자 계정(role='admin')은 월 업로드 한도 예외 — 화면·API 양쪽에서 무제한으로 처리한다. */
+function isAdminSession(session: { user: { role: string; admin?: boolean } }): boolean {
+  return session.user.role === "admin" || Boolean(session.user.admin);
 }
 
 /* ------------------------------------------------------------------ */
@@ -93,7 +100,8 @@ export async function POST(req: Request) {
   if (gate) return gate;
 
   const plan = planOf(session.user.plan);
-  if (session.user.uploadsThisMonth >= plan.monthlyUploads) {
+  // 관리자(role === 'admin')는 월 업로드 한도(429 upload_quota_exceeded)를 적용하지 않는다.
+  if (!isAdminSession(session) && session.user.uploadsThisMonth >= plan.monthlyUploads) {
     return fail(429, "upload_quota_exceeded", `이번 달 업로드 한도(${plan.monthlyUploads}곡)를 모두 사용했습니다. 포인트 상점에서 +1곡(${plan.extraUploadPointCost}P)을 구매하거나 상위 요금제로 변경해 주세요.`, {
       quota: { used: session.user.uploadsThisMonth, limit: plan.monthlyUploads },
     });
