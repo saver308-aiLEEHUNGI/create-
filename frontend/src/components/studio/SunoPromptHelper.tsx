@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Card, SectionTitle } from "@/components/ui";
+import { buildLyricResult, LYRIC_THEMES, type LyricLang } from "./suno-lyrics";
 
 /* ================================================================== */
 /*  🎹 Suno 프롬프트 도우미                                             */
@@ -443,7 +444,7 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-type CopyKey = "style" | "exclude" | "structure";
+type CopyKey = "style" | "exclude" | "structure" | "lyrics" | "lyricstags";
 
 export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const [genreId, setGenreId] = useState<string>(GENRES[0].id);
@@ -451,6 +452,10 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const [vocalId, setVocalId] = useState<VocalId>(GENRES[0].defaultVocal);
   const [tempo, setTempo] = useState<TempoId>("genre");
   const [cleanMix, setCleanMix] = useState(true);
+  const [story, setStory] = useState("");
+  const [lang, setLang] = useState<LyricLang>("ko");
+  const [draft, setDraft] = useState<{ story: string; seed: number } | null>(null);
+  const [storyHint, setStoryHint] = useState<string | null>(null);
   const [copied, setCopied] = useState<CopyKey | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -466,11 +471,59 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
 
   const result = useMemo(() => buildPrompt(genre, mood, vocal, tempo, cleanMix), [genre, mood, vocal, tempo, cleanMix]);
 
+  const lyricResult = useMemo(() => {
+    if (!draft) return null;
+    return buildLyricResult({ story: draft.story, lang, genre, mood, vocalId: vocal.id, seed: draft.seed });
+  }, [draft, lang, genre, mood, vocal.id]);
+
+  const styleSummaryEn = useMemo(() => {
+    const g = genre.style
+      .split(",")
+      .slice(0, 2)
+      .map((s) => s.trim())
+      .join(", ");
+    const m = mood.en
+      .split(",")
+      .slice(0, 2)
+      .map((s) => s.trim())
+      .join(", ");
+    const v = vocal.en.split(",")[0].trim();
+    return `${g}, ${m}, ${v}, ${TEMPO_EN[tempo]} (~${result.bpm} BPM)`;
+  }, [genre, mood, vocal, tempo, result.bpm]);
+
+  const storyLabel = draft
+    ? lyricResult && lyricResult.matchedPreset
+      ? lyricResult.themeLabel
+      : draft.story.length > 40
+        ? `${draft.story.slice(0, 40)}…`
+        : draft.story
+    : "";
+
   function pickGenre(next: GenreDef) {
     setGenreId(next.id);
     setMoodId(next.defaultMood);
     setVocalId(next.defaultVocal);
     setTempo("genre");
+  }
+
+  function pickLyricTheme(theme: (typeof LYRIC_THEMES)[number]) {
+    setStory(theme.story);
+    setDraft({ story: theme.story, seed: 0 });
+    setStoryHint(null);
+  }
+
+  function generateLyricDraft() {
+    const text = story.trim();
+    if (!text) {
+      setStoryHint("주제나 줄거리를 먼저 입력하거나 예시 주제를 눌러 주세요.");
+      return;
+    }
+    setStoryHint(null);
+    setDraft({ story: text, seed: 0 });
+  }
+
+  function rewriteLyrics() {
+    setDraft((d) => (d ? { ...d, seed: d.seed + 1 } : d));
   }
 
   async function handleCopy(key: CopyKey, text: string) {
@@ -535,8 +588,8 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
         }
       />
       <p className="mt-1.5 text-[0.78rem] leading-relaxed text-muted">
-        장르를 고르면 히트형 표준 프롬프트(뼈대)가 채워져요. 가사에 맞는 <b className="text-ink">분위기·보컬·템포</b>만 골라
-        Suno에 바로 붙여넣으세요.
+        장르를 고르면 히트형 표준 프롬프트(뼈대)가 채워져요. <b className="text-ink">분위기·보컬·템포</b>를 고르고 <b className="text-ink">주제·줄거리</b>를
+        입력하면 스타일 요약과 시적 완편 가사까지 바로 만들어 드려요.
       </p>
 
       {/* ① 장르 */}
@@ -652,6 +705,169 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
           </small>
         </span>
       </label>
+
+      {/* ⑥ 주제 · 줄거리 → 시적 가사 */}
+      <div className="mt-3">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
+          <b className="text-[0.84rem]">
+            6️⃣ 주제 · 줄거리 <span className="text-muted">(예시 7종 · 자유 입력)</span>
+          </b>
+          <span className="text-[0.68rem] text-muted">예시를 누르면 스타일 요약과 완편 가사가 바로 만들어져요</span>
+        </div>
+        <div className="sph-chips" role="group" aria-label="주제·줄거리 예시">
+          {LYRIC_THEMES.map((t) => {
+            const on = !!lyricResult && lyricResult.matchedPreset && lyricResult.themeId === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={on}
+                data-sph={`theme-${t.id}`}
+                className={`sph-chip ${on ? "on" : ""}`}
+                onClick={() => pickLyricTheme(t)}
+              >
+                <span aria-hidden="true">{t.emoji}</span> {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="sph-story-row mt-2">
+          <textarea
+            className="sph-story"
+            data-sph="story-input"
+            value={story}
+            rows={2}
+            placeholder="주제·줄거리·키워드를 자유롭게 적어 보세요. 예) 비 오는 밤 이별 / 새벽 바다를 달리는 자유 / 어머니의 손길"
+            aria-label="주제·줄거리 입력"
+            onChange={(e) => {
+              setStory(e.target.value);
+              if (storyHint) setStoryHint(null);
+            }}
+          />
+          <div className="sph-story-actions">
+            <div className="sph-chips" role="group" aria-label="가사 언어 선택">
+              <button
+                type="button"
+                aria-pressed={lang === "ko"}
+                data-sph="lang-ko"
+                className={`sph-chip ${lang === "ko" ? "on" : ""}`}
+                onClick={() => setLang("ko")}
+              >
+                🇰🇷 한국어
+              </button>
+              <button
+                type="button"
+                aria-pressed={lang === "en"}
+                data-sph="lang-en"
+                className={`sph-chip ${lang === "en" ? "on" : ""}`}
+                onClick={() => setLang("en")}
+              >
+                🇬🇧 English
+              </button>
+            </div>
+            <button type="button" className="sph-lyric-gen" data-sph="generate-lyrics" onClick={generateLyricDraft}>
+              📝 시적 가사 초안
+            </button>
+          </div>
+          {storyHint ? (
+            <p className="sph-hint-error" data-sph="story-hint">
+              {storyHint}
+            </p>
+          ) : null}
+        </div>
+
+        {lyricResult ? (
+          <div className="sph-lyricbox mt-2" data-sph="lyrics-box">
+            <div className="sph-outhead">
+              <div className="min-w-0">
+                <div className="sph-outtitle">
+                  📝 시적 가사 초안{" "}
+                  <span className="sph-badge">
+                    {lyricResult.themeEmoji} {lyricResult.matchedPreset ? lyricResult.themeLabel : "자유 줄거리"}
+                  </span>
+                  <span className="sph-badge">{lyricResult.lang === "ko" ? "한국어" : "English"}</span>
+                  {lyricResult.isInstrumental ? <span className="sph-badge">연주곡 구조 가이드</span> : null}
+                </div>
+                <div className="sph-outhint">
+                  {lyricResult.isInstrumental
+                    ? "연주곡 모드에서는 가사 대신 연주곡 구조 가이드를 보여줘요"
+                    : "Suno ‘Lyrics’ 칸에 그대로 붙여넣으세요"}
+                </div>
+              </div>
+              <div className="sph-lyric-btns">
+                {!lyricResult.isInstrumental ? (
+                  <button type="button" className="sph-rewrite" data-sph="rewrite-lyrics" onClick={rewriteLyrics}>
+                    🎲 다른 표현으로 다시 쓰기
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={`sph-copy ${copied === "lyrics" ? "copied" : ""}`}
+                  data-sph="copy-lyrics"
+                  onClick={() => void handleCopy("lyrics", lyricResult.fullText)}
+                  aria-label={lyricResult.isInstrumental ? "연주곡 가이드 전체 복사" : "가사 전체 복사"}
+                >
+                  {copied === "lyrics" ? "✅ 복사됨!" : lyricResult.isInstrumental ? "📋 가이드 전체 복사" : "📋 가사 전체 복사"}
+                </button>
+                <button
+                  type="button"
+                  className={`sph-copy sph-copy-ghost ${copied === "lyricstags" ? "copied" : ""}`}
+                  data-sph="copy-lyric-tags"
+                  onClick={() => void handleCopy("lyricstags", lyricResult.tagsText)}
+                  aria-label="구조 태그만 복사"
+                >
+                  {copied === "lyricstags" ? "✅ 복사됨!" : "📋 구조 태그만 복사"}
+                </button>
+              </div>
+            </div>
+
+            {/* 스타일 프롬프트 요약 */}
+            <div className="sph-style-summary" data-sph="style-summary">
+              <div className="sph-summary-title">🎼 스타일 프롬프트 요약</div>
+              <div className="sph-summary-pills">
+                <span>
+                  {genre.emoji} {genre.name}
+                </span>
+                <span>
+                  {mood.emoji} {mood.label}
+                </span>
+                <span>
+                  {vocal.emoji} {vocal.label}
+                </span>
+                <span>
+                  ⏱ ~{result.bpm} BPM · {TEMPO_LABEL[tempo]}
+                </span>
+                <span>{lang === "ko" ? "🇰🇷 한국어 가사" : "🇬🇧 English lyrics"}</span>
+                <span>📖 {storyLabel}</span>
+              </div>
+              <p className="sph-summary-en" data-sph="style-summary-en">
+                {styleSummaryEn}
+              </p>
+            </div>
+
+            <div className="sph-outbody sph-lyric-body">
+              {lyricResult.isInstrumental ? (
+                <ul className="sph-struct-list sph-instrumental-list" data-sph="instrumental-guide">
+                  {lyricResult.sections.map((s, i) => (
+                    <li key={`${s.tag}-${i}`}>
+                      <code>{s.tag}</code>
+                      <div>
+                        <b>{s.desc}</b>
+                        <span>{s.tip}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="sph-lyric-text" data-sph="lyrics-text">
+                  {lyricResult.fullText}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </div>
 
       {/* ============ 출력 3종 ============ */}
       <div className="sph-outputs mt-3">

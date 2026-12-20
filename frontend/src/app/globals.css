@@ -523,8 +523,12 @@ input[type="checkbox"] {
   color: var(--hero-ink);
   background: var(--hero-chip-bg);
   border: 1px solid var(--hero-border);
+  text-decoration: none;
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
+}
+a.hero-chip:hover {
+  filter: brightness(1.12);
 }
 .hero-chip.gold {
   background: rgba(251, 191, 36, 0.16);
@@ -1642,6 +1646,255 @@ input[type="checkbox"] {
 }
 .sph-gobtn:hover {
   background: var(--surface-2);
+}
+
+/* ---------- ✍️ 시적 가사 · 줄거리 생성기 ---------- */
+.sph-story-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sph-story {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: var(--text);
+}
+.sph-story::placeholder {
+  color: var(--muted);
+  opacity: 0.85;
+}
+.sph-story:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 16%, transparent);
+}
+.sph-story-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sph-lyric-gen {
+  min-height: 42px;
+  border: 0;
+  border-radius: 12px;
+  padding: 9px 16px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #fff;
+  background: var(--grad-primary);
+  box-shadow: 0 10px 20px -12px rgba(79, 70, 229, 0.8);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+.sph-lyric-gen:hover {
+  transform: translateY(-1px);
+  filter: saturate(1.08);
+}
+.sph-hint-error {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--danger);
+}
+.sph-lyricbox {
+  border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent);
+  border-radius: 16px;
+  background: linear-gradient(160deg, var(--surface-2), color-mix(in srgb, var(--primary) 5%, var(--surface-2)));
+  padding: 12px;
+}
+.sph-lyric-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.sph-rewrite {
+  min-height: 38px;
+  border: 1px solid var(--primary);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--primary);
+  background: var(--surface);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+.sph-rewrite:hover {
+  background: var(--primary-soft);
+  transform: translateY(-1px);
+}
+.sph-copy.sph-copy-ghost {
+  background: var(--surface);
+  color: var(--primary);
+  border: 1px solid var(--primary);
+  box-shadow: none;
+}
+.sph-copy.sph-copy-ghost.copied {
+  background: var(--grad-green);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 10px 20px -12px rgba(5, 150, 105, 0.8);
+}
+.sph-badge {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 4px;
+  border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent);
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  padding: 1px 8px;
+  font-size: 0.66rem;
+  font-weight: 800;
+}
+.sph-style-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  border: 1px solid color-mix(in srgb, var(--primary) 28%, transparent);
+  border-radius: 12px;
+  background: var(--primary-soft);
+  padding: 10px 12px;
+}
+.sph-summary-title {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--primary);
+}
+.sph-summary-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.sph-summary-pills span {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  padding: 3px 8px;
+  font-size: 0.67rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.sph-summary-en {
+  margin: 0;
+  font-size: 0.7rem;
+  line-height: 1.55;
+  color: var(--muted);
+  word-break: break-word;
+}
+.sph-lyric-body {
+  background: var(--surface);
+}
+.sph-lyric-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.8rem;
+  line-height: 1.8;
+  letter-spacing: -0.005em;
+  color: var(--text);
+}
+.sph-instrumental-list {
+  gap: 8px;
+}
+.sph-instrumental-list li {
+  align-items: flex-start;
+}
+.sph-instrumental-list li > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sph-instrumental-list b {
+  font-size: 0.74rem;
+  color: var(--text);
+}
+.sph-instrumental-list span {
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* ---------- ✍️ 시적 가사·Suno 프롬프트 홍보 배너 ---------- */
+.suno-promo {
+  border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent);
+  border-radius: 18px;
+  padding: 14px 16px;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--primary) 12%, var(--surface)), color-mix(in srgb, var(--accent) 14%, var(--surface)));
+}
+.suno-promo-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+@media (min-width: 640px) {
+  .suno-promo-row {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+.suno-promo-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--grad-primary);
+  color: #fff;
+  padding: 3px 10px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+.suno-promo h2,
+.suno-promo h3 {
+  margin: 6px 0 0;
+  font-size: 1.02rem;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+  color: var(--text);
+}
+.suno-promo p {
+  margin: 4px 0 0;
+  font-size: 0.76rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.suno-promo-cta {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  border: 0;
+  border-radius: 12px;
+  padding: 10px 16px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #fff;
+  background: var(--grad-primary);
+  box-shadow: 0 10px 22px -12px rgba(79, 70, 229, 0.85);
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+.suno-promo-cta:hover {
+  transform: translateY(-1px);
+  filter: saturate(1.08);
 }
 
 /* ---------- 스크롤바 ---------- */

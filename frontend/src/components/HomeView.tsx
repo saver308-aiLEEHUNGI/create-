@@ -150,6 +150,9 @@ export function HomeView() {
               <span className="hero-chip">✨ 한국AI음악협회 공식</span>
               <span className="hero-chip">🔒 AI 학습 미사용</span>
               {betaActive ? <span className="hero-chip gold">🎁 무료 오픈 베타 · 월 5곡 무료</span> : null}
+              <Link href="/studio?sph=1" className="hero-chip gold">
+                ✍️ 고퀄리티 시적 가사 · 장르별 Suno 프롬프트 무료 생성
+              </Link>
             </div>
 
             <h1 className="hero-title">
@@ -209,6 +212,23 @@ export function HomeView() {
               ))}
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* ============ ✍️ 시적 가사 · Suno 프롬프트 무료 생성 배너 ============ */}
+      <section className="suno-promo" data-sph="home-promo">
+        <div className="suno-promo-row">
+          <div>
+            <span className="suno-promo-badge">✍️ NEW · 무료</span>
+            <h2>고퀄리티 시적 가사 · 장르별 Suno 프롬프트 무료 생성</h2>
+            <p>
+              주제와 줄거리를 고르면 13종 장르의 Suno 스타일 프롬프트와 시적 은유가 담긴 완편 가사를 바로 만들어 드려요. 로그인 없이
+              무료로 체험하고, 완성된 가사는 그대로 복사해 Suno에 붙여넣으세요.
+            </p>
+          </div>
+          <Link href="/studio?sph=1" className="suno-promo-cta">
+            ✍️ 시적 가사 · 프롬프트 만들기 ›
+          </Link>
         </div>
       </section>
 

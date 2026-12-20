@@ -139,6 +139,29 @@ export function StudioView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
+  /* ?sph=1 또는 #suno-prompt-helper 로 들어오면 Suno 도우미를 바로 열어 준다 */
+  function openPromptHelper() {
+    setPromptOpen(true);
+    window.setTimeout(() => {
+      document.getElementById("suno-prompt-helper")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 120);
+  }
+
+  useEffect(() => {
+    const openFromUrl = () => {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("sph") === "1" || window.location.hash === "#suno-prompt-helper") {
+        setPromptOpen(true);
+        window.setTimeout(() => {
+          document.getElementById("suno-prompt-helper")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }, 180);
+      }
+    };
+    openFromUrl();
+    window.addEventListener("hashchange", openFromUrl);
+    return () => window.removeEventListener("hashchange", openFromUrl);
+  }, []);
+
   const plan = user ? planOf(user.plan) : null;
   const entitlement = user
     ? studioEntitlement(user.plan, mode)
@@ -445,6 +468,20 @@ export function StudioView() {
 
   return (
     <div className="flex flex-col gap-3">
+      {/* ============ ✍️ 시적 가사 · Suno 프롬프트 홍보 배너 ============ */}
+      <div className="suno-promo" data-sph="studio-promo">
+        <div className="suno-promo-row">
+          <div>
+            <span className="suno-promo-badge">✍️ NEW · 무료</span>
+            <h3>고퀄리티 시적 가사 · 장르별 Suno 프롬프트 무료 생성</h3>
+            <p>주제·줄거리를 고르면 13종 장르의 Suno 스타일 프롬프트와 시적 은유가 담긴 완편 가사를 바로 만들어 드려요.</p>
+          </div>
+          <button type="button" className="suno-promo-cta" data-sph="studio-promo-cta" onClick={openPromptHelper}>
+            ✍️ Suno 도우미 열기 ›
+          </button>
+        </div>
+      </div>
+
       {/* ============ 헤더 ============ */}
       <Card>
         <SectionTitle
@@ -498,7 +535,7 @@ export function StudioView() {
         >
           <span className="min-w-0">
             <b>🎹 Suno 프롬프트 도우미</b>
-            <small>장르별 히트 프롬프트(13종)에 분위기·보컬·템포를 얹어 1초 복사</small>
+            <small>장르별 히트 프롬프트(13종) + 주제·줄거리로 만드는 시적 완편 가사</small>
           </span>
           <span className="sph-toggle-cta">{promptOpen ? "접기 ▲" : "열기 ▼"}</span>
         </button>
