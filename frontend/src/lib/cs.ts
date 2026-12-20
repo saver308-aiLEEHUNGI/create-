@@ -60,6 +60,28 @@ export const CS_APP_LABEL: Record<string, string> = {
 export const CS_CATEGORIES: CsCategory[] = ["qa", "policy", "bug"];
 export const CS_STATUSES: CsStatus[] = ["open", "answered", "closed"];
 
+/** AI 자동응답이 저장하는 admin_reply 접두어 (서버·화면 공용) */
+export const CS_AI_PREFIX_ANSWER = "🤖 AI 자동응답";
+export const CS_AI_PREFIX_ACK = "🤖 AI 1차 접수 안내";
+
+export type CsReplyAuthor = "ai_answer" | "ai_ack" | "admin";
+
+export function csReplyAuthor(reply: string | null | undefined): CsReplyAuthor {
+  const text = reply ?? "";
+  if (text.startsWith(CS_AI_PREFIX_ANSWER)) return "ai_answer";
+  if (text.startsWith(CS_AI_PREFIX_ACK)) return "ai_ack";
+  return "admin";
+}
+
+/** 답변 상자 머리글 — AI 자동응답 · AI 1차 접수 안내 · 관리자 답변 구분 */
+export function csReplyHeading(reply: string | null | undefined, repliedAt: string | null | undefined): string {
+  const author = csReplyAuthor(reply);
+  const date = csFmtDate(repliedAt);
+  if (author === "ai_answer") return `${CS_AI_PREFIX_ANSWER} · ${date}`;
+  if (author === "ai_ack") return `${CS_AI_PREFIX_ACK} · ${date}`;
+  return `💬 관리자 답변 · ${date}`;
+}
+
 export const CS_FAQ: { q: string; a: string }[] = [
   {
     q: "무료 오픈 베타 기간과 곡 수 한도는 얼마나 되나요?",

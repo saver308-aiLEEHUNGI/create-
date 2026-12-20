@@ -2,9 +2,11 @@ import { z } from "zod";
 import { resolveSession } from "@/lib/auth";
 import { fail, json } from "@/lib/http";
 import { getServiceClient } from "@/lib/supabase";
+import { csAiModeFor, generateCsAiReply } from "@/lib/cs-ai";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 /**
  * 공용 CS · 정책의견 · 방향제시 접수/답변 API (K-AI MUSIC)
@@ -12,6 +14,10 @@ export const dynamic = "force-dynamic";
  *
  *  GET   /api/cs   — 회원: 본인 티켓 목록 / 관리자: 전체 목록 + 필터(status·category·app_name)
  *  POST  /api/cs   — 로그인 회원이 문의·의견 등록 { category, title, content }
+ *                    → 5개국어 AI 자동응답:
+ *                      · 일반 Q&A(qa, 결제·환불 민원 제외): 즉시 완결 답변, status='answered', reported_to_owner=true
+ *                      · bug · policy · 환불/결제 민원: 1차 접수 안내만 달고 status='open', reported_to_owner=false 유지
+ *                      · AI 실패/타임아웃 시에도 접수는 항상 성공(status='open', reported_to_owner=false)
  *  PATCH /api/cs   — 관리자 전용 답변·상태 변경 { id, admin_reply, status, reported_to_owner }
  */
 
@@ -154,7 +160,39 @@ export async function POST(req: Request) {
       .select("*")
       .single();
     if (error) return fail(500, "cs_insert_failed", error.message);
-    return json({ ticket: data as TicketRow }, { status: 201 });
+
+    let ticket = data as TicketRow;
+    const mode = csAiModeFor(category, title, content);
+    let aiInfo: { mode: string; generated: boolean; provider?: string | null; model?: string | null } = {
+      mode,
+      generated: false,
+    };
+
+    // 5개국어 AI 자동응답 — 실패해도 접수는 항상 201 로 성공 반환한다.
+    try {
+      const ai = await generateCsAiReply({ mode, category, title, content });
+      if (ai.ok && ai.adminReply) {
+        const nowIso = new Date().toISOString();
+        const updates =
+          mode === "answer"
+            ? { admin_reply: ai.adminReply, replied_at: nowIso, status: "answered", reported_to_owner: true }
+            : { admin_reply: ai.adminReply, replied_at: nowIso, status: "open", reported_to_owner: false };
+        const { data: updated, error: updErr } = await db
+          .from("cs_tickets")
+          .update(updates)
+          .eq("id", ticket.id)
+          .select("*")
+          .maybeSingle();
+        if (!updErr && updated) ticket = updated as TicketRow;
+        aiInfo = { mode, generated: true, provider: ai.provider, model: ai.model };
+      } else {
+        console.warn("[cs-ai] auto reply skipped:", ai.error ?? "empty");
+      }
+    } catch (aiErr) {
+      console.warn("[cs-ai] auto reply failed:", (aiErr as Error).message);
+    }
+
+    return json({ ticket, ai: aiInfo }, { status: 201 });
   } catch (err) {
     return fail(500, "cs_insert_failed", (err as Error).message);
   }
