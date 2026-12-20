@@ -507,6 +507,8 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /* 💾 연속 중복 저장 방지 — 직전에 저장한 서명(title|lyrics|style|exclude) */
+  const lastSavedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -679,32 +681,44 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     copyTimer.current = setTimeout(() => setCopied(null), 1800);
   }
 
-  /* 🎵 가사 복사 후 Suno 새 탭 열기 — 팝업 차단을 피하려고 클릭 즉시 새 탭을 연다 */
-  function copyLyricsAndOpenSuno(text: string) {
-    window.open("https://suno.com/create", "_blank", "noopener,noreferrer");
+  /* 🎵 가사 복사(선택: Suno 새 탭 열기) — 클릭 즉시 복사하고, 로그인 회원(데모 제외)이면
+     별도 저장 클릭 없이 내 방 보관함에 자동 저장한다. 팝업 차단을 피하려고 window.open은
+     클릭 즉시 동기로 실행한다. */
+  function copyLyricsWithAutoSave(text: string, openSuno = false) {
+    if (openSuno) window.open("https://suno.com/create", "_blank", "noopener,noreferrer");
     void handleCopy("lyrics", text);
+    if (canUseAi) void saveNoteToRoom({ lyricsText: text, auto: true });
   }
 
-  /* 💾 내 방(보관함)에 제목·가사·스타일 프롬프트·제외 태그를 날짜별로 저장 */
-  async function saveNoteToRoom() {
-    setSaveMsg(null);
-    setSaveError(null);
+  /* 💾 내 방(보관함)에 제목·가사·스타일 프롬프트·제외 태그를 날짜별로 저장
+     - auto: 가사 복사·Suno 열기 시 자동 저장(성공 시 “복사 완료 · 내 방 보관함에 자동 저장됐어요” 표시)
+     - 직전에 저장한 title|lyrics|style|exclude 와 같으면 중복 POST를 건너뛴다. */
+  async function saveNoteToRoom(opts: { lyricsText?: string; auto?: boolean } = {}) {
+    const auto = Boolean(opts.auto);
+    const lyricsText = (opts.lyricsText ?? editedLyrics).trim();
     if (!userId || demo) {
-      setSaveError("로그인 후 내 방 보관함에 저장할 수 있어요.");
+      if (!auto) setSaveError("로그인 후 내 방 보관함에 저장할 수 있어요.");
       return;
     }
-    if (!editedLyrics.trim()) {
-      setSaveError("저장할 가사를 먼저 만들어 주세요.");
+    if (!lyricsText) {
+      if (!auto) setSaveError("저장할 가사를 먼저 만들어 주세요.");
       return;
     }
     const finalTitle = (noteTitle.trim() || aiLyrics?.title || `${genre.name} 가사`).slice(0, 120);
+    const signature = `${finalTitle}|${lyricsText}|${result.stylePrompt}|${result.excludePrompt}`;
+    /* 연속 중복 저장 방지 — 요청 전에 서명을 먼저 기록해 빠른 연속 클릭에도 1건만 저장 */
+    if (lastSavedKeyRef.current === signature) return;
+    const prevSignature = lastSavedKeyRef.current;
+    lastSavedKeyRef.current = signature;
+    setSaveMsg(null);
+    setSaveError(null);
     setSaveBusy(true);
     try {
       const res = await apiFetch<{ ok: true; note: { id: string; title: string; createdAt: string } }>("/api/lyrics-notes", {
         method: "POST",
         body: JSON.stringify({
           title: finalTitle,
-          lyrics: editedLyrics,
+          lyrics: lyricsText,
           stylePrompt: result.stylePrompt,
           excludeStyles: result.excludePrompt,
           genre: genre.name,
@@ -717,8 +731,13 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       const when = Number.isNaN(d.getTime())
         ? ""
         : ` (${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())})`;
-      setSaveMsg(`💾 내 방 보관함에 저장했어요${when} — [내 방]에서 다시 볼 수 있어요`);
+      setSaveMsg(
+        auto
+          ? `복사 완료 · 내 방 보관함에 자동 저장됐어요${when}`
+          : `💾 내 방 보관함에 저장했어요${when} — [내 방]에서 다시 볼 수 있어요`,
+      );
     } catch (err) {
+      if (lastSavedKeyRef.current === signature) lastSavedKeyRef.current = prevSignature;
       setSaveError(err instanceof ApiClientError ? err.message : errorMessage(err));
     } finally {
       setSaveBusy(false);
@@ -1070,7 +1089,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                   className={`sph-copy ${copied === "lyrics" ? "copied" : ""}`}
                   data-sph="copy-lyrics"
                   onClick={() =>
-                    void handleCopy("lyrics", lyricResult?.isInstrumental ? lyricResult.fullText : editedLyrics)
+                    copyLyricsWithAutoSave(lyricResult?.isInstrumental ? lyricResult.fullText : editedLyrics)
                   }
                   aria-label={lyricResult?.isInstrumental ? "연주곡 가이드 전체 복사" : "가사 전체 복사"}
                 >
@@ -1084,7 +1103,9 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                   type="button"
                   className="sph-suno-open"
                   data-sph="copy-open-suno"
-                  onClick={() => copyLyricsAndOpenSuno(lyricResult?.isInstrumental ? lyricResult.fullText : editedLyrics)}
+                  onClick={() =>
+                    copyLyricsWithAutoSave(lyricResult?.isInstrumental ? lyricResult.fullText : editedLyrics, true)
+                  }
                   aria-label="가사 복사 후 Suno 새 탭 열기"
                 >
                   🎵 가사 복사 &amp; Suno 열기 ↗
@@ -1163,6 +1184,10 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                 {saveBusy ? "💾 저장 중…" : "💾 내 방에 저장"}
               </button>
             </div>
+            <p className="sph-save-guide" data-sph="save-guide">
+              💾 곡 제목을 확인하고 <b>[💾 내 방에 저장]</b>을 누르면 보관함에 날짜별로 저장돼요 ·{" "}
+              <b>복사 또는 Suno 열기 시에도 자동 저장됩니다</b> (로그인 회원)
+            </p>
             {saveMsg ? (
               <p className="sph-save-msg" data-sph="save-msg" role="status">
                 {saveMsg}

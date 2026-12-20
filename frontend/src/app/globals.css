@@ -2050,6 +2050,15 @@ a.hero-chip:hover {
   opacity: 0.65;
   cursor: wait;
 }
+.sph-save-guide {
+  margin: 6px 0 0;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.sph-save-guide b {
+  color: var(--text);
+}
 .sph-save-msg {
   margin: 6px 0 8px;
   font-size: 0.74rem;
