@@ -43,6 +43,8 @@ interface LyricsNote {
   genre: string | null;
   mood: string | null;
   source: "ai" | "template";
+  /** 초안 원문 대비 사용자가 직접 고친 비율 (0~100%) — 창작 기여 증빙용 */
+  editRatio?: number;
   createdAt: string;
 }
 
@@ -519,7 +521,7 @@ export function RoomView() {
         />
         <p className="mt-1.5 text-[0.76rem] leading-relaxed text-muted">
           스튜디오의 <b className="text-ink">Suno용 프롬프트 도우미</b>에서 <b className="text-ink">[💾 내 방에 저장]</b>한 제목·가사·스타일
-          프롬프트를 날짜별로 모아 봅니다. 항목을 누르면 본문이 펼쳐지고, 복사·삭제할 수 있어요.
+          프롬프트를 날짜별로 모아 봅니다. <b className="text-ink">복사·Suno 열기만 해도 자동 저장됩니다 (직접 끄거나 언제든 삭제 가능)</b>. 항목을 누르면 본문이 펼쳐지고, 복사·삭제할 수 있어요.
         </p>
         {notesError ? (
           <div className="mt-2">
@@ -554,6 +556,12 @@ export function RoomView() {
                         {n.source === "ai" ? "✨ AI 맞춤 작사" : "📝 예시·템플릿 가사"}
                         {n.genre ? ` · ${n.genre}` : ""}
                         {n.mood ? ` · ${n.mood}` : ""}
+                      </span>
+                      <span
+                        className={`lyric-note-edit ${(n.editRatio ?? 0) > 0 ? "on" : ""}`}
+                        data-note-edit={n.editRatio ?? 0}
+                      >
+                        ✍️ 직접 수정 {n.editRatio ?? 0}%
                       </span>
                     </button>
                     <div className="lyric-note-actions">

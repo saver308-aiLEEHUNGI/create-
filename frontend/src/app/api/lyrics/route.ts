@@ -20,9 +20,9 @@ export const maxDuration = 30;
  *
  * 플랜별 월 한도
  *  · 관리자(role='admin' 또는 saver308@gmail.com) : 무제한 (unlimited: true)
- *  · pro  (users.plan 'pro'·'gold')               : 월 80회
- *  · starter (users.plan 'starter'·'silver'·'general') : 월 30회
- *  · free (무료 베타 포함 · 'free'·'store_*')     : 월 2회
+ *  · pro  (users.plan 'pro'·'gold')               : 월 150회
+ *  · starter (users.plan 'starter'·'silver'·'general') : 월 50회
+ *  · free (무료 베타 포함 · 'free'·'store_*')     : 월 5회
  */
 
 const TABLE = "aimm_lyrics_runs";
@@ -42,9 +42,9 @@ interface LyricsUsage {
 }
 
 const PLAN_LIMITS: Record<Exclude<ResolvedPlan, "admin">, number> = {
-  free: 2,
-  starter: 30,
-  pro: 80,
+  free: 5,
+  starter: 50,
+  pro: 150,
 };
 
 /** KST 기준 'YYYY-MM' */

@@ -12,8 +12,10 @@ export const dynamic = "force-dynamic";
  * 테이블: public.lyrics_notes (회원별 날짜별 저장 · 본인만 CRUD)
  *
  *  GET    /api/lyrics-notes          — 본인 보관함 목록 (최신순)
- *  POST   /api/lyrics-notes          — { title, lyrics, stylePrompt, excludeStyles, genre, mood, source } 저장
+ *  POST   /api/lyrics-notes          — { title, lyrics, stylePrompt, excludeStyles, genre, mood, source, editRatio } 저장
  *  DELETE /api/lyrics-notes?id=<uuid> — 본인 항목 삭제 (본문 { id } 도 허용)
+ *
+ *  · edit_ratio : 초안 원문 대비 사용자가 직접 고친 비율(0~100%) — 창작 기여 증빙용
  */
 
 const TABLE = "lyrics_notes";
@@ -28,6 +30,7 @@ interface NoteRow {
   genre: string | null;
   mood: string | null;
   source: "ai" | "template";
+  edit_ratio: number | null;
   created_at: string;
 }
 
@@ -40,6 +43,7 @@ interface LyricsNote {
   genre: string | null;
   mood: string | null;
   source: "ai" | "template";
+  editRatio: number;
   createdAt: string;
 }
 
@@ -53,9 +57,19 @@ function mapNote(row: NoteRow): LyricsNote {
     genre: row.genre,
     mood: row.mood,
     source: row.source === "ai" ? "ai" : "template",
+    editRatio: clampEditRatio(row.edit_ratio),
     createdAt: row.created_at,
   };
 }
+
+/** edit_ratio(0~100 정수) 안전 변환 — 컬럼이 없거나 null 이어도 0 */
+function clampEditRatio(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+const NOTE_COLUMNS = "id,user_id,title,lyrics,style_prompt,exclude_styles,genre,mood,source,edit_ratio,created_at";
 
 const postSchema = z.object({
   title: z.string().trim().min(1, "곡 제목을 입력해 주세요.").max(120, "제목은 120자 이하로 입력해 주세요."),
@@ -65,6 +79,7 @@ const postSchema = z.object({
   genre: z.string().trim().max(80).optional().default(""),
   mood: z.string().trim().max(120).optional().default(""),
   source: z.enum(["ai", "template"]).optional().default("template"),
+  editRatio: z.number().int().min(0).max(100).optional().default(0),
 });
 
 function authGuard(session: Awaited<ReturnType<typeof resolveSession>>) {
@@ -87,7 +102,7 @@ export async function GET(req: Request) {
     const db = getServiceClient();
     const { data, error } = await db
       .from(TABLE)
-      .select("id,user_id,title,lyrics,style_prompt,exclude_styles,genre,mood,source,created_at")
+      .select(NOTE_COLUMNS)
       .eq("user_id", session.user.id)
       .order("created_at", { ascending: false })
       .limit(100);
@@ -121,8 +136,9 @@ export async function POST(req: Request) {
         genre: body.genre || null,
         mood: body.mood || null,
         source: body.source,
+        edit_ratio: body.editRatio,
       })
-      .select("id,user_id,title,lyrics,style_prompt,exclude_styles,genre,mood,source,created_at")
+      .select(NOTE_COLUMNS)
       .single();
     if (error) return fail(500, "notes_insert_failed", error.message);
     return json({ ok: true, note: mapNote(data as NoteRow) }, { status: 201 });
