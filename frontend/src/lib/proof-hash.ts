@@ -11,6 +11,12 @@ export function sha256Hex(input: string): string {
   return createHash("sha256").update(input, "utf8").digest("hex");
 }
 
+/** 시간값을 해시용 표준 형식(UTC ISO, 밀리초)으로 정규화 — DB 가 돌려주는 +00:00 표기와도 동일하게 맞춘다 */
+export function canonTs(value: unknown): string {
+  const t = Date.parse(String(value ?? ""));
+  return Number.isNaN(t) ? String(value ?? "") : new Date(t).toISOString();
+}
+
 /** 키 순서를 정렬한 안정적 JSON 문자열 (배열 순서는 유지) */
 export function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value ?? null);
@@ -51,7 +57,7 @@ export function lyricsNoteProofHash(row: LyricsNoteHashInput): string {
       mood: row.mood ?? null,
       source: row.source ?? "template",
       edit_ratio: row.edit_ratio ?? 0,
-      created_at: row.created_at,
+      created_at: canonTs(row.created_at),
     }),
   );
 }
@@ -74,7 +80,7 @@ export function mixRunProofHash(row: AimmoRunHashInput): string {
       kind: "kaim_sound_directing_v1",
       id: row.id,
       user_id: row.user_id,
-      created_at: row.created_at,
+      created_at: canonTs(row.created_at),
       month: row.month,
       track_title: row.track_title ?? null,
       manual_count: row.manual_count ?? 0,
@@ -103,7 +109,7 @@ export function songContribProofHash(row: SongContribHashInput): string {
       kind: "kaim_song_directing_v1",
       id: row.id,
       user_id: row.user_id,
-      created_at: row.created_at,
+      created_at: canonTs(row.created_at),
       title: row.title,
       genre: row.genre ?? null,
       studio_job_id: row.studio_job_id ?? null,
