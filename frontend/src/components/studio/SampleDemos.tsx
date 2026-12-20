@@ -16,11 +16,11 @@ interface DemoSample {
   la: number;
 }
 
-/* public/demos/*.mp3 — 직접 합성한 샘플 3곡 (AI MIXMASTER 와 동일 음원) */
+/* public/demos/*.mp3 — MUZITONG 실제 AI 곡 하이라이트 3곡 (AI MIXMASTER 와 동일 음원) */
 const DEMOS: DemoSample[] = [
-  { id: "kpop", title: "K-POP · 댄스 팝", before: "/demos/kpop_before.mp3", after: "/demos/kpop_after.mp3", lb: -18.4, la: -14.0 },
-  { id: "ballad", title: "발라드 · 보컬 감성", before: "/demos/ballad_before.mp3", after: "/demos/ballad_after.mp3", lb: -19.1, la: -14.0 },
-  { id: "pophiphop", title: "팝 · 힙합 · 기타", before: "/demos/pophiphop_before.mp3", after: "/demos/pophiphop_after.mp3", lb: -18.2, la: -14.0 },
+  { id: "kpop", title: "K-POP · 댄스 팝", before: "/demos/kpop_before.mp3", after: "/demos/kpop_after.mp3", lb: -14.8, la: -14.0 },
+  { id: "ballad", title: "발라드 · 보컬 감성", before: "/demos/ballad_before.mp3", after: "/demos/ballad_after.mp3", lb: -15.3, la: -14.0 },
+  { id: "pophiphop", title: "팝 · 힙합 · 기타", before: "/demos/pophiphop_before.mp3", after: "/demos/pophiphop_after.mp3", lb: -14.9, la: -14.0 },
 ];
 
 function clamp01(v: number): number {
@@ -184,7 +184,7 @@ export function SampleDemos() {
         })}
       </div>
 
-      <p className="demo-note">직접 합성한 샘플 음원 · 실제 마스터링과 같은 기준(-14 LUFS · -1 dBTP)으로 처리</p>
+      <p className="demo-note">MUZITONG 실제 AI 곡 하이라이트 · 실제 마스터링과 같은 기준(-14 LUFS · -1 dBTP)으로 처리</p>
 
       <audio
         ref={audioRef}
