@@ -842,8 +842,13 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     setVocalId(nextId);
   }
 
-  /* ↩️ 예시로 되돌리기 — 편집/AI 상태를 해제하고 현재 설정의 예시 가사를 보여준다 */
+  /* ↩️ 예시로 되돌리기 — 편집/AI 상태를 해제하고 현재 설정의 예시 가사를 보여준다.
+     AI 가사 · 직접 고친 가사가 사라지므로 확인을 받은 뒤에만 되돌린다. */
   function revertToExample() {
+    if (isAiLyrics || isEdited) {
+      const ok = window.confirm("AI 가사나 직접 고친 가사가 사라집니다. 예시 가사로 되돌릴까요?");
+      if (!ok) return;
+    }
     setAiLyrics(null);
     setAiError(null);
     setEditedText(null);
