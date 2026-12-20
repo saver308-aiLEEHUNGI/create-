@@ -10,13 +10,15 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 /**
- * ✨ AI 맞춤 작사 API (OpenAI gpt-4o-mini · Suno v6 최적화)
+ * ✨ AI 맞춤 작사 API (Anthropic Claude claude-haiku-4-5 · OpenAI gpt-4o-mini · Suno v6 최적화)
  * 공용 Supabase 테이블: public.aimm_lyrics_runs (AI MIXMASTER 와 공용)
  *
  *  GET  /api/lyrics — 로그인 회원의 이번 달 사용량 { used, limit, unlimited, remaining, month, plan }
- *  POST /api/lyrics — { genre, moods, vocal, tempo, story, lang, cleanMix }
- *                      → OpenAI 가 새 가사를 창작 → aimm_lyrics_runs 1건 기록
- *                      → { ok: true, title, lyrics, usage }
+ *  POST /api/lyrics — { genre, moods, vocal, tempo, story, lang, cleanMix, provider? }
+ *                      → provider('claude'|'openai', 기본 'claude')가 새 가사를 창작
+ *                      → 선택한 공급자 실패(429·5xx·네트워크·빈 응답 등) 시 다른 공급자로 자동 백업
+ *                      → aimm_lyrics_runs 1건 기록 (model = 실제 사용된 모델)
+ *                      → { ok: true, title, lyrics, usage, provider_used, fallback, model_used }
  *
  * 플랜별 월 한도
  *  · 관리자(role='admin' 또는 saver308@gmail.com) : 무제한 (unlimited: true)
@@ -26,9 +28,21 @@ export const maxDuration = 30;
  */
 
 const TABLE = "aimm_lyrics_runs";
-const MODEL = "gpt-4o-mini";
+const MODEL_OPENAI = "gpt-4o-mini";
+const MODEL_CLAUDE = "claude-haiku-4-5-20251001";
 const ADMIN_EMAIL = "saver308@gmail.com";
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
+const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
+const ANTHROPIC_VERSION = "2023-06-01";
+/** 1차 공급자(선택한 쪽) · 2차 백업 공급자의 호출 제한 시간 (maxDuration 30초 안에서 폴백까지 끝내기 위함) */
+const PRIMARY_TIMEOUT_MS = 18000;
+const BACKUP_TIMEOUT_MS = 10000;
+
+type LyricsProvider = "claude" | "openai";
+const PROVIDER_MODEL: Record<LyricsProvider, string> = {
+  claude: MODEL_CLAUDE,
+  openai: MODEL_OPENAI,
+};
 
 type ResolvedPlan = "free" | "starter" | "pro" | "admin";
 
@@ -128,6 +142,7 @@ const postSchema = z.object({
     .max(600, "주제·줄거리는 600자 이하로 입력해 주세요."),
   lang: z.enum(["ko", "en"]).optional().default("ko"),
   cleanMix: z.boolean().optional().default(true),
+  provider: z.enum(["claude", "openai"]).optional().default("claude"),
 });
 
 const SYSTEM_PROMPT = `당신은 K-AI MUSIC의 전문 작사가이자 Suno v6 프롬프트 엔지니어입니다.
@@ -218,7 +233,88 @@ function parseModelContent(content: string): { title: string; lyrics: string } |
   return { title: title.slice(0, 60), lyrics };
 }
 
-/** POST /api/lyrics — OpenAI로 새 맞춤 가사 생성 */
+interface ProviderCallResult {
+  ok: boolean;
+  content?: string;
+  error?: string;
+}
+
+/** OpenAI Chat Completions (gpt-4o-mini) 호출 */
+async function callOpenAi(userPrompt: string, timeoutMs: number): Promise<ProviderCallResult> {
+  if (!env.openaiApiKey) return { ok: false, error: "OpenAI 키가 설정되지 않았습니다." };
+  try {
+    const res = await fetch(OPENAI_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${env.openaiApiKey}`,
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify({
+        model: MODEL_OPENAI,
+        temperature: 0.88,
+        max_tokens: 1100,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          { role: "user", content: userPrompt },
+        ],
+      }),
+    });
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+      const detail = errBody?.error?.message ?? `OpenAI HTTP ${res.status}`;
+      return { ok: false, error: detail.slice(0, 200) };
+    }
+    const payload = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    return { ok: true, content: payload.choices?.[0]?.message?.content ?? "" };
+  } catch (err) {
+    return { ok: false, error: `OpenAI 연결 오류: ${(err as Error).message}` };
+  }
+}
+
+/** Anthropic Messages API (claude-haiku-4-5) 호출 */
+async function callClaude(userPrompt: string, timeoutMs: number): Promise<ProviderCallResult> {
+  if (!env.anthropicApiKey) return { ok: false, error: "Anthropic 키가 설정되지 않았습니다." };
+  try {
+    const res = await fetch(ANTHROPIC_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": env.anthropicApiKey,
+        "anthropic-version": ANTHROPIC_VERSION,
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify({
+        model: MODEL_CLAUDE,
+        max_tokens: 1600,
+        temperature: 0.88,
+        system: SYSTEM_PROMPT,
+        messages: [{ role: "user", content: userPrompt }],
+      }),
+    });
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+      const detail = errBody?.error?.message ?? `Anthropic HTTP ${res.status}`;
+      return { ok: false, error: detail.slice(0, 200) };
+    }
+    const payload = (await res.json()) as { content?: { type?: string; text?: string }[] };
+    const content = (payload.content ?? [])
+      .filter((b) => b?.type === "text")
+      .map((b) => b.text ?? "")
+      .join("")
+      .trim();
+    return { ok: true, content };
+  } catch (err) {
+    return { ok: false, error: `Anthropic 연결 오류: ${(err as Error).message}` };
+  }
+}
+
+function callProvider(provider: LyricsProvider, userPrompt: string, timeoutMs: number): Promise<ProviderCallResult> {
+  return provider === "claude" ? callClaude(userPrompt, timeoutMs) : callOpenAi(userPrompt, timeoutMs);
+}
+
+/** POST /api/lyrics — 선택한 공급자(Claude/GPT)로 새 맞춤 가사 생성 · 실패 시 다른 공급자로 자동 백업 */
 export async function POST(req: Request) {
   const session = await resolveSession(req);
   const denied = authGuard(session);
@@ -238,8 +334,9 @@ export async function POST(req: Request) {
   const body = parsed.data;
   const moodText = Array.isArray(body.moods) ? body.moods.join(", ") : (body.moods ?? "");
 
-  if (!env.openaiApiKey) {
-    return fail(503, "openai_not_configured", "AI 맞춤 작사 서버 키가 아직 설정되지 않았습니다. 잠시 후 다시 시도해 주세요.");
+  const requested = body.provider;
+  if (!env.openaiApiKey && !env.anthropicApiKey) {
+    return fail(503, "lyrics_not_configured", "AI 맞춤 작사 서버 키가 아직 설정되지 않았습니다. 잠시 후 다시 시도해 주세요.");
   }
 
   let db: SupabaseClient;
@@ -266,59 +363,56 @@ export async function POST(req: Request) {
     );
   }
 
-  // ② OpenAI 채팅 완성 호출
-  let content = "";
-  try {
-    const res = await fetch(OPENAI_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${env.openaiApiKey}`,
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        temperature: 0.88,
-        max_tokens: 1100,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          {
-            role: "user",
-            content: buildUserPrompt({
-              genre: body.genre,
-              moodText,
-              vocal: body.vocal,
-              tempo: body.tempo,
-              story: body.story,
-              lang: body.lang,
-              cleanMix: body.cleanMix,
-            }),
-          },
-        ],
-      }),
-    });
-
-    if (!res.ok) {
-      const errBody = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-      const detail = errBody?.error?.message ?? `OpenAI HTTP ${res.status}`;
-      const retryable = res.status === 429 || res.status >= 500;
-      return fail(
-        retryable ? 503 : 502,
-        "openai_error",
-        `AI 작사 요청이 실패했습니다. 잠시 후 다시 시도해 주세요. (${detail.slice(0, 200)})`,
-      );
+  // ② 선택한 공급자 호출 → 실패(HTTP 오류·429·5xx·네트워크·시간초과·빈 응답) 시 다른 공급자로 자동 백업
+  const userPrompt = buildUserPrompt({
+    genre: body.genre,
+    moodText,
+    vocal: body.vocal,
+    tempo: body.tempo,
+    story: body.story,
+    lang: body.lang,
+    cleanMix: body.cleanMix,
+  });
+  const order: LyricsProvider[] = requested === "claude" ? ["claude", "openai"] : ["openai", "claude"];
+  let providerUsed: LyricsProvider | null = null;
+  let result: { title: string; lyrics: string } | null = null;
+  let lastError = "";
+  const failures: string[] = [];
+  for (let i = 0; i < order.length; i++) {
+    const p = order[i];
+    const keyReady = p === "claude" ? Boolean(env.anthropicApiKey) : Boolean(env.openaiApiKey);
+    if (!keyReady) {
+      failures.push(`${p}:not_configured`);
+      continue;
     }
-
-    const payload = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-    content = payload.choices?.[0]?.message?.content ?? "";
-  } catch (err) {
-    return fail(502, "openai_unreachable", `AI 작사 서버에 연결하지 못했습니다: ${(err as Error).message}`);
+    const call = await callProvider(p, userPrompt, i === 0 ? PRIMARY_TIMEOUT_MS : BACKUP_TIMEOUT_MS);
+    if (!call.ok) {
+      failures.push(`${p}:error`);
+      lastError = call.error ?? "";
+      continue;
+    }
+    const parsed = parseModelContent(call.content ?? "");
+    if (!parsed) {
+      failures.push(`${p}:empty`);
+      lastError = "AI가 가사를 만들지 못했습니다.";
+      continue;
+    }
+    providerUsed = p;
+    result = parsed;
+    break;
   }
-
-  const result = parseModelContent(content);
-  if (!result) {
-    return fail(502, "openai_empty", "AI가 가사를 만들지 못했습니다. 주제를 조금 바꿔 다시 시도해 주세요.");
+  if (!providerUsed || !result) {
+    // 공급자 오류 메시지에 키 조각이 섞여 나올 수 있으므로 마스킹한 뒤 반환한다.
+    const safeDetail = lastError.replace(/sk[-_][A-Za-z0-9_\-*]+/g, "sk-***").slice(0, 200);
+    return fail(
+      502,
+      "lyrics_provider_error",
+      `AI 작사 요청이 실패했습니다. 잠시 후 다시 시도해 주세요.${safeDetail ? ` (${safeDetail})` : ""}`,
+      { failures },
+    );
   }
+  const fallback = providerUsed !== requested;
+  const modelUsed = PROVIDER_MODEL[providerUsed];
 
   // ③ 성공 시 aimm_lyrics_runs 에 1건 기록 (월 한도 차감)
   try {
@@ -329,7 +423,7 @@ export async function POST(req: Request) {
       mood: moodText || null,
       lang: body.lang,
       theme: body.story.slice(0, 200),
-      model: MODEL,
+      model: modelUsed,
       charged: true,
     });
     if (insertErr) return fail(500, "lyrics_record_failed", `AI 작사 기록 저장 실패: ${insertErr.message}`);
@@ -349,5 +443,14 @@ export async function POST(req: Request) {
     };
   }
 
-  return json({ ok: true, title: result.title, lyrics: result.lyrics, usage });
+  return json({
+    ok: true,
+    title: result.title,
+    lyrics: result.lyrics,
+    usage,
+    provider_used: providerUsed,
+    fallback,
+    model_used: modelUsed,
+    requested_provider: requested,
+  });
 }

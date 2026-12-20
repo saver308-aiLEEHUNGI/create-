@@ -49,9 +49,13 @@ export const env = {
   get siteUrl() {
     return (read("NEXT_PUBLIC_SITE_URL") || "http://localhost:3000").replace(/\/$/, "");
   },
-  /** OpenAI API 키 — AI 맞춤 작사(/api/lyrics) 전용. 서버에서만 사용한다. */
+  /** OpenAI API 키 — AI 맞춤 작사(/api/lyrics · GPT 공급자) 전용. 서버에서만 사용한다. */
   get openaiApiKey() {
     return read("OPENAI_API_KEY");
+  },
+  /** Anthropic Claude API 키 — AI 맞춤 작사(/api/lyrics · Claude 공급자) 전용. 서버에서만 사용한다. */
+  get anthropicApiKey() {
+    return read("ANTHROPIC_API_KEY");
   },
   get adminEmails() {
     return read("ADMIN_EMAILS")

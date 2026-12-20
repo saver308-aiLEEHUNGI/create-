@@ -1879,6 +1879,73 @@ a.hero-chip:hover {
   align-items: center;
   gap: 8px;
 }
+.sph-provider-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sph-provider-label {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--text);
+  white-space: nowrap;
+}
+.sph-provider-toggle {
+  display: inline-flex;
+  gap: 3px;
+  border: 1px solid color-mix(in srgb, var(--primary) 38%, transparent);
+  border-radius: 999px;
+  padding: 3px;
+  background: var(--surface);
+}
+.sph-provider-btn {
+  min-height: 36px;
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.sph-provider-btn:hover:not(:disabled):not(.on) {
+  background: var(--primary-soft);
+  color: var(--text);
+}
+.sph-provider-btn.on {
+  background: var(--grad-primary);
+  color: #fff;
+  box-shadow: 0 8px 16px -10px rgba(79, 70, 229, 0.9);
+}
+.sph-provider-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.sph-provider-hint {
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+.sph-badge.sph-badge-engine.claude {
+  border-color: color-mix(in srgb, #d97706 45%, transparent);
+  background: color-mix(in srgb, #d97706 14%, var(--surface));
+  color: #b45309;
+}
+.sph-badge.sph-badge-engine.gpt {
+  border-color: color-mix(in srgb, #10a37f 45%, transparent);
+  background: color-mix(in srgb, #10a37f 14%, var(--surface));
+  color: #047857;
+}
+.sph-engine-line {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--muted);
+}
 .sph-ai-gen {
   min-height: 46px;
   border: 0;

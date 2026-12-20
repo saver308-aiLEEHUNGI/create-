@@ -557,11 +557,24 @@ interface LyricsUsage {
   plan: "free" | "starter" | "pro" | "admin";
 }
 
+type LyricsProvider = "claude" | "openai";
+
 interface AiLyricsState {
   title: string;
   text: string;
   key: string;
+  /** 실제로 가사를 쓴 엔진 (자동 백업 시 선택한 엔진과 다를 수 있음) */
+  providerUsed?: LyricsProvider;
+  modelUsed?: string;
+  /** 선택한 엔진이 실패해 다른 엔진으로 자동 백업됐는지 */
+  fallback?: boolean;
+  requestedProvider?: LyricsProvider;
 }
+
+const PROVIDER_LABEL: Record<LyricsProvider, string> = {
+  claude: "클로드 (Claude)",
+  openai: "GPT (OpenAI)",
+};
 
 export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const { user, demo, openLogin } = useSession();
@@ -587,7 +600,8 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   /* 복사 · Suno 열기 시 자동 저장 토글 (기본 ON · localStorage 저장) */
   const [autoSave, setAutoSave] = useState(true);
   const [copied, setCopied] = useState<CopyKey | null>(null);
-  /* ✨ AI 맞춤 작사 (로그인 회원 전용 · OpenAI gpt-4o-mini) */
+  /* ✨ AI 맞춤 작사 (로그인 회원 전용 · Claude claude-haiku-4-5 / OpenAI gpt-4o-mini 선택 · 실패 시 자동 백업) */
+  const [provider, setProvider] = useState<LyricsProvider>("claude");
   const [aiLyrics, setAiLyrics] = useState<AiLyricsState | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -898,7 +912,16 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     setStoryHint(null);
     setAiBusy(true);
     try {
-      const data = await apiFetch<{ ok: true; title: string; lyrics: string; usage: LyricsUsage }>("/api/lyrics", {
+      const data = await apiFetch<{
+        ok: true;
+        title: string;
+        lyrics: string;
+        usage: LyricsUsage;
+        provider_used?: LyricsProvider;
+        fallback?: boolean;
+        model_used?: string;
+        requested_provider?: LyricsProvider;
+      }>("/api/lyrics", {
         method: "POST",
         body: JSON.stringify({
           genre: genre.name,
@@ -908,10 +931,19 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
           story: text,
           lang,
           cleanMix,
+          provider,
         }),
       });
       setUsage(data.usage);
-      setAiLyrics({ title: data.title, text: data.lyrics, key: `${Date.now()}` });
+      setAiLyrics({
+        title: data.title,
+        text: data.lyrics,
+        key: `${Date.now()}`,
+        providerUsed: data.provider_used,
+        modelUsed: data.model_used,
+        fallback: Boolean(data.fallback),
+        requestedProvider: data.requested_provider ?? provider,
+      });
       setNoteTitle(data.title);
       setEditedText(null);
       setFrozenLyric(null);
@@ -1256,6 +1288,32 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
 
         {/* ✨ AI 맞춤 작사 — 로그인 회원 전용 (Free 월 5회 · Starter 월 50회 · Pro 월 150회 · 관리자 무제한) */}
         <div className="sph-ai-panel mt-2" data-sph="ai-panel">
+          <div className="sph-provider-row">
+            <span className="sph-provider-label">🎛️ 작사 엔진 선택</span>
+            <div className="sph-provider-toggle" role="group" aria-label="AI 작사 엔진 선택">
+              <button
+                type="button"
+                className={`sph-provider-btn ${provider === "claude" ? "on" : ""}`}
+                aria-pressed={provider === "claude"}
+                data-sph="provider-claude"
+                disabled={aiBusy}
+                onClick={() => setProvider("claude")}
+              >
+                ✨ 클로드 (Claude)
+              </button>
+              <button
+                type="button"
+                className={`sph-provider-btn ${provider === "openai" ? "on" : ""}`}
+                aria-pressed={provider === "openai"}
+                data-sph="provider-openai"
+                disabled={aiBusy}
+                onClick={() => setProvider("openai")}
+              >
+                ⚡ GPT (OpenAI)
+              </button>
+            </div>
+            <span className="sph-provider-hint">고른 엔진이 오류면 다른 엔진으로 자동 백업</span>
+          </div>
           <div className="sph-ai-actions">
             <button
               type="button"
@@ -1311,6 +1369,14 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                     <>
                       ✨ AI 맞춤 작사{" "}
                       <span className="sph-badge sph-badge-ai">AI 초안</span>
+                      {aiLyrics.providerUsed ? (
+                        <span
+                          className={`sph-badge sph-badge-engine ${aiLyrics.providerUsed === "claude" ? "claude" : "gpt"}`}
+                          data-sph="ai-engine-badge"
+                        >
+                          {aiLyrics.providerUsed === "claude" ? "✨ Claude 작성" : "⚡ GPT 작성"}
+                        </span>
+                      ) : null}
                       <span className="sph-badge">{lang === "ko" ? "한국어" : "English"}</span>
                       {aiLyrics.title ? <span className="sph-ai-title">《{aiLyrics.title}》</span> : null}
                       <span className="sph-count" data-sph="lyrics-count">
@@ -1519,6 +1585,13 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                   {aiLyrics ? (
                     <div className="sph-ai-created" data-sph="ai-badge" role="status">
                       ✨ AI가 만든 맞춤 가사 초안입니다 — 직접 다듬을수록 내 창작이 됩니다
+                      {aiLyrics.providerUsed ? (
+                        <span className="sph-engine-line" data-sph="ai-engine-info">
+                          {aiLyrics.fallback
+                            ? `🔁 ${PROVIDER_LABEL[aiLyrics.requestedProvider ?? "claude"]} 호출이 지연·실패해 ${PROVIDER_LABEL[aiLyrics.providerUsed]}로 자동 백업 작성했어요${aiLyrics.modelUsed ? ` · ${aiLyrics.modelUsed}` : ""}`
+                            : `작성 엔진: ${PROVIDER_LABEL[aiLyrics.providerUsed]}${aiLyrics.modelUsed ? ` · ${aiLyrics.modelUsed}` : ""}`}
+                        </span>
+                      ) : null}
                     </div>
                   ) : (
                     <div className="sph-example-warn" data-sph="example-warn" role="alert">
