@@ -382,6 +382,12 @@ function ProofHashRow({
   );
 }
 
+/** 💿 유통 신고 도우미 — AI·창작 기여 표기 요약 한 줄 (요약이 이미 항목 수로 시작하면 중복 생략) */
+function distroCreditLine(it: MixItem): string {
+  const rest = it.summary.replace(/^직접\s*사운드\s*디렉팅\s*\d+항목\s*/, "").trim();
+  return `직접 사운드 디렉팅 ${it.manualCount}항목${rest ? ` · ${rest}` : ""}`;
+}
+
 /** 💿 유통 신고 도우미 — DistroKid·Spotify 등 등록용 메모 텍스트 */
 function buildDistroMemo(it: MixItem): string {
   const lines = [
@@ -1145,7 +1151,7 @@ export function RoomView() {
                         <div className="distro-section" data-distro="credit">
                           <span className="distro-label">🧾 AI·창작 기여 표기 요약</span>
                           <p className="distro-text" data-distro="summary">
-                            직접 사운드 디렉팅 {it.manualCount}항목 · {it.summary}
+                            {distroCreditLine(it)}
                           </p>
                           <p className="distro-text distro-hash-line">
                             🔐 기록 시점 지문 (SHA-256):{" "}
