@@ -382,6 +382,22 @@ function ProofHashRow({
   );
 }
 
+/** 💿 유통 신고 도우미 — DistroKid·Spotify 등 등록용 메모 텍스트 */
+function buildDistroMemo(it: MixItem): string {
+  const lines = [
+    "💿 유통 등록 메모 (DistroKid · Spotify 등)",
+    `곡명: ${it.title}`,
+    `장르: ${it.genre ?? "미지정"}`,
+    `타깃 음압: ${it.targetLufs !== null ? `${it.targetLufs.toFixed(1)} LUFS` : "미지정"}`,
+    "유통 파일 규격: WAV (16/24-bit · 44.1/48kHz) 권장",
+    `사운드 디렉팅 요약: ${it.summary}`,
+    `직접 사운드 디렉팅 항목: ${it.manualCount}항목`,
+    `기록 시점 지문 (SHA-256): ${it.proofHash || "-"}`,
+    "※ 실제 음원 유통 시에는 각 유통사(DistroKid 등)의 최신 AI 음원 정책과 약관을 직접 확인해 주세요.",
+  ];
+  return lines.join("\n");
+}
+
 function fmtNoteDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
@@ -451,6 +467,7 @@ export function RoomView() {
   const [noteCopiedKey, setNoteCopiedKey] = useState<string | null>(null);
   const [hashRevealed, setHashRevealed] = useState<Record<string, boolean>>({});
   const [hashCopiedKey, setHashCopiedKey] = useState<string | null>(null);
+  const [distroCopiedKey, setDistroCopiedKey] = useState<string | null>(null);
 
   /* 🎛️ 내 믹싱·마스터링(사운드 디렉팅) 이력 상태 */
   const [mixItems, setMixItems] = useState<MixItem[]>([]);
@@ -525,6 +542,13 @@ export function RoomView() {
     if (!ok) return;
     setHashCopiedKey(key);
     window.setTimeout(() => setHashCopiedKey((cur) => (cur === key ? null : cur)), 1800);
+  }
+
+  async function copyDistroMemo(key: string, text: string) {
+    const ok = await copyNoteText(text);
+    if (!ok) return;
+    setDistroCopiedKey(key);
+    window.setTimeout(() => setDistroCopiedKey((cur) => (cur === key ? null : cur)), 1800);
   }
 
   async function handleCopyNote(key: string, text: string) {
@@ -1106,6 +1130,41 @@ export function RoomView() {
                         <p className="mix-empty">
                           이 지문은 기록 내용을 바꾸면 함께 바뀌는 전자 지문입니다. 기록 시점과 내용을 확인할 때 이 값을 함께 보관하세요.
                         </p>
+                      </div>
+                      <div className="distro-guide" data-mix="distro-guide">
+                        <b className="distro-title">💿 유통 신고 도우미 (DistroKid · Spotify)</b>
+                        <div className="distro-section" data-distro="spec">
+                          <span className="distro-label">🎵 유통 파일 규격</span>
+                          <p className="distro-text">
+                            WAV (16/24-bit · 44.1/48kHz) 권장 · 타깃 음압{" "}
+                            <b className="distro-strong" data-distro="target-lufs">
+                              {it.targetLufs !== null ? `${it.targetLufs.toFixed(1)} LUFS` : "미지정"}
+                            </b>
+                          </p>
+                        </div>
+                        <div className="distro-section" data-distro="credit">
+                          <span className="distro-label">🧾 AI·창작 기여 표기 요약</span>
+                          <p className="distro-text" data-distro="summary">
+                            직접 사운드 디렉팅 {it.manualCount}항목 · {it.summary}
+                          </p>
+                          <p className="distro-text distro-hash-line">
+                            🔐 기록 시점 지문 (SHA-256):{" "}
+                            <code className="distro-hash" title={it.proofHash} data-distro="hash">
+                              {it.proofHash ? `${it.proofHash.slice(0, 16)}…` : "-"}
+                            </code>
+                          </p>
+                        </div>
+                        <p className="distro-note">
+                          "실제 음원 유통 시에는 각 유통사(DistroKid 등)의 최신 AI 음원 정책과 약관을 직접 확인해 주세요."
+                        </p>
+                        <button
+                          type="button"
+                          className={`distro-copy-btn${distroCopiedKey === it.key ? " copied" : ""}`}
+                          data-mix="distro-copy"
+                          onClick={() => void copyDistroMemo(it.key, buildDistroMemo(it))}
+                        >
+                          {distroCopiedKey === it.key ? "✓ 복사됨" : "📋 유통 등록 메모 복사"}
+                        </button>
                       </div>
                     </div>
                   ) : null}

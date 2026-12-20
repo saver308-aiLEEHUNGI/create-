@@ -2396,6 +2396,93 @@ a.hero-chip:hover {
   word-break: break-word;
 }
 
+/* ---------- 💿 유통 신고 도우미 (DistroKid · Spotify) ---------- */
+.distro-guide {
+  margin-top: 2px;
+  border: 1px solid color-mix(in srgb, var(--accent, var(--primary)) 42%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent, var(--primary)) 7%, var(--surface));
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.lyric-note-body .distro-title {
+  margin-bottom: 0;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--text);
+}
+.distro-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.distro-label {
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: var(--primary);
+}
+.distro-text {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.55;
+  color: var(--text);
+  word-break: break-word;
+}
+.lyric-note-body .distro-strong {
+  display: inline;
+  margin: 0;
+  font-size: inherit;
+  font-weight: 800;
+  color: var(--text);
+}
+.distro-hash-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.distro-hash {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  padding: 1px 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.66rem;
+  color: var(--text);
+  word-break: break-all;
+}
+.distro-note {
+  margin: 0;
+  font-size: 0.68rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.distro-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  min-height: 34px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  padding: 6px 10px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--text);
+  cursor: pointer;
+}
+.distro-copy-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.distro-copy-btn.copied {
+  border-color: var(--green, var(--primary));
+  color: var(--green, var(--primary));
+}
+
 /* ---------- ✍️ 시적 가사·Suno용 프롬프트 홍보 배너 ---------- */
 .suno-promo {
   border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent);
