@@ -100,7 +100,8 @@ function num(v: unknown): number | null {
 }
 
 function summarizeFallback(row: Record<string, unknown>, manualCount: number): string {
-  if (manualCount > 0) return `직접 사운드 디렉팅 ${manualCount}항목`;
+  if (manualCount >= 2) return `직접 사운드 디렉팅 ${manualCount}항목`;
+  if (manualCount === 1) return "기본 프리셋 · 미세 조정 1항목";
   if (row.summary && typeof row.summary === "string") return row.summary;
   return "원클릭 자동 마스터링 (기본 프리셋)";
 }

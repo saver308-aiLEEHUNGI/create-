@@ -67,6 +67,25 @@ function differs(a: number, b: number): boolean {
   return Math.abs(a - b) > EPS;
 }
 
+/**
+ * ‘직접 사운드 디렉팅’으로 셀 수 있는 최소 변화량.
+ * 미세한 수치 놀림(예: 타깃 음압 0.5 LUFS)은 직접 디렉팅으로 과장하지 않는다.
+ */
+export const DIRECTING_THRESHOLDS = {
+  stemGainDb: 1.5, // 스템 게인 |Δ| >= 1.5 dB
+  eqDb: 1.0, // EQ |Δ| >= 1.0 dB
+  lufs: 1.0, // 타깃 LUFS |Δ| >= 1.0 LU
+  truePeakDb: 0.5, // 트루피크 |Δ| >= 0.5 dBTP
+  stereoPct: 5, // 스테레오 폭 |Δ| >= 5%
+  reverbPct: 5, // 리버브 |Δ| >= 5%
+  compRatio: 0.5, // 컴프 비율 |Δ| >= 0.5
+  multiband: 0.5, // 멀티밴드 컴프 |Δ| >= 0.5
+} as const;
+
+function changedAtLeast(a: number, b: number, threshold: number): boolean {
+  return Math.abs(a - b) >= threshold - EPS;
+}
+
 function normalizeStems(stems: unknown): StemParam[] {
   if (!Array.isArray(stems)) return DEFAULT_STEMS.map((s) => ({ ...s }));
   return DEFAULT_STEMS.map((d) => {
@@ -118,23 +137,28 @@ function pushCommon(
   req: Pick<StudioRequest, "mode" | "keyShift" | "outputMode" | "targets" | "matchStrength">,
 ) {
   const match = Number(req.matchStrength ?? 0);
+  const streamLufs = outputModeInfo("stream").targetLufs;
+  const streamTp = outputModeInfo("stream").truePeakDbtp;
   if (req.mode === "master_pro") {
-    const lufs = req.targets?.lufs ?? outputModeInfo("stream").targetLufs;
-    const tp = req.targets?.truePeakDbtp ?? outputModeInfo("stream").truePeakDbtp;
-    if (differs(lufs, outputModeInfo("stream").targetLufs)) {
+    const lufs = req.targets?.lufs ?? streamLufs;
+    const tp = req.targets?.truePeakDbtp ?? streamTp;
+    if (changedAtLeast(lufs, streamLufs, DIRECTING_THRESHOLDS.lufs)) {
       items.push({ key: "targetLufs", label: "타깃 LUFS", value: `${lufs} LUFS` });
     }
-    if (differs(tp, outputModeInfo("stream").truePeakDbtp)) {
+    if (changedAtLeast(tp, streamTp, DIRECTING_THRESHOLDS.truePeakDb)) {
       items.push({ key: "truePeak", label: "트루피크", value: `${tp} dBTP` });
     }
   } else if (req.outputMode !== "stream") {
     const info = outputModeInfo(req.outputMode);
-    items.push({
-      key: "targetLufs",
-      label: "타깃 LUFS",
-      value: `${info.targetLufs} LUFS (${outputModeLabel(req.outputMode)})`,
-    });
+    if (changedAtLeast(info.targetLufs, streamLufs, DIRECTING_THRESHOLDS.lufs)) {
+      items.push({
+        key: "targetLufs",
+        label: "타깃 LUFS",
+        value: `${info.targetLufs} LUFS (${outputModeLabel(req.outputMode)})`,
+      });
+    }
   }
+  /* 키 조절은 반키(0.5) 단위의 의도적 조작이므로 한 단계부터 인정 */
   if (differs(req.keyShift ?? 0, 0)) {
     items.push({ key: "keyShift", label: "키 조절", value: keyShiftLabel(req.keyShift) });
   }
@@ -159,31 +183,31 @@ export function collectSoundDirecting(req: StudioRequest, source: DirectingSourc
   const phaseMode = req.output?.phaseMode ?? "linear";
 
   if (mode === "quick_pro") {
-    if (differs(quick.vocalGainDb, DEFAULT_QUICK_PRO.vocalGainDb)) {
+    if (changedAtLeast(quick.vocalGainDb, DEFAULT_QUICK_PRO.vocalGainDb, DIRECTING_THRESHOLDS.stemGainDb)) {
       items.push({ key: "vocalGain", label: "보컬 게인", value: fmtDb(quick.vocalGainDb) });
     }
-    if (differs(quick.instGainDb, DEFAULT_QUICK_PRO.instGainDb)) {
+    if (changedAtLeast(quick.instGainDb, DEFAULT_QUICK_PRO.instGainDb, DIRECTING_THRESHOLDS.stemGainDb)) {
       items.push({ key: "instGain", label: "반주 게인", value: fmtDb(quick.instGainDb) });
     }
-    if (differs(quick.carveDb, DEFAULT_QUICK_PRO.carveDb)) {
+    if (changedAtLeast(quick.carveDb, DEFAULT_QUICK_PRO.carveDb, DIRECTING_THRESHOLDS.eqDb)) {
       items.push({ key: "carve", label: "머드 컷", value: fmtDb(quick.carveDb) });
     }
-    if (differs(quick.deessDb, DEFAULT_QUICK_PRO.deessDb)) {
+    if (changedAtLeast(quick.deessDb, DEFAULT_QUICK_PRO.deessDb, DIRECTING_THRESHOLDS.eqDb)) {
       items.push({ key: "deess", label: "디에싱", value: fmtDb(quick.deessDb) });
     }
-    if (differs(quick.stereoWidthPct, DEFAULT_QUICK_PRO.stereoWidthPct)) {
+    if (changedAtLeast(quick.stereoWidthPct, DEFAULT_QUICK_PRO.stereoWidthPct, DIRECTING_THRESHOLDS.stereoPct)) {
       items.push({ key: "stereoWidth", label: "스테레오 폭", value: `${quick.stereoWidthPct}%` });
     }
-    if (differs(quick.lowEqDb, DEFAULT_QUICK_PRO.lowEqDb)) {
+    if (changedAtLeast(quick.lowEqDb, DEFAULT_QUICK_PRO.lowEqDb, DIRECTING_THRESHOLDS.eqDb)) {
       items.push({ key: "lowEq", label: "저역 EQ", value: fmtDb(quick.lowEqDb) });
     }
-    if (differs(quick.airEqDb, DEFAULT_QUICK_PRO.airEqDb)) {
+    if (changedAtLeast(quick.airEqDb, DEFAULT_QUICK_PRO.airEqDb, DIRECTING_THRESHOLDS.eqDb)) {
       items.push({ key: "airEq", label: "에어 EQ", value: fmtDb(quick.airEqDb) });
     }
-    if (differs(quick.compRatio, DEFAULT_QUICK_PRO.compRatio)) {
+    if (changedAtLeast(quick.compRatio, DEFAULT_QUICK_PRO.compRatio, DIRECTING_THRESHOLDS.compRatio)) {
       items.push({ key: "compRatio", label: "컴프 비율", value: `${quick.compRatio}:1` });
     }
-    if (differs(quick.reverbPct, DEFAULT_QUICK_PRO.reverbPct)) {
+    if (changedAtLeast(quick.reverbPct, DEFAULT_QUICK_PRO.reverbPct, DIRECTING_THRESHOLDS.reverbPct)) {
       items.push({ key: "reverb", label: "리버브", value: `${quick.reverbPct}%` });
     }
     if (quick.gate !== DEFAULT_QUICK_PRO.gate) {
@@ -202,7 +226,7 @@ export function collectSoundDirecting(req: StudioRequest, source: DirectingSourc
   if (mode === "master_pro") {
     for (const s of stems) {
       const d = DEFAULT_STEMS.find((x) => x.name === s.name)!;
-      if (differs(s.gainDb, d.gainDb)) {
+      if (changedAtLeast(s.gainDb, d.gainDb, DIRECTING_THRESHOLDS.stemGainDb)) {
         items.push({ key: `stemGain:${s.name}`, label: `${STEM_LABELS[s.name as StemName] ?? s.name} 게인`, value: fmtDb(s.gainDb) });
       }
       if (s.muted !== d.muted) {
@@ -214,7 +238,7 @@ export function collectSoundDirecting(req: StudioRequest, source: DirectingSourc
     }
     const changedEq = eq.filter((b) => {
       const d = DEFAULT_EQ_BANDS.find((x) => x.id === b.id)!;
-      return differs(b.gainDb, d.defaultGain);
+      return changedAtLeast(b.gainDb, d.defaultGain, DIRECTING_THRESHOLDS.eqDb);
     });
     if (changedEq.length > 0) {
       items.push({
@@ -226,9 +250,9 @@ export function collectSoundDirecting(req: StudioRequest, source: DirectingSourc
       });
     }
     if (
-      differs(multiband.low, DEFAULT_MULTIBAND.low) ||
-      differs(multiband.mid, DEFAULT_MULTIBAND.mid) ||
-      differs(multiband.high, DEFAULT_MULTIBAND.high)
+      changedAtLeast(multiband.low, DEFAULT_MULTIBAND.low, DIRECTING_THRESHOLDS.multiband) ||
+      changedAtLeast(multiband.mid, DEFAULT_MULTIBAND.mid, DIRECTING_THRESHOLDS.multiband) ||
+      changedAtLeast(multiband.high, DEFAULT_MULTIBAND.high, DIRECTING_THRESHOLDS.multiband)
     ) {
       items.push({
         key: "multiband",
@@ -251,10 +275,13 @@ export function collectSoundDirecting(req: StudioRequest, source: DirectingSourc
   pushCommon(items, req);
 
   const manualCount = items.length;
+  const itemSummary = items.map((i) => `${i.label} ${i.value}`).join(" · ");
   const summary =
-    manualCount > 0
-      ? `직접 사운드 디렉팅 ${manualCount}항목 (${items.map((i) => `${i.label} ${i.value}`).join(" · ")})`
-      : "원클릭 자동 마스터링 (기본 프리셋)";
+    manualCount >= 2
+      ? `직접 사운드 디렉팅 ${manualCount}항목 (${itemSummary})`
+      : manualCount === 1
+        ? `기본 프리셋 · 미세 조정 1항목 (${itemSummary})`
+        : "원클릭 자동 마스터링 (기본 프리셋)";
 
   const targetLufs = req.targets?.lufs ?? outputModeInfo(req.outputMode).targetLufs;
   const truePeakDbtp = req.targets?.truePeakDbtp ?? outputModeInfo(req.outputMode).truePeakDbtp;

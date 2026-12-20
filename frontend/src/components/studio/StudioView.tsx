@@ -889,8 +889,12 @@ export function StudioView() {
           <div className="step-box flex flex-col gap-1 text-[0.74rem]" data-mix="studio-preview">
             <b>🎛️ 사운드 디렉팅 기록 미리보기</b>
             <p className="leading-relaxed">
-              <span className={`tag ${directingPreview.manualCount > 0 ? "tag-sel" : ""}`} data-mix="studio-badge">
-                {directingPreview.manualCount > 0 ? `✍️ 직접 디렉팅 ${directingPreview.manualCount}항목` : "원클릭 자동 마스터링"}
+              <span className={`tag ${directingPreview.manualCount >= 2 ? "tag-sel" : ""}`} data-mix="studio-badge">
+                {directingPreview.manualCount >= 2
+                  ? `✍️ 직접 디렉팅 ${directingPreview.manualCount}항목`
+                  : directingPreview.manualCount === 1
+                    ? "🎛️ 프리셋 · 미세 조정 1항목"
+                    : "원클릭 자동 마스터링"}
               </span>{" "}
               <span data-mix="studio-summary">{directingPreview.summary}</span>
             </p>
@@ -1005,13 +1009,18 @@ export function StudioView() {
               <div className="step-box mt-3 text-[0.74rem]" data-mix="studio-recorded">
                 <b>🎛️ 사운드 디렉팅 기록</b>
                 <div className="mt-1">
-                  <span className={`tag ${directingPreview.manualCount > 0 ? "tag-sel" : ""}`}>
-                    {directingPreview.manualCount > 0 ? `✍️ 직접 디렉팅 ${directingPreview.manualCount}항목` : "원클릭 자동 마스터링"}
+                  <span className={`tag ${directingPreview.manualCount >= 2 ? "tag-sel" : ""}`}>
+                    {directingPreview.manualCount >= 2
+                      ? `✍️ 직접 디렉팅 ${directingPreview.manualCount}항목`
+                      : directingPreview.manualCount === 1
+                        ? "🎛️ 프리셋 · 미세 조정 1항목"
+                        : "원클릭 자동 마스터링"}
                   </span>{" "}
                   <span>{directingPreview.summary}</span>
                 </div>
                 <p className="mt-1 text-[0.7rem] leading-relaxed text-muted">
-                  이 기록은 <b className="text-ink">내 방 → 🎛️ 내 믹싱·마스터링(사운드 디렉팅) 이력</b>에서 상세 조절 내역과 🔐 증빙 해시로 확인할 수 있습니다.
+                  이 기록은 <b className="text-ink">내 방 → 🎛️ 내 믹싱·마스터링(사운드 디렉팅) 이력</b>에서 상세 조절 내역과 🔐 기록 시점 지문
+                  (SHA-256)으로 확인할 수 있습니다.
                 </p>
               </div>
 

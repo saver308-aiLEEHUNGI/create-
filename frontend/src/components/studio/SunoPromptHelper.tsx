@@ -600,6 +600,20 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /* 💾 연속 중복 저장 방지 — 직전에 저장한 서명(title|lyrics|style|exclude) */
   const lastSavedKeyRef = useRef<string | null>(null);
+  /* 🎹 연주곡 전환 시 보컬 모드의 가사·편집·AI 상태 임시 보관 (다시 보컬로 돌아오면 복원) */
+  const savedVocalRef = useRef<{
+    vocalId: VocalId;
+    draft: { story: string; seed: number; vocalId: VocalId } | null;
+    aiLyrics: AiLyricsState | null;
+    editedText: string | null;
+    frozenLyric: LyricDraftResult | null;
+    keepNotice: string | null;
+    noteTitle: string;
+    story: string;
+    storyHint: string | null;
+    saveMsg: string | null;
+    saveError: string | null;
+  } | null>(null);
 
   useEffect(() => {
     return () => {
@@ -760,7 +774,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     setDraft((d) => (d ? { ...d, seed: d.seed + 1 } : d));
   }
 
-  /* 🎲 다시 쓰기 — AI 모드에서는 1회 차감 전에 확인을 받는다 */
+  /* 🎲 다시 쓰기 — AI 모드에서는 1회 차감 전에, 예시 가사를 직접 고친 경우에는 편집분 소실 전에 확인을 받는다 */
   function handleRewriteClick() {
     if (aiLyrics) {
       const remainingText = usage ? (usage.unlimited ? "무제한" : `${usage.remaining ?? 0}회`) : "확인 중";
@@ -769,7 +783,63 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       void generateAiLyrics();
       return;
     }
+    if (isEdited) {
+      const ok = window.confirm("직접 고친 가사가 사라집니다. 계속할까요?");
+      if (!ok) return;
+    }
     rewriteLyrics();
+  }
+
+  /* 🎹 보컬 칩 선택 — 연주곡으로 바꾸면 보컬 가사·편집·AI 상태를 savedVocalRef 에 임시 보관하고
+     연주곡 구조 가이드로 전환한다. 다시 일반 보컬로 돌아오면 보관해 둔 원래 가사와 상태를 복원한다. */
+  function pickVocal(nextId: VocalId) {
+    if (nextId === vocalId) return;
+    if (nextId === "instrumental") {
+      savedVocalRef.current = {
+        vocalId,
+        draft,
+        aiLyrics,
+        editedText,
+        frozenLyric,
+        keepNotice,
+        noteTitle,
+        story,
+        storyHint,
+        saveMsg,
+        saveError,
+      };
+      setVocalId("instrumental");
+      setAiLyrics(null);
+      setAiError(null);
+      setEditedText(null);
+      setFrozenLyric(null);
+      setKeepNotice(null);
+      setSaveMsg(null);
+      setSaveError(null);
+      setStoryHint(null);
+      setDraft({ story: draft?.story ?? story, seed: draft?.seed ?? 0, vocalId: "instrumental" });
+      return;
+    }
+    if (vocalId === "instrumental") {
+      setVocalId(nextId);
+      const saved = savedVocalRef.current;
+      savedVocalRef.current = null;
+      if (saved) {
+        setDraft(saved.draft);
+        setAiLyrics(saved.aiLyrics);
+        setEditedText(saved.editedText);
+        setFrozenLyric(saved.frozenLyric);
+        setKeepNotice(saved.keepNotice);
+        setNoteTitle(saved.noteTitle);
+        setStory(saved.story);
+        setStoryHint(saved.storyHint);
+        setSaveMsg(saved.saveMsg);
+        setSaveError(saved.saveError);
+        setAiError(null);
+      }
+      return;
+    }
+    setVocalId(nextId);
   }
 
   /* ↩️ 예시로 되돌리기 — 편집/AI 상태를 해제하고 현재 설정의 예시 가사를 보여준다 */
@@ -1061,7 +1131,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                 aria-pressed={on}
                 data-sph={`vocal-${v.id}`}
                 className={`sph-chip ${on ? "on" : ""}`}
-                onClick={() => setVocalId(v.id)}
+                onClick={() => pickVocal(v.id)}
               >
                 <span aria-hidden="true">{v.emoji}</span> {v.label}
               </button>

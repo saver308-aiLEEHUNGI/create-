@@ -147,7 +147,8 @@ const MIX_EQ_DEFAULT: Record<string, number> = {
 };
 
 function mixBadge(it: { manualCount: number; summary: string }): string {
-  if (it.manualCount > 0) return `✍️ 직접 디렉팅 ${it.manualCount}항목`;
+  if (it.manualCount >= 2) return `✍️ 직접 디렉팅 ${it.manualCount}항목`;
+  if (it.manualCount === 1) return "🎛️ 프리셋 · 미세 조정 1항목";
   if (/원본\s*유지/.test(it.summary)) return "원본 유지";
   return "원클릭 자동 마스터링";
 }
@@ -369,7 +370,7 @@ function ProofHashRow({
   if (!hash) return null;
   return (
     <div className="proof-hash-row" data-proof-hash={hash}>
-      <span className="proof-hash-label">🔐 증빙 해시:</span>
+      <span className="proof-hash-label">🔐 기록 시점 지문 (SHA-256):</span>
       <code className="proof-hash-code">{revealed ? hash : `${hash.slice(0, 16)}…`}</code>
       <button type="button" className="proof-hash-btn" onClick={onCopy}>
         {copied ? "✅ 복사됨" : "📋 복사"}
@@ -1004,19 +1005,18 @@ export function RoomView() {
       <Card>
         <SectionTitle
           title="🎛️ 내 믹싱·마스터링(사운드 디렉팅) 이력"
-          right={mixItems.length > 0 ? `${mixItems.length}건 기록됨` : "인간 기여 증빙"}
+          right={mixItems.length > 0 ? `${mixItems.length}건 기록됨` : "작업 과정 기록"}
         />
         <div className="mix-guide" data-mix="guide">
           <b>ℹ️ 확인 가능한 설명</b>
           <p>
-            이 기록은 창작자가 믹싱·마스터링 과정에서 직접 사운드 밸런스와 음색을 선택·편집한 작업 이력입니다. 음반 제작·사운드
-            디렉팅 과정의 인간 개입 증빙으로 활용할 수 있으며, 작곡(멜로디) 원저작권 자체를 대신하지는 않습니다.
+            작업 과정 기록입니다 — 법적 효력을 보장하지 않으며, 구체적 권리 판단은 별도 기준과 법률 자문을 따릅니다.
           </p>
         </div>
         <p className="mt-1.5 text-[0.76rem] leading-relaxed text-muted">
           <b className="text-ink">K-AI MUSIC 스튜디오·심사 업로드</b>와 <b className="text-ink">AI MIXMASTER</b>에서 이 회원이 직접 조절한 스템
           밸런스·EQ·컴프·타깃 LUFS·레퍼런스 매칭 내역을 날짜별로 모아 봅니다. 항목을 누르면 상세 조절 내역이 펼쳐지고,{" "}
-          <b className="text-ink">🔐 증빙 해시</b>로 기록을 확인·복사할 수 있어요.
+          <b className="text-ink">🔐 기록 시점 지문 (SHA-256)</b>으로 기록을 확인·복사할 수 있어요.
         </p>
         {mixError ? (
           <div className="mt-2">
@@ -1055,7 +1055,7 @@ export function RoomView() {
                         {it.genre ? ` · ${it.genre}` : ""}
                         {it.targetLufs !== null ? ` · 타깃 ${it.targetLufs.toFixed(1)} LUFS` : ""}
                       </span>
-                      <span className={`lyric-note-edit ${it.manualCount > 0 ? "on" : ""}`} data-mix-badge={it.manualCount}>
+                      <span className={`lyric-note-edit ${it.manualCount >= 2 ? "on" : ""}`} data-mix-badge={it.manualCount}>
                         {badge}
                       </span>
                     </button>
@@ -1074,7 +1074,7 @@ export function RoomView() {
                         <p className="mix-summary" data-mix="summary">{it.summary}</p>
                       </div>
                       <div>
-                        <b>✍️ 직접 조절한 항목 ({it.manualCount}항목)</b>
+                        <b>{it.manualCount >= 2 ? `✍️ 직접 조절한 항목 (${it.manualCount}항목)` : `🎛️ 미세 조정 항목 (${it.manualCount}항목)`}</b>
                         {items.length > 0 ? (
                           <div className="mix-chips">
                             {items.map((item, idx) => (
@@ -1101,10 +1101,10 @@ export function RoomView() {
                         </div>
                       </div>
                       <div>
-                        <b>🔐 위변조 방지 증빙 해시 (SHA-256)</b>
+                        <b>🔐 기록 시점 지문 (SHA-256)</b>
                         <pre className="proof-hash-full" data-proof-hash-full={it.proofHash}>{it.proofHash}</pre>
                         <p className="mix-empty">
-                          이 해시는 기록 내용을 바꾸면 함께 바뀌는 전자 지문입니다. 공인·증빙 자료로 제출할 때 이 값을 함께 보관하세요.
+                          이 지문은 기록 내용을 바꾸면 함께 바뀌는 전자 지문입니다. 기록 시점과 내용을 확인할 때 이 값을 함께 보관하세요.
                         </p>
                       </div>
                     </div>
