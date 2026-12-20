@@ -2254,6 +2254,148 @@ a.hero-chip:hover {
   word-break: break-word;
 }
 
+/* ---------- 🎛️ 내 방 · 사운드 디렉팅 이력 + 🔐 증빙 해시 ---------- */
+.mix-guide {
+  margin-top: 8px;
+  border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+  padding: 9px 12px;
+}
+.mix-guide b {
+  display: block;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--primary);
+}
+.mix-guide p {
+  margin-top: 3px;
+  font-size: 0.76rem;
+  line-height: 1.65;
+  color: var(--text);
+  font-weight: 600;
+}
+.proof-hash-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  border-top: 1px dashed var(--border);
+  padding-top: 6px;
+  font-size: 0.7rem;
+}
+.proof-hash-label {
+  font-weight: 800;
+  color: var(--muted);
+}
+.proof-hash-code {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  padding: 2px 7px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.68rem;
+  color: var(--text);
+  word-break: break-all;
+}
+.proof-hash-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 3px 8px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.proof-hash-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.proof-hash-full {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  padding: 7px 9px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.66rem !important;
+  line-height: 1.5 !important;
+  color: var(--text);
+  word-break: break-all;
+}
+.mix-summary {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 8px 11px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.55;
+  color: var(--text);
+}
+.mix-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.mix-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid color-mix(in srgb, var(--green) 40%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--green) 10%, var(--surface));
+  padding: 3px 9px;
+  font-size: 0.7rem;
+  color: var(--text);
+}
+.mix-chip b {
+  display: inline;
+  margin: 0;
+  color: var(--green);
+  font-weight: 800;
+}
+.mix-empty {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.mix-specs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mix-spec {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  padding: 6px 9px;
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+.mix-spec-label {
+  min-width: 84px;
+  font-weight: 800;
+  color: var(--primary);
+}
+.mix-spec-value {
+  flex: 1 1 200px;
+  color: var(--text);
+  word-break: break-word;
+}
+
 /* ---------- ✍️ 시적 가사·Suno용 프롬프트 홍보 배너 ---------- */
 .suno-promo {
   border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent);

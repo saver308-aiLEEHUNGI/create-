@@ -6,6 +6,7 @@ import { useSession } from "@/components/SessionProvider";
 import { Alert, Card, Empty, Meter, SectionTitle, Spinner, Tag } from "@/components/ui";
 import { apiFetch, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { planOf } from "@/lib/plans";
+import { keyShiftLabel } from "@/lib/studio-params";
 import { GENRES, type Song, type StageStatus } from "@/lib/types";
 
 interface RoomSong {
@@ -45,7 +46,339 @@ interface LyricsNote {
   source: "ai" | "template";
   /** 초안 원문 대비 사용자가 직접 고친 비율 (0~100%) — 창작 기여 증빙용 */
   editRatio?: number;
+  /** 🔐 공인용 위변조 방지 증빙 해시 (SHA-256) */
+  proofHash?: string;
   createdAt: string;
+}
+
+/** 🎛️ 내 믹싱·마스터링(사운드 디렉팅) 이력 (/api/mix-history) */
+interface MixHistoryRun {
+  id: string;
+  createdAt: string;
+  kind: string;
+  source: string;
+  trackTitle: string;
+  genre: string | null;
+  targetLufs: number | null;
+  bypass: boolean;
+  manualCount: number;
+  contribSummary: string;
+  contribDetail: Record<string, unknown>;
+  charged: boolean;
+  month: string;
+  proofHash: string;
+}
+
+interface MixHistorySong {
+  id: string;
+  title: string;
+  genre: string | null;
+  status: string | null;
+  createdAt: string;
+  studioJobId: string | null;
+  mode: string | null;
+  targetLufs: number | null;
+  manualCount: number;
+  contribSummary: string;
+  contribDetail: Record<string, unknown>;
+  proofHash: string;
+}
+
+interface MixHistoryResponse {
+  ok: true;
+  runs: MixHistoryRun[];
+  songs: MixHistorySong[];
+  demo?: boolean;
+}
+
+interface MixItem {
+  key: string;
+  createdAt: string;
+  title: string;
+  sourceLabel: string;
+  modeLabel: string;
+  genre: string | null;
+  targetLufs: number | null;
+  manualCount: number;
+  summary: string;
+  detail: Record<string, unknown>;
+  proofHash: string;
+}
+
+const MIX_MODE_LABEL: Record<string, string> = {
+  simple: "간편 모드 (원클릭)",
+  quick_pro: "빠른 전문가 믹싱",
+  master_pro: "마스터링 스튜디오",
+  upload: "원본 WAV 업로드",
+  gpu: "전문가 믹싱·마스터링",
+  local: "자동 마스터링",
+};
+
+const MIX_STEM_LABEL: Record<string, string> = {
+  vocals: "리드 보컬",
+  vocal: "보컬",
+  chorus: "코러스·화음",
+  drums: "드럼·퍼커션",
+  bass: "베이스",
+  guitar: "기타",
+  keys: "피아노·신스",
+  inst: "반주",
+  other: "기타 악기",
+};
+
+const MIX_INSTRUMENT_LABEL: Record<string, string> = {
+  drum: "리얼 드럼",
+  bass: "딥 서브베이스",
+  strings: "오케스트라 스트링",
+  piano: "그랜드 피아노·패드",
+  brass: "브라스·혼 섹션",
+  perc: "퍼커션·쉐이커",
+};
+
+const MIX_GATE_LABEL: Record<string, string> = { off: "사용 안 함", weak: "약함", medium: "보통", strong: "강함" };
+
+const MIX_EQ_DEFAULT: Record<string, number> = {
+  sub30: 0,
+  body120: 0,
+  mud400: -1.5,
+  presence2k5: 1.5,
+  sibilance6k5: -1.5,
+  air12k: 2,
+};
+
+function mixBadge(it: { manualCount: number; summary: string }): string {
+  if (it.manualCount > 0) return `✍️ 직접 디렉팅 ${it.manualCount}항목`;
+  if (/원본\s*유지/.test(it.summary)) return "원본 유지";
+  return "원클릭 자동 마스터링";
+}
+
+function fmtDb(v: number): string {
+  return `${v > 0 ? "+" : ""}${Number(v).toFixed(1)}dB`;
+}
+
+function asNum(v: unknown): number | null {
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** contrib_detail.items → [{ label, value }] 안전 추출 */
+function mixDetailItems(detail: Record<string, unknown>): Array<{ label: string; value: string }> {
+  if (!Array.isArray(detail.items)) return [];
+  const out: Array<{ label: string; value: string }> = [];
+  for (const raw of detail.items as unknown[]) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw as Record<string, unknown>;
+    const value = r.value === undefined || r.value === null ? "" : String(r.value);
+    const label = r.label ? String(r.label) : r.key ? String(r.key) : "";
+    if (!label && !value) continue;
+    out.push({ label, value });
+  }
+  return out;
+}
+
+/** 상세 조절 내역을 사람이 읽을 수 있는 [라벨, 값] 목록으로 풀어쓴다 */
+function mixSpecs(it: MixItem): Array<{ label: string; value: string }> {
+  const d = it.detail;
+  const specs: Array<{ label: string; value: string }> = [];
+  if (it.genre) specs.push({ label: "장르", value: it.genre });
+  specs.push({ label: "방식", value: it.modeLabel });
+  if (it.targetLufs !== null) specs.push({ label: "타깃 음압", value: `${it.targetLufs.toFixed(1)} LUFS` });
+  const tp = asNum(d.truePeakDbtp ?? d.true_peak_dbtp);
+  if (tp !== null) specs.push({ label: "트루피크 한계", value: `${tp} dBTP` });
+  const ks = asNum(d.keyShift);
+  if (ks !== null && Math.abs(ks) > 1e-6) specs.push({ label: "키 조절", value: keyShiftLabel(ks) });
+  const ms = asNum(d.matchStrength);
+  if (d.referenceUsed || (ms !== null && ms > 0)) {
+    specs.push({ label: "레퍼런스 매칭", value: `기준곡 톤 매칭 ${Math.round((ms ?? 0) * 100)}%` });
+  }
+  if (d.bypass) specs.push({ label: "사운드 처리", value: "원본 유지 (무가공 bypass)" });
+
+  // 빠른 전문가 믹싱 값
+  const q = d.quickPro as Record<string, unknown> | null | undefined;
+  if (q && typeof q === "object") {
+    const parts: string[] = [];
+    const qv = asNum(q.vocalGainDb);
+    const qi = asNum(q.instGainDb);
+    const qc = asNum(q.carveDb);
+    const qd = asNum(q.deessDb);
+    const qw = asNum(q.stereoWidthPct);
+    const ql = asNum(q.lowEqDb);
+    const qa = asNum(q.airEqDb);
+    const qr = asNum(q.compRatio);
+    const qvrb = asNum(q.reverbPct);
+    if (qv !== null) parts.push(`보컬 ${fmtDb(qv)}`);
+    if (qi !== null) parts.push(`반주 ${fmtDb(qi)}`);
+    if (qc !== null) parts.push(`머드 컷 ${fmtDb(qc)}`);
+    if (qd !== null) parts.push(`디에싱 ${fmtDb(qd)}`);
+    if (qw !== null) parts.push(`스테레오 폭 ${qw}%`);
+    if (ql !== null) parts.push(`저역 EQ ${fmtDb(ql)}`);
+    if (qa !== null) parts.push(`에어 EQ ${fmtDb(qa)}`);
+    if (qr !== null) parts.push(`컴프 비율 ${qr}:1`);
+    if (qvrb !== null) parts.push(`리버브 ${qvrb}%`);
+    if (typeof q.gate === "string") parts.push(`게이트 ${MIX_GATE_LABEL[q.gate] ?? q.gate}`);
+    if (parts.length) specs.push({ label: "빠른 전문가 설정", value: parts.join(" · ") });
+  }
+
+  // 6스템 밸런스 (마스터링 스튜디오)
+  if (Array.isArray(d.stems)) {
+    const parts: string[] = [];
+    for (const raw of d.stems as unknown[]) {
+      if (!raw || typeof raw !== "object") continue;
+      const s = raw as Record<string, unknown>;
+      const name = String(s.name ?? "");
+      const label = MIX_STEM_LABEL[name] ?? (typeof s.label === "string" ? s.label : name);
+      const gain = asNum(s.gainDb) ?? 0;
+      const pan = asNum(s.pan) ?? 0;
+      if (s.muted) parts.push(`${label} 뮤트`);
+      else if (Math.abs(gain) > 1e-6 || Math.abs(pan) > 1e-6) {
+        parts.push(`${label} ${fmtDb(gain)}${Math.abs(pan) > 1e-6 ? ` (${pan > 0 ? "우" : "좌"} ${Math.round(Math.abs(pan) * 100)}%)` : ""}`);
+      }
+    }
+    if (parts.length) specs.push({ label: "스템 밸런스", value: parts.join(" · ") });
+  }
+
+  // 6밴드 EQ — 기본 프리셋과 달라진 밴드
+  if (Array.isArray(d.eqBands)) {
+    const changed: string[] = [];
+    let total = 0;
+    for (const raw of d.eqBands as unknown[]) {
+      if (!raw || typeof raw !== "object") continue;
+      const b = raw as Record<string, unknown>;
+      total += 1;
+      const id = String(b.id ?? "");
+      const gain = asNum(b.gainDb) ?? 0;
+      const base = MIX_EQ_DEFAULT[id] ?? asNum(b.defaultGain) ?? 0;
+      if (Math.abs(gain - base) > 1e-6) {
+        const label = typeof b.label === "string" ? b.label : id;
+        const freq = asNum(b.freq);
+        changed.push(`${label}${freq ? `(${freq}Hz)` : ""} ${fmtDb(gain)} (기본 ${fmtDb(base)})`);
+      }
+    }
+    if (total > 0) {
+      specs.push({ label: `EQ (${total}밴드)`, value: changed.length ? changed.join(" · ") : "기본 프리셋 유지" });
+    }
+  }
+
+  // 멀티밴드 컴프레서
+  const mb = d.multiband as Record<string, unknown> | null | undefined;
+  if (mb && typeof mb === "object") {
+    const low = asNum(mb.low), mid = asNum(mb.mid), high = asNum(mb.high);
+    if (low !== null && mid !== null && high !== null) {
+      specs.push({ label: "멀티밴드 컴프", value: `저역 ${low} · 중역 ${mid} · 고역 ${high} (기본 3.5 / 3.0 / 2.0)` });
+    }
+  }
+
+  if (Array.isArray(d.addInstruments) && d.addInstruments.length > 0) {
+    specs.push({
+      label: "악기 추가",
+      value: (d.addInstruments as unknown[]).map((id) => MIX_INSTRUMENT_LABEL[String(id)] ?? String(id)).join(", "),
+    });
+  }
+  const out = d.output as Record<string, unknown> | null | undefined;
+  if (out && typeof out === "object") {
+    const bits = asNum(out.bitDepth), sr = asNum(out.sampleRate);
+    const parts: string[] = [];
+    if (bits) parts.push(`${bits}-bit`);
+    if (sr) parts.push(`${sr / 1000}kHz`);
+    if (out.phaseMode === "analog") parts.push("아날로그 위상");
+    if (parts.length) specs.push({ label: "출력", value: parts.join(" / ") });
+  }
+
+  // 그 밖의 스칼라 값(다른 앱 AI MIXMASTER 기록 등) 안전 표시
+  const known = new Set([
+    "source", "mode", "genre", "outputMode", "targetLufs", "target_lufs", "truePeakDbtp", "true_peak_dbtp",
+    "keyShift", "matchStrength", "referenceUsed", "manualCount", "summary", "items", "stems", "eqBands",
+    "multiband", "quickPro", "addInstruments", "output", "title", "studioJobId", "bypass",
+  ]);
+  for (const [k, v] of Object.entries(d)) {
+    if (known.has(k)) continue;
+    if (v === null || v === undefined) continue;
+    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+      specs.push({ label: k, value: String(v) });
+    }
+  }
+  return specs;
+}
+
+function toMixItems(res: MixHistoryResponse): MixItem[] {
+  const songJobIds = new Set<string>();
+  const items: MixItem[] = [];
+  for (const s of res.songs ?? []) {
+    if (s.studioJobId) songJobIds.add(s.studioJobId);
+    const d = s.contribDetail ?? {};
+    const mode = s.mode ?? (typeof d.mode === "string" ? d.mode : "upload");
+    items.push({
+      key: `song:${s.id}`,
+      createdAt: s.createdAt,
+      title: s.title,
+      sourceLabel: s.studioJobId ? "K-AI 스튜디오 → 심사 업로드" : "심사 업로드 (원본)",
+      modeLabel: MIX_MODE_LABEL[mode] ?? mode,
+      genre: s.genre,
+      targetLufs: s.targetLufs,
+      manualCount: s.manualCount ?? 0,
+      summary: s.contribSummary,
+      detail: d,
+      proofHash: s.proofHash,
+    });
+  }
+  for (const r of res.runs ?? []) {
+    const d = r.contribDetail ?? {};
+    // 같은 스튜디오 작업이 이미 심사 업로드 곡으로 표시되면 중복으로 보여 주지 않는다
+    const jobId = typeof d.studioJobId === "string" ? d.studioJobId : null;
+    if (jobId && songJobIds.has(jobId)) continue;
+    const mode = typeof d.mode === "string" ? d.mode : r.kind;
+    const sourceLabel =
+      r.source === "ai_mixmaster"
+        ? "AI MIXMASTER"
+        : r.source === "kaim_studio"
+          ? "K-AI 스튜디오"
+          : r.source === "kaim_upload"
+            ? "심사 업로드 (원본)"
+            : r.source;
+    items.push({
+      key: `run:${r.id}`,
+      createdAt: r.createdAt,
+      title: r.trackTitle || "제목 없는 작업",
+      sourceLabel,
+      modeLabel: MIX_MODE_LABEL[mode] ?? mode,
+      genre: r.genre,
+      targetLufs: r.targetLufs,
+      manualCount: r.manualCount ?? 0,
+      summary: r.contribSummary,
+      detail: d,
+      proofHash: r.proofHash,
+    });
+  }
+  items.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  return items;
+}
+
+function ProofHashRow({
+  hash,
+  revealed,
+  copied,
+  onToggle,
+  onCopy,
+}: {
+  hash: string;
+  revealed: boolean;
+  copied: boolean;
+  onToggle: () => void;
+  onCopy: () => void;
+}) {
+  if (!hash) return null;
+  return (
+    <div className="proof-hash-row" data-proof-hash={hash}>
+      <span className="proof-hash-label">🔐 증빙 해시:</span>
+      <code className="proof-hash-code">{revealed ? hash : `${hash.slice(0, 16)}…`}</code>
+      <button type="button" className="proof-hash-btn" onClick={onCopy}>
+        {copied ? "✅ 복사됨" : "📋 복사"}
+      </button>
+      <button type="button" className="proof-hash-btn" onClick={onToggle}>
+        {revealed ? "접기" : "전체 보기"}
+      </button>
+    </div>
+  );
 }
 
 function fmtNoteDate(iso: string): string {
@@ -115,6 +448,15 @@ export function RoomView() {
   const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
   const [noteBusyId, setNoteBusyId] = useState<string | null>(null);
   const [noteCopiedKey, setNoteCopiedKey] = useState<string | null>(null);
+  const [hashRevealed, setHashRevealed] = useState<Record<string, boolean>>({});
+  const [hashCopiedKey, setHashCopiedKey] = useState<string | null>(null);
+
+  /* 🎛️ 내 믹싱·마스터링(사운드 디렉팅) 이력 상태 */
+  const [mixItems, setMixItems] = useState<MixItem[]>([]);
+  const [mixLoading, setMixLoading] = useState(false);
+  const [mixError, setMixError] = useState<string | null>(null);
+  const [mixDemo, setMixDemo] = useState(false);
+  const [openMixKey, setOpenMixKey] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -154,6 +496,35 @@ export function RoomView() {
       setNotesLoading(false);
     }
   }, [user, loadNotes]);
+
+  const loadMixHistory = useCallback(async () => {
+    setMixLoading(true);
+    setMixError(null);
+    try {
+      const res = await apiFetch<MixHistoryResponse>("/api/mix-history");
+      setMixItems(toMixItems(res));
+      setMixDemo(Boolean(res.demo));
+    } catch (err) {
+      setMixError(errorMessage(err));
+    } finally {
+      setMixLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user) void loadMixHistory();
+    else {
+      setMixItems([]);
+      setMixLoading(false);
+    }
+  }, [user, loadMixHistory]);
+
+  async function copyHash(key: string, hash: string) {
+    const ok = await copyNoteText(hash);
+    if (!ok) return;
+    setHashCopiedKey(key);
+    window.setTimeout(() => setHashCopiedKey((cur) => (cur === key ? null : cur)), 1800);
+  }
 
   async function handleCopyNote(key: string, text: string) {
     const ok = await copyNoteText(text);
@@ -597,6 +968,13 @@ export function RoomView() {
                       )}
                     </div>
                   </div>
+                  <ProofHashRow
+                    hash={n.proofHash ?? ""}
+                    revealed={Boolean(hashRevealed[`note:${n.id}`])}
+                    copied={hashCopiedKey === `note:${n.id}`}
+                    onToggle={() => setHashRevealed((prev) => ({ ...prev, [`note:${n.id}`]: !prev[`note:${n.id}`] }))}
+                    onCopy={() => void copyHash(`note:${n.id}`, n.proofHash ?? "")}
+                  />
                   {expanded ? (
                     <div className="lyric-note-body">
                       <div>
@@ -618,6 +996,125 @@ export function RoomView() {
                 </div>
               );
             })}
+          </div>
+        )}
+      </Card>
+
+      {/* ============ 🎛️ 내 믹싱·마스터링(사운드 디렉팅) 이력 ============ */}
+      <Card>
+        <SectionTitle
+          title="🎛️ 내 믹싱·마스터링(사운드 디렉팅) 이력"
+          right={mixItems.length > 0 ? `${mixItems.length}건 기록됨` : "인간 기여 증빙"}
+        />
+        <div className="mix-guide" data-mix="guide">
+          <b>ℹ️ 확인 가능한 설명</b>
+          <p>
+            이 기록은 창작자가 믹싱·마스터링 과정에서 직접 사운드 밸런스와 음색을 선택·편집한 작업 이력입니다. 음반 제작·사운드
+            디렉팅 과정의 인간 개입 증빙으로 활용할 수 있으며, 작곡(멜로디) 원저작권 자체를 대신하지는 않습니다.
+          </p>
+        </div>
+        <p className="mt-1.5 text-[0.76rem] leading-relaxed text-muted">
+          <b className="text-ink">K-AI MUSIC 스튜디오·심사 업로드</b>와 <b className="text-ink">AI MIXMASTER</b>에서 이 회원이 직접 조절한 스템
+          밸런스·EQ·컴프·타깃 LUFS·레퍼런스 매칭 내역을 날짜별로 모아 봅니다. 항목을 누르면 상세 조절 내역이 펼쳐지고,{" "}
+          <b className="text-ink">🔐 증빙 해시</b>로 기록을 확인·복사할 수 있어요.
+        </p>
+        {mixError ? (
+          <div className="mt-2">
+            <Alert tone="error">{mixError}</Alert>
+          </div>
+        ) : null}
+        {mixLoading ? (
+          <Spinner label="사운드 디렉팅 이력을 불러오는 중" />
+        ) : mixItems.length === 0 ? (
+          <Empty>
+            아직 기록된 믹싱·마스터링 이력이 없습니다. 스튜디오에서 곡을 마스터링하거나 AI MIXMASTER에서 렌더하면 이곳에 사운드
+            디렉팅 이력이 자동 기록됩니다.
+          </Empty>
+        ) : (
+          <div className="mt-2 flex flex-col gap-2" data-mix="room-history">
+            {mixItems.map((it) => {
+              const expanded = openMixKey === it.key;
+              const items = mixDetailItems(it.detail);
+              const specs = mixSpecs(it);
+              const badge = mixBadge(it);
+              return (
+                <div key={it.key} className="lyric-note mix-item" data-mix-id={it.key}>
+                  <div className="lyric-note-head">
+                    <button
+                      type="button"
+                      className="lyric-note-main"
+                      aria-expanded={expanded}
+                      onClick={() => setOpenMixKey(expanded ? null : it.key)}
+                    >
+                      <span className="lyric-note-date">{fmtNoteDate(it.createdAt)}</span>
+                      <span className="lyric-note-title">
+                        {expanded ? "▾" : "▸"} {it.title}
+                      </span>
+                      <span className="lyric-note-meta">
+                        {it.sourceLabel} · {it.modeLabel}
+                        {it.genre ? ` · ${it.genre}` : ""}
+                        {it.targetLufs !== null ? ` · 타깃 ${it.targetLufs.toFixed(1)} LUFS` : ""}
+                      </span>
+                      <span className={`lyric-note-edit ${it.manualCount > 0 ? "on" : ""}`} data-mix-badge={it.manualCount}>
+                        {badge}
+                      </span>
+                    </button>
+                  </div>
+                  <ProofHashRow
+                    hash={it.proofHash}
+                    revealed={Boolean(hashRevealed[it.key])}
+                    copied={hashCopiedKey === it.key}
+                    onToggle={() => setHashRevealed((prev) => ({ ...prev, [it.key]: !prev[it.key] }))}
+                    onCopy={() => void copyHash(it.key, it.proofHash)}
+                  />
+                  {expanded ? (
+                    <div className="lyric-note-body">
+                      <div>
+                        <b>🎛️ 사운드 디렉팅 요약</b>
+                        <p className="mix-summary" data-mix="summary">{it.summary}</p>
+                      </div>
+                      <div>
+                        <b>✍️ 직접 조절한 항목 ({it.manualCount}항목)</b>
+                        {items.length > 0 ? (
+                          <div className="mix-chips">
+                            {items.map((item, idx) => (
+                              <span key={`${it.key}:item:${idx}`} className="mix-chip">
+                                <b>{item.label}</b> {item.value}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="mix-empty">
+                            {it.manualCount > 0 ? "상세 항목 정보가 없습니다." : /원본\s*유지/.test(it.summary) ? "사운드 처리를 하지 않은 원본 그대로입니다." : "기본 프리셋(원클릭 자동 마스터링)으로 처리했습니다."}
+                          </p>
+                        )}
+                      </div>
+                      <div>
+                        <b>📋 상세 조절 내역</b>
+                        <div className="mix-specs">
+                          {specs.map((s, idx) => (
+                            <div key={`${it.key}:spec:${idx}`} className="mix-spec">
+                              <span className="mix-spec-label">{s.label}</span>
+                              <span className="mix-spec-value">{s.value}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <b>🔐 위변조 방지 증빙 해시 (SHA-256)</b>
+                        <pre className="proof-hash-full" data-proof-hash-full={it.proofHash}>{it.proofHash}</pre>
+                        <p className="mix-empty">
+                          이 해시는 기록 내용을 바꾸면 함께 바뀌는 전자 지문입니다. 공인·증빙 자료로 제출할 때 이 값을 함께 보관하세요.
+                        </p>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+            {mixDemo ? (
+              <p className="px-1 text-[0.68rem] text-muted">체험 모드에서는 사운드 디렉팅 이력이 저장되지 않습니다.</p>
+            ) : null}
           </div>
         )}
       </Card>

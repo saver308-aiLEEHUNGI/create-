@@ -9,6 +9,8 @@ import { buildResultKey, presignGet, presignPut } from "@/lib/r2";
 import { dispatchRender, type RenderInput } from "@/lib/audio-engine";
 import { demoJobState, demoReport, isDemoJobId, newDemoJobId, parseDemoJobId } from "@/lib/demo-jobs";
 import { enforceSurveyGate } from "@/lib/survey-gate";
+import { collectSoundDirecting } from "@/lib/sound-directing";
+import { mixRunProofHash } from "@/lib/proof-hash";
 import type { StudioJob } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -123,6 +125,8 @@ export async function POST(req: Request) {
     };
 
     const db = getServiceClient();
+    const soundDirecting = collectSoundDirecting(request, "kaim_studio");
+    const trackTitle = request.title?.trim() || `${request.genre} 마스터링`;
     const { data: jobRow, error: insertError } = await db
       .from("studio_jobs")
       .insert({
@@ -132,7 +136,16 @@ export async function POST(req: Request) {
         mode: request.mode,
         status: "queued",
         progress: 0,
-        params: { ...params, referenceUrl: null }, // 서명 URL 은 DB 에 남기지 않는다
+        params: {
+          ...params,
+          referenceUrl: null,
+          title: trackTitle,
+          soundDirecting: {
+            summary: soundDirecting.summary,
+            manualCount: soundDirecting.manualCount,
+            items: soundDirecting.items,
+          },
+        }, // 서명 URL 은 DB 에 남기지 않는다
         input_keys: Object.fromEntries(inputs.map((i) => [i.kind, i.key])),
         target_lufs: targetLufs,
         true_peak_dbtp: truePeak,
@@ -162,6 +175,42 @@ export async function POST(req: Request) {
       .from("studio_jobs")
       .update({ status: "dispatched", worker_job_id: dispatch.providerJobId, started_at: new Date().toISOString() })
       .eq("id", jobId);
+
+    // 🎛️ 사운드 디렉팅(인간 기여) 이력 — 공용 aimm_runs 에 기록한다.
+    //    charged:false → AI MIXMASTER 곡 사용 횟수(무료 베타 월 5곡)에는 포함되지 않는다.
+    //    같은 jobId 는 run_id 로 한 번만 기록된다(재시도 중복 방지).
+    try {
+      const dbNow = new Date().toISOString();
+      const runId = `kaim-studio:${jobId}`;
+      const contribDetail = {
+        ...soundDirecting.detail,
+        title: trackTitle,
+        studioJobId: jobId,
+      };
+      const runRowBase = {
+        id: crypto.randomUUID(),
+        user_id: session.user.id,
+        job_id: null,
+        kind: "gpu" as const,
+        month: kstMonthOf(dbNow),
+        created_at: dbNow,
+        run_id: runId,
+        track_hash: null,
+        charged: false,
+        track_title: trackTitle,
+        contrib_summary: soundDirecting.summary,
+        contrib_detail: contribDetail,
+        manual_count: soundDirecting.manualCount,
+      };
+      const proofHash = mixRunProofHash(runRowBase);
+      const { error: runError } = await db.from("aimm_runs").insert({ ...runRowBase, proof_hash: proofHash });
+      // 23505(이미 같은 run_id 기록)는 무시한다 — 재시도 중복 방지
+      if (runError && runError.code !== "23505") {
+        console.error("[sound-directing] aimm_runs insert failed:", runError.message);
+      }
+    } catch {
+      /* 기여 이력 기록 실패가 마스터링 자체를 막지는 않는다 */
+    }
 
     return json(
       {
@@ -299,6 +348,13 @@ function mapJobRow(row: Record<string, unknown>, resultUrl: string | null): Stud
 /* ------------------------------------------------------------------ */
 /* 내부 헬퍼                                                          */
 /* ------------------------------------------------------------------ */
+
+/** KST(UTC+9) 기준 YYYY-MM */
+function kstMonthOf(iso: string): string {
+  const t = Date.parse(iso);
+  const d = new Date((Number.isNaN(t) ? Date.now() : t) + 9 * 3600 * 1000);
+  return d.toISOString().slice(0, 7);
+}
 
 async function countTrialUsage(userId: string, demo: boolean): Promise<{ blocked: boolean }> {
   if (demo) return { blocked: false };

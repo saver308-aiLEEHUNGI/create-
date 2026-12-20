@@ -11,6 +11,7 @@ import { GENRES, type Song } from "@/lib/types";
 import { DEMO_MY_SONGS } from "@/lib/demo-data";
 import { DEMO_UPLOAD_COOKIE, readDemoUploads, serializeDemoUploads } from "@/lib/demo-state";
 import { enforceSurveyGate } from "@/lib/survey-gate";
+import { collectSoundDirectingFromJob, originalUploadContribution, type SoundDirecting } from "@/lib/sound-directing";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -148,11 +149,13 @@ export async function POST(req: Request) {
     let key: string;
     let fileSize: number | null;
     let studioJobId: string | null = null;
+    // 🎛️ 사운드 디렉팅(인간 기여) 이력 — 원본 업로드 / 스튜디오 마스터 설정을 그대로 기록
+    let directing: SoundDirecting = originalUploadContribution(body.title);
 
     if (body.studioJobId) {
       const { data: job, error: jobError } = await db
         .from("studio_jobs")
-        .select("id,status,result_key,result_bytes")
+        .select("id,status,result_key,result_bytes,mode,params")
         .eq("id", body.studioJobId)
         .eq("user_id", session.user.id)
         .maybeSingle();
@@ -163,6 +166,11 @@ export async function POST(req: Request) {
       key = String(job.result_key);
       fileSize = job.result_bytes === null ? null : Number(job.result_bytes);
       studioJobId = String(job.id);
+      directing = collectSoundDirectingFromJob(
+        (job.params as Record<string, unknown> | null) ?? null,
+        (job.mode as "simple" | "quick_pro" | "master_pro") ?? "simple",
+        body.title,
+      );
     } else {
       key = buildSongKey(session.user.id, body.filename!);
       fileSize = body.fileSizeBytes ?? null;
@@ -182,6 +190,9 @@ export async function POST(req: Request) {
         stage: 1,
         studio_job_id: studioJobId,
         rights_declaration_id: declaration?.id ?? null,
+        contrib_summary: directing.summary,
+        contrib_detail: { ...directing.detail, studioJobId },
+        manual_count: directing.manualCount,
       })
       .select("id")
       .single();

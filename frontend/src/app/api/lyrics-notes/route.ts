@@ -2,6 +2,7 @@ import { z } from "zod";
 import { resolveSession } from "@/lib/auth";
 import { fail, json, readJson } from "@/lib/http";
 import { getServiceClient } from "@/lib/supabase";
+import { lyricsNoteProofHash } from "@/lib/proof-hash";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const runtime = "nodejs";
@@ -31,6 +32,7 @@ interface NoteRow {
   mood: string | null;
   source: "ai" | "template";
   edit_ratio: number | null;
+  proof_hash: string | null;
   created_at: string;
 }
 
@@ -44,10 +46,13 @@ interface LyricsNote {
   mood: string | null;
   source: "ai" | "template";
   editRatio: number;
+  /** 🔐 공인용 위변조 방지 증빙 해시 (SHA-256) */
+  proofHash: string;
   createdAt: string;
 }
 
 function mapNote(row: NoteRow): LyricsNote {
+  const editRatio = clampEditRatio(row.edit_ratio);
   return {
     id: row.id,
     title: row.title,
@@ -57,7 +62,22 @@ function mapNote(row: NoteRow): LyricsNote {
     genre: row.genre,
     mood: row.mood,
     source: row.source === "ai" ? "ai" : "template",
-    editRatio: clampEditRatio(row.edit_ratio),
+    editRatio,
+    proofHash:
+      row.proof_hash ??
+      lyricsNoteProofHash({
+        id: row.id,
+        user_id: row.user_id,
+        title: row.title,
+        lyrics: row.lyrics ?? "",
+        style_prompt: row.style_prompt ?? "",
+        exclude_styles: row.exclude_styles ?? "",
+        genre: row.genre,
+        mood: row.mood,
+        source: row.source === "ai" ? "ai" : "template",
+        edit_ratio: editRatio,
+        created_at: row.created_at,
+      }),
     createdAt: row.created_at,
   };
 }
@@ -69,7 +89,7 @@ function clampEditRatio(value: unknown): number {
   return Math.max(0, Math.min(100, Math.round(n)));
 }
 
-const NOTE_COLUMNS = "id,user_id,title,lyrics,style_prompt,exclude_styles,genre,mood,source,edit_ratio,created_at";
+const NOTE_COLUMNS = "id,user_id,title,lyrics,style_prompt,exclude_styles,genre,mood,source,edit_ratio,proof_hash,created_at";
 
 const postSchema = z.object({
   title: z.string().trim().min(1, "곡 제목을 입력해 주세요.").max(120, "제목은 120자 이하로 입력해 주세요."),
@@ -107,7 +127,17 @@ export async function GET(req: Request) {
       .order("created_at", { ascending: false })
       .limit(100);
     if (error) return fail(500, "notes_query_failed", error.message);
-    return json({ ok: true, notes: ((data ?? []) as NoteRow[]).map(mapNote), demo: false });
+    const rows = (data ?? []) as NoteRow[];
+    // 기존 기록 중 증빙 해시가 비어 있으면 계산해 넣는다(최선 노력 — 실패해도 조회는 계속)
+    const notes: LyricsNote[] = [];
+    for (const row of rows) {
+      const mapped = mapNote(row);
+      notes.push(mapped);
+      if (!row.proof_hash) {
+        await db.from(TABLE).update({ proof_hash: mapped.proofHash }).eq("id", row.id).then(() => undefined, () => undefined);
+      }
+    }
+    return json({ ok: true, notes, demo: false });
   } catch (err) {
     return fail(500, "notes_query_failed", (err as Error).message);
   }
@@ -125,10 +155,27 @@ export async function POST(req: Request) {
 
   try {
     const db = getServiceClient();
+    const userId = (session as NonNullable<typeof session>).user.id;
+    const id = crypto.randomUUID();
+    const createdAt = new Date().toISOString();
+    const proofHash = lyricsNoteProofHash({
+      id,
+      user_id: userId,
+      title: body.title,
+      lyrics: body.lyrics,
+      style_prompt: body.stylePrompt,
+      exclude_styles: body.excludeStyles,
+      genre: body.genre || null,
+      mood: body.mood || null,
+      source: body.source,
+      edit_ratio: body.editRatio,
+      created_at: createdAt,
+    });
     const { data, error } = await db
       .from(TABLE)
       .insert({
-        user_id: (session as NonNullable<typeof session>).user.id,
+        id,
+        user_id: userId,
         title: body.title,
         lyrics: body.lyrics,
         style_prompt: body.stylePrompt,
@@ -137,6 +184,8 @@ export async function POST(req: Request) {
         mood: body.mood || null,
         source: body.source,
         edit_ratio: body.editRatio,
+        proof_hash: proofHash,
+        created_at: createdAt,
       })
       .select(NOTE_COLUMNS)
       .single();

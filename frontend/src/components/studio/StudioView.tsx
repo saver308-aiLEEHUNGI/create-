@@ -9,6 +9,7 @@ import { DropZone, ProcessingSteps, StepBar, StepHead, type StudioStep } from ".
 import { SampleDemos } from "./SampleDemos";
 import { SunoPromptHelper } from "./SunoPromptHelper";
 import { apiFetch, ApiClientError, errorMessage, putToSignedUrl } from "@/lib/client-api";
+import { collectSoundDirecting } from "@/lib/sound-directing";
 import { ensureWavFile, MAX_UPLOAD_BYTES } from "@/lib/audio-wav";
 import { studioEntitlement, planOf, FREE_BETA, isFreeBetaActive } from "@/lib/plans";
 import type { SurveyState } from "@/lib/survey";
@@ -259,8 +260,16 @@ export function StudioView() {
     return { key: init.key, demo: init.demo };
   }
 
+  /** 곡 제목 — 올린 파일명(확장자 제거). 스튜디오 작업·사운드 디렉팅 이력의 곡명으로 기록된다. */
+  function sourceTitle(): string {
+    const f = mode === "simple" ? simpleFile : mode === "quick_pro" ? vocalFile ?? instFile : masterFile;
+    const base = f ? f.name.replace(/\.[^.]+$/, "") : "";
+    return (base || `${genre} 마스터링`).slice(0, 120);
+  }
+
   function buildRequest(keys: { master?: UploadResult; vocal?: UploadResult; instrumental?: UploadResult; reference?: UploadResult }): StudioRequest {
     const base = defaultStudioRequest(mode);
+    const title = sourceTitle();
     const reference = keys.reference ? { key: keys.reference.key } : undefined;
     const match = reference && matchStrength > 0 ? { reference, matchStrength: matchStrength / 100 } : {};
     const eqBands = DEFAULT_EQ_BANDS.map((b) => ({
@@ -275,6 +284,7 @@ export function StudioView() {
       return {
         ...base,
         mode,
+        title,
         genre: genre as StudioRequest["genre"],
         keyShift,
         outputMode,
@@ -300,6 +310,7 @@ export function StudioView() {
       return {
         ...base,
         mode,
+        title,
         genre: genre as StudioRequest["genre"],
         keyShift,
         outputMode,
@@ -317,6 +328,7 @@ export function StudioView() {
     return {
       ...base,
       mode,
+      title,
       genre: genre as StudioRequest["genre"],
       keyShift,
       outputMode,
@@ -419,6 +431,8 @@ export function StudioView() {
   const hasSource = mode === "simple" ? !!simpleFile : mode === "quick_pro" ? !!(vocalFile && instFile) : !!masterFile;
   const currentStep: StudioStep = job ? 3 : hasSource ? 2 : 1;
   const betaActive = isFreeBetaActive();
+  // 🎛️ 지금 설정으로 기록될 사운드 디렉팅(인간 기여) 미리보기 — 서버와 같은 함수 사용
+  const directingPreview = collectSoundDirecting(buildRequest({}), "kaim_studio");
 
   const report = (job?.report ?? null) as
     | {
@@ -871,6 +885,20 @@ export function StudioView() {
           {error ? <Alert tone="error">{error}</Alert> : null}
           {notice ? <Alert tone="info">{notice}</Alert> : null}
 
+          {/* 🎛️ 사운드 디렉팅(인간 기여) 미리보기 — 시작 시 내 방 이력에 자동 기록 */}
+          <div className="step-box flex flex-col gap-1 text-[0.74rem]" data-mix="studio-preview">
+            <b>🎛️ 사운드 디렉팅 기록 미리보기</b>
+            <p className="leading-relaxed">
+              <span className={`tag ${directingPreview.manualCount > 0 ? "tag-sel" : ""}`} data-mix="studio-badge">
+                {directingPreview.manualCount > 0 ? `✍️ 직접 디렉팅 ${directingPreview.manualCount}항목` : "원클릭 자동 마스터링"}
+              </span>{" "}
+              <span data-mix="studio-summary">{directingPreview.summary}</span>
+            </p>
+            <span className="text-muted">
+              마스터링을 시작하면 이 조절 내역이 <b className="text-ink">내 방 → 🎛️ 내 믹싱·마스터링(사운드 디렉팅) 이력</b>에 자동 기록됩니다.
+            </span>
+          </div>
+
           {busy && uploadPct > 0 ? (
             <div className="flex flex-col gap-1">
               <span className="text-[0.72rem] text-muted">파일 올리는 중… {uploadPct}%</span>
@@ -971,6 +999,20 @@ export function StudioView() {
                     </div>
                   </div>
                 ) : null}
+              </div>
+
+              {/* 🎛️ 이번 작업의 사운드 디렉팅 기록 */}
+              <div className="step-box mt-3 text-[0.74rem]" data-mix="studio-recorded">
+                <b>🎛️ 사운드 디렉팅 기록</b>
+                <div className="mt-1">
+                  <span className={`tag ${directingPreview.manualCount > 0 ? "tag-sel" : ""}`}>
+                    {directingPreview.manualCount > 0 ? `✍️ 직접 디렉팅 ${directingPreview.manualCount}항목` : "원클릭 자동 마스터링"}
+                  </span>{" "}
+                  <span>{directingPreview.summary}</span>
+                </div>
+                <p className="mt-1 text-[0.7rem] leading-relaxed text-muted">
+                  이 기록은 <b className="text-ink">내 방 → 🎛️ 내 믹싱·마스터링(사운드 디렉팅) 이력</b>에서 상세 조절 내역과 🔐 증빙 해시로 확인할 수 있습니다.
+                </p>
               </div>
 
               {/* A/B 플레이어 */}
