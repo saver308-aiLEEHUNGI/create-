@@ -63,21 +63,20 @@ function mapNote(row: NoteRow): LyricsNote {
     mood: row.mood,
     source: row.source === "ai" ? "ai" : "template",
     editRatio,
-    proofHash:
-      row.proof_hash ??
-      lyricsNoteProofHash({
-        id: row.id,
-        user_id: row.user_id,
-        title: row.title,
-        lyrics: row.lyrics ?? "",
-        style_prompt: row.style_prompt ?? "",
-        exclude_styles: row.exclude_styles ?? "",
-        genre: row.genre,
-        mood: row.mood,
-        source: row.source === "ai" ? "ai" : "template",
-        edit_ratio: editRatio,
-        created_at: row.created_at,
-      }),
+    // 항상 현재 저장 내용으로 해시를 다시 계산한다 — 내용이 바뀌면 해시도 바뀌어 위변조를 드러낸다.
+    proofHash: lyricsNoteProofHash({
+      id: row.id,
+      user_id: row.user_id,
+      title: row.title,
+      lyrics: row.lyrics ?? "",
+      style_prompt: row.style_prompt ?? "",
+      exclude_styles: row.exclude_styles ?? "",
+      genre: row.genre,
+      mood: row.mood,
+      source: row.source === "ai" ? "ai" : "template",
+      edit_ratio: editRatio,
+      created_at: row.created_at,
+    }),
     createdAt: row.created_at,
   };
 }

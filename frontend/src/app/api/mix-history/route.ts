@@ -120,18 +120,17 @@ function mapRun(row: RunRow): MixHistoryRun {
     row.contrib_summary ??
     (typeof detail.summary === "string" ? detail.summary : summarizeFallback(detail, manualCount));
   const bypass = Boolean(detail.bypass);
-  const proofHash =
-    row.proof_hash ??
-    mixRunProofHash({
-      id: row.id,
-      user_id: row.user_id,
-      created_at: row.created_at,
-      month: row.month,
-      track_title: row.track_title,
-      manual_count: manualCount,
-      contrib_summary: summary,
-      contrib_detail: detail,
-    });
+  // 항상 현재 저장 내용으로 해시를 다시 계산한다 — 내용이 바뀌면 해시도 바뀌어 위변조를 드러낸다.
+  const proofHash = mixRunProofHash({
+    id: row.id,
+    user_id: row.user_id,
+    created_at: row.created_at,
+    month: row.month,
+    track_title: row.track_title,
+    manual_count: manualCount,
+    contrib_summary: summary,
+    contrib_detail: detail,
+  });
   return {
     id: row.id,
     createdAt: row.created_at,
