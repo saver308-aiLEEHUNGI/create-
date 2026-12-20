@@ -13,6 +13,7 @@ import {
   CS_FAQ,
   CS_STATUS_LABEL,
   csFmtDate,
+  csReplyBody,
   csReplyHeading,
   csReplyAuthor,
   type CsCategory,
@@ -257,7 +258,7 @@ export function CsView() {
                     <div className="text-[0.72rem] font-extrabold text-primary">
                       {csReplyHeading(t.admin_reply, t.replied_at)}
                     </div>
-                    <p className="mt-1 whitespace-pre-wrap text-[0.8rem] leading-relaxed">{t.admin_reply}</p>
+                    <p className="mt-1 whitespace-pre-wrap text-[0.8rem] leading-relaxed">{csReplyBody(t.admin_reply)}</p>
                     {csReplyAuthor(t.admin_reply) === "ai_ack" ? (
                       <div className="mt-1 text-[0.7rem] font-semibold text-muted">운영자가 확인한 뒤 추가 답변을 드립니다.</div>
                     ) : null}

@@ -82,6 +82,15 @@ export function csReplyHeading(reply: string | null | undefined, repliedAt: stri
   return `💬 관리자 답변 · ${date}`;
 }
 
+/** 화면에는 접두어를 머리글로 따로 보여 주므로 본문에서 AI 접두어 줄을 벗겨낸다. (DB의 admin_reply 값은 그대로) */
+export function csReplyBody(reply: string | null | undefined): string {
+  const text = reply ?? "";
+  for (const p of [CS_AI_PREFIX_ANSWER, CS_AI_PREFIX_ACK]) {
+    if (text.startsWith(p)) return text.slice(p.length).replace(/^\s+/, "");
+  }
+  return text;
+}
+
 export const CS_FAQ: { q: string; a: string }[] = [
   {
     q: "무료 오픈 베타 기간과 곡 수 한도는 얼마나 되나요?",
