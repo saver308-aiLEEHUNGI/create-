@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
 import { Alert, Card, SectionTitle, Spinner } from "@/components/ui";
 import { apiFetch, errorMessage } from "@/lib/client-api";
@@ -46,21 +46,24 @@ export function CsView() {
   const [submitting, setSubmitting] = useState(false);
   const [formMsg, setFormMsg] = useState<string | null>(null);
   const [formErr, setFormErr] = useState<string | null>(null);
+  /** 목록 조회 순서 번호 — 접수 직후 이전 조회 응답이 새 AI 답변 티켓을 덮어쓰지 않도록 한다. */
+  const loadSeq = useRef(0);
 
   const load = useCallback(async () => {
     if (!user) {
       setTickets([]);
       return;
     }
+    const seq = ++loadSeq.current;
     setLoading(true);
     setLoadError(null);
     try {
       const res = await apiFetch<CsListResponse>("/api/cs");
-      setTickets(res.tickets ?? []);
+      if (seq === loadSeq.current) setTickets(res.tickets ?? []);
     } catch (err) {
-      setLoadError(errorMessage(err));
+      if (seq === loadSeq.current) setLoadError(errorMessage(err));
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, [user]);
 
@@ -98,6 +101,8 @@ export function CsView() {
       const created = res?.ticket;
       if (created?.id) {
         // AI 답변이 이미 포함된 티켓을 즉시 목록에 반영한다 (새로고침 없이 바로 표시).
+        // 이전에 떠 있던 목록 조회 응답(접수 직후의 미답변 스냅샷)이 덮어쓰지 못하게 순서를 올려 둔다.
+        loadSeq.current += 1;
         setTickets((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
       }
       const reply = created?.admin_reply ?? "";
