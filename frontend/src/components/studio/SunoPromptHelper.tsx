@@ -375,31 +375,48 @@ const TEMPO_EN: Record<TempoId, string> = {
   fast: "fast, driving tempo",
 };
 
-const CLEAN_STYLE = "clean balanced mix, controlled dynamics, smooth top end, mastering-friendly headroom";
-const CLEAN_STYLE_VOCAL = "clear vocal presence";
-const CLEAN_EXCLUDE = ["clipping", "distorted mix", "muddy low-end", "harsh sibilance", "excessive reverb", "over-compressed"];
+const CLEAN_STYLE =
+  "dry close-mic vocal, crisp vocal separation, balanced low-end, clean balanced mix, controlled dynamics, mastering-friendly headroom";
+const CLEAN_STYLE_INSTRUMENTAL = "clean balanced mix, balanced low-end, controlled dynamics, mastering-friendly headroom";
+/** Suno v6 실전 가이드의 실질 유효 Exclude 태그 (5~7개) */
+const CLEAN_EXCLUDE = ["muddy mix", "clipping", "distorted mix", "excessive reverb", "auto-tune", "fade out"];
 /** 로파이·칠합은 따뜻한 질감을 살려야 하므로 ‘lo-fi noise’를 빼고 거친 클리핑·왜곡 저역·거슬리는 고역 히스를 피한다 */
-const LOFI_CLEAN_STYLE = "clean master-ready mix with warm analog tape saturation, controlled dynamics, mastering-friendly headroom";
+const LOFI_CLEAN_STYLE =
+  "warm analog tape saturation, dry close-mic vocal, crisp vocal separation, balanced low-end, clean master-ready mix, mastering-friendly headroom";
 
-function buildPrompt(genre: GenreDef, mood: Option<MoodId>, vocal: Option<VocalId>, tempo: TempoId, cleanMix: boolean) {
+function buildPrompt(
+  genre: GenreDef,
+  mood: Option<MoodId>,
+  vocal: Option<VocalId>,
+  tempo: TempoId,
+  cleanMix: boolean,
+  lang: "ko" | "en",
+) {
   const bpm = genre.bpm[tempo];
-  const styleParts = [
-    genre.style,
-    mood.en,
-    vocal.en,
-    `${TEMPO_EN[tempo]} (~${bpm} BPM)`,
-  ];
+  const isInstrumental = vocal.id === "instrumental";
   const isLofi = genre.id === "lofi";
+  const [genreHead, ...genreRest] = genre.style.split(",").map((s) => s.trim());
+  const moodPhrases = mood.en
+    .split(",")
+    .slice(0, 3)
+    .map((s) => s.trim());
+
+  /* Suno v6 황금 순서: 언어 → 장르 → BPM → 보컬(성별·질감) → 핵심 악기 3~4 → 분위기·믹스 */
+  const styleParts: string[] = [];
+  if (!isInstrumental) styleParts.push(lang === "en" ? "sung in English" : "sung in Korean");
+  styleParts.push(genreHead, `~${bpm} BPM`);
+  styleParts.push(isInstrumental ? vocal.en : `${vocal.en}, front-and-center vocal, clear diction, close-mic`);
+  styleParts.push(...genreRest.slice(0, 4));
+  styleParts.push(...moodPhrases);
+  if (tempo !== "genre") styleParts.push(TEMPO_EN[tempo]);
   if (cleanMix) {
-    const cleanBase = isLofi ? LOFI_CLEAN_STYLE : CLEAN_STYLE;
-    styleParts.push(vocal.id === "instrumental" ? cleanBase : `${cleanBase}, ${CLEAN_STYLE_VOCAL}`);
+    styleParts.push(isInstrumental ? CLEAN_STYLE_INSTRUMENTAL : isLofi ? LOFI_CLEAN_STYLE : CLEAN_STYLE);
   }
   const stylePrompt = styleParts.join(", ");
 
   const excludeList = [genre.exclude, "off-key vocals", "out of tune"];
   if (vocal.exclude) excludeList.push(vocal.exclude);
-  /* 로파이·칠합의 Exclude 에는 ‘lo-fi noise’를 넣지 않는다 (따뜻한 질감 유지) */
-  if (cleanMix && !isLofi) excludeList.push(...CLEAN_EXCLUDE);
+  if (cleanMix) excludeList.push(...CLEAN_EXCLUDE);
   // 중복 태그 제거
   const seen = new Set<string>();
   const excludePrompt = excludeList
@@ -456,6 +473,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const [lang, setLang] = useState<LyricLang>("ko");
   const [draft, setDraft] = useState<{ story: string; seed: number } | null>(null);
   const [storyHint, setStoryHint] = useState<string | null>(null);
+  const [edited, setEdited] = useState<{ key: string; text: string } | null>(null);
   const [copied, setCopied] = useState<CopyKey | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -469,27 +487,37 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const mood = MOODS.find((m) => m.id === moodId) ?? MOODS[0];
   const vocal = VOCALS.find((v) => v.id === vocalId) ?? VOCALS[0];
 
-  const result = useMemo(() => buildPrompt(genre, mood, vocal, tempo, cleanMix), [genre, mood, vocal, tempo, cleanMix]);
+  const result = useMemo(
+    () => buildPrompt(genre, mood, vocal, tempo, cleanMix, lang),
+    [genre, mood, vocal, tempo, cleanMix, lang],
+  );
 
   const lyricResult = useMemo(() => {
     if (!draft) return null;
     return buildLyricResult({ story: draft.story, lang, genre, mood, vocalId: vocal.id, seed: draft.seed });
   }, [draft, lang, genre, mood, vocal.id]);
 
+  /* 편집용 가사 textarea 값 — 새로 생성(예시 칩·다시 쓰기·언어/장르/분위기 변경)되면새 가사로 다시 채운다 */
+  const lyricKey = lyricResult
+    ? `${draft?.story ?? ""}|${draft?.seed ?? 0}|${lang}|${genre.id}|${mood.id}|${vocal.id}`
+    : "";
+  const editedLyrics = lyricResult ? (edited && edited.key === lyricKey ? edited.text : lyricResult.fullText) : "";
+
   const styleSummaryEn = useMemo(() => {
-    const g = genre.style
-      .split(",")
-      .slice(0, 2)
-      .map((s) => s.trim())
-      .join(", ");
+    const parts = genre.style.split(",").map((s) => s.trim());
+    const head = parts[0];
+    const rest = parts.slice(1, 3).join(", ");
     const m = mood.en
       .split(",")
       .slice(0, 2)
       .map((s) => s.trim())
       .join(", ");
-    const v = vocal.en.split(",")[0].trim();
-    return `${g}, ${m}, ${v}, ${TEMPO_EN[tempo]} (~${result.bpm} BPM)`;
-  }, [genre, mood, vocal, tempo, result.bpm]);
+    const isInstrumental = vocal.id === "instrumental";
+    const v = isInstrumental ? vocal.en : `${vocal.en.split(",")[0].trim()}, front-and-center vocal, clear diction, close-mic`;
+    const langTag = isInstrumental ? "" : lang === "en" ? "sung in English, " : "sung in Korean, ";
+    const tempoPart = tempo !== "genre" ? `, ${TEMPO_EN[tempo]}` : "";
+    return `${langTag}${head}, ~${result.bpm} BPM, ${v}, ${rest}, ${m}${tempoPart}`;
+  }, [genre, mood, vocal, tempo, result.bpm, lang]);
 
   const storyLabel = draft
     ? lyricResult && lyricResult.matchedPreset
@@ -787,12 +815,18 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                     {lyricResult.themeEmoji} {lyricResult.matchedPreset ? lyricResult.themeLabel : "자유 줄거리"}
                   </span>
                   <span className="sph-badge">{lyricResult.lang === "ko" ? "한국어" : "English"}</span>
-                  {lyricResult.isInstrumental ? <span className="sph-badge">연주곡 구조 가이드</span> : null}
+                  {lyricResult.isInstrumental ? (
+                    <span className="sph-badge">연주곡 구조 가이드</span>
+                  ) : (
+                    <span className="sph-count" data-sph="lyrics-count">
+                      글자 수 {editedLyrics.length} / 3000
+                    </span>
+                  )}
                 </div>
                 <div className="sph-outhint">
                   {lyricResult.isInstrumental
                     ? "연주곡 모드에서는 가사 대신 연주곡 구조 가이드를 보여줘요"
-                    : "Suno ‘Lyrics’ 칸에 그대로 붙여넣으세요"}
+                    : "Suno ‘Lyrics’ 칸에 붙여넣으세요 · 아래 칸에서 단어·문장을 바로 고쳐도 돼요"}
                 </div>
               </div>
               <div className="sph-lyric-btns">
@@ -805,7 +839,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                   type="button"
                   className={`sph-copy ${copied === "lyrics" ? "copied" : ""}`}
                   data-sph="copy-lyrics"
-                  onClick={() => void handleCopy("lyrics", lyricResult.fullText)}
+                  onClick={() => void handleCopy("lyrics", lyricResult.isInstrumental ? lyricResult.fullText : editedLyrics)}
                   aria-label={lyricResult.isInstrumental ? "연주곡 가이드 전체 복사" : "가사 전체 복사"}
                 >
                   {copied === "lyrics" ? "✅ 복사됨!" : lyricResult.isInstrumental ? "📋 가이드 전체 복사" : "📋 가사 전체 복사"}
@@ -860,9 +894,14 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                   ))}
                 </ul>
               ) : (
-                <div className="sph-lyric-text" data-sph="lyrics-text">
-                  {lyricResult.fullText}
-                </div>
+                <textarea
+                  className="sph-lyric-editor"
+                  data-sph="lyrics-text"
+                  aria-label="생성된 시적 가사 (편집 가능)"
+                  value={editedLyrics}
+                  spellCheck={false}
+                  onChange={(event) => setEdited({ key: lyricKey, text: event.target.value })}
+                />
               )}
             </div>
           </div>
@@ -875,7 +914,19 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
           <section key={o.key} className="sph-outbox" data-sph={`out-${o.key}`}>
             <div className="sph-outhead">
               <div className="min-w-0">
-                <div className="sph-outtitle">{o.title}</div>
+                <div className="sph-outtitle">
+                  {o.title}
+                  {o.key === "style" ? (
+                    <span
+                      className={`sph-count ${
+                        result.stylePrompt.length >= 250 && result.stylePrompt.length <= 450 ? "ok" : "over"
+                      }`}
+                      data-sph="style-count"
+                    >
+                      글자 수 {result.stylePrompt.length} / 1000 (권장 250~450자)
+                    </span>
+                  ) : null}
+                </div>
                 <div className="sph-outhint">{o.hint}</div>
               </div>
               <button

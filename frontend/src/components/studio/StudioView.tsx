@@ -473,8 +473,11 @@ export function StudioView() {
         <div className="suno-promo-row">
           <div>
             <span className="suno-promo-badge">✍️ NEW · 무료</span>
-            <h3>고퀄리티 시적 가사 · 장르별 Suno 프롬프트 무료 생성</h3>
-            <p>주제·줄거리를 고르면 13종 장르의 Suno 스타일 프롬프트와 시적 은유가 담긴 완편 가사를 바로 만들어 드려요.</p>
+            <h3>Suno 한국어 발음·보컬 명료도 최적화 · 고퀄리티 시적 가사 &amp; 프롬프트 무료 생성</h3>
+            <p>
+              주제·줄거리를 고르면 13종 장르 스타일 프롬프트를 v6 황금 순서(<b>sung in Korean</b> → 장르 → BPM → 보컬 → 악기 → 믹스)로 조립하고,
+              시적 완편 가사까지 바로 만들어 드려요.
+            </p>
           </div>
           <button type="button" className="suno-promo-cta" data-sph="studio-promo-cta" onClick={openPromptHelper}>
             ✍️ Suno 도우미 열기 ›
@@ -535,7 +538,7 @@ export function StudioView() {
         >
           <span className="min-w-0">
             <b>🎹 Suno 프롬프트 도우미</b>
-            <small>장르별 히트 프롬프트(13종) + 주제·줄거리로 만드는 시적 완편 가사</small>
+            <small>Suno v6 황금 순서 프롬프트(13종) + 주제·줄거리로 만드는 시적 완편 가사</small>
           </span>
           <span className="sph-toggle-cta">{promptOpen ? "접기 ▲" : "열기 ▼"}</span>
         </button>

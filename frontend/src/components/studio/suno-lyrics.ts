@@ -88,9 +88,9 @@ export const LYRIC_THEMES: LyricThemeDef[] = [
           "끝내 말하지 못했어",
         ],
         [
-          "가로등 아래 물든 보랏빛 그림자",
+          "가로등 아래 보랏빛 그림자",
           "우리는 서로를 보지 못한 채",
-          "네 우산 끝에 맺힌 작은 빗방울",
+          "우산 끝에 반짝이는 물방울",
           "이별보다 먼저 떨어졌어",
         ],
       ],
@@ -102,7 +102,7 @@ export const LYRIC_THEMES: LyricThemeDef[] = [
       chorus: [
         [
           "비 오는 밤 우리 이별했지",
-          "말하지 못한 말 빗방울처럼",
+          "삼키던 말이 비가 되어",
           "흘러 흘러 바다에 닿으면",
           "이 마음도 잠잠해질까",
         ],
@@ -412,13 +412,13 @@ export const LYRIC_THEMES: LyricThemeDef[] = [
       verse2: [
         [
           "어른이라는 말이 무서워도",
-          "첫걸음만이 가장 어려운 걸 알아",
+          "첫걸음이 가장 어려운 걸 알아",
           "땀 흘려 밟은 이 거친 길이",
           "꽃길이 되어 돌아올 거야",
         ],
         [
           "스무 살의 밤은 짧고 별은 많아",
-          "가방 속엔 꿈만 가득 차 있어",
+          "가방 속에 꿈을 가득 채워",
           "희미한 불빛 하나 믿으며",
           "우리는 어제와 작별했어",
         ],
@@ -562,7 +562,7 @@ export const LYRIC_THEMES: LyricThemeDef[] = [
           "고무신 끌고 걷던 흙길 위에",
           "어머니의 매서운 꾸중도 사랑",
           "그때는 몰랐지 그 고마움을",
-          "이제야 알 것 같아",
+          "이제야 조금 알 것 같아",
         ],
         [
           "보따리 같던 어머니의 마음",
@@ -694,13 +694,13 @@ export const LYRIC_THEMES: LyricThemeDef[] = [
       chorus: [
         [
           "너를 보면 가슴이 콩닥콩닥",
-          "첫사랑이라는 걸 알 것 같아",
-          "알록달록 물든 내 하루가",
+          "첫사랑을 알게 된 거야",
+          "오색빛으로 물든 하루가",
           "벚꽃처럼 피어나고 있어",
         ],
         [
           "좋아해라는 세 글자가",
-          "입에서 뱅글뱅글 돌아가",
+          "자꾸만 입가를 맴돌아",
           "네 앞에만 서면 바보가 돼",
           "이게 바로 첫사랑이야",
         ],
@@ -713,7 +713,7 @@ export const LYRIC_THEMES: LyricThemeDef[] = [
           "고백할래 오늘 너에게",
         ],
         [
-          "함께 걷던 벚꽃길 아래",
+          "함께 걷던 꽃길 아래",
           "네 손을 잡고 싶었지",
           "용기 내어 내민 내 손을 잡으면",
           "우리의 봄이 시작돼",
@@ -825,11 +825,11 @@ export const LYRIC_THEMES: LyricThemeDef[] = [
           "새벽 세 시 한강 위 다리에",
           "잠들지 않은 별들처럼",
           "쌓였던 마음은 창밖으로",
-          "바람에 던져 버려",
+          "바람에 모두 던져 버려",
         ],
         [
           "도심을 벗어난 빈 차도 위",
-          "불빛들은 점점 멀어져 가",
+          "도시 불빛이 멀어져 가",
           "라디오에서 흐르는 선율에",
           "내 마음도 함께 흐르네",
         ],
@@ -842,7 +842,7 @@ export const LYRIC_THEMES: LyricThemeDef[] = [
       chorus: [
         [
           "새벽 도로 위를 달려",
-          "내 마음을 활짝 열어",
+          "내 마음을 환하게 열어",
           "끝이 없는 이 길 위에서",
           "나는 자유를 만났어",
         ],
@@ -864,7 +864,7 @@ export const LYRIC_THEMES: LyricThemeDef[] = [
           "한 모금 마신 찬 커피처럼",
           "내 가슴이 맑아져 와",
           "눈부신 새벽 노을 위로",
-          "새로운 길이 열려",
+          "새로운 길이 활짝 열려",
         ],
       ],
       bridge: [
@@ -998,15 +998,15 @@ export const LYRIC_THEMES: LyricThemeDef[] = [
           "작은 등불처럼 밤을 지나",
           "별이 되어 나를 비춰 주니까",
           "내일이 다시 밝아 올 거야",
-          "기도하며 걸어가",
+          "기도하며 오늘도 걸어가",
         ],
       ],
       verse2: [
         [
           "가끔 길을 잃고 헤매어도",
           "눈을 감으면 들려오는",
-          "작은 속삭임이 말해",
-          "너의 계절은 여전히 반짝인다고",
+          "작은 목소리가 말해",
+          "너의 계절은 아직 반짝여",
         ],
         [
           "폭풍이 몰아쳐 쓰러져도",
@@ -1140,7 +1140,7 @@ const GENRE_ADLIB: Record<string, Record<LyricLang, string>> = {
   ballad: { ko: "(Ooh-ooh)", en: "(Ooh-ooh)" },
   rockballad: { ko: "(Whoa-oh-oh)", en: "(Whoa-oh-oh)" },
   indie: { ko: "(La-la-la)", en: "(La-la-la)" },
-  trot: { ko: "(얼씨구, 좋다!)", en: "(Hey-ya, hey-ya!)" },
+  trot: { ko: "(얼씨구 좋다, 신명난다!)", en: "(Hey-ya, hey-ya!)" },
   hiphop: { ko: "(Yeah, uh)", en: "(Yeah, uh)" },
   band: { ko: "(Whoa-oh-oh!)", en: "(Whoa-oh-oh!)" },
   citypop: { ko: "(Ooh-ooh, woah)", en: "(Ooh-ooh, woah)" },
@@ -1259,52 +1259,74 @@ function resolveTheme(story: string, moodId: LyricMoodId): { theme: LyricThemeDe
   return { theme: fallback, matched: false };
 }
 
-function weaveIntro(lines: string[], keywords: string[], lang: LyricLang, seed: number): string[] {
-  if (keywords.length === 0) return lines;
-  const kw = keywords[0];
+/* 자유 줄거리에서 뽑은 핵심 단어를 시적 구절 안에 녹인다 (한국어는 8~12음절 유지) */
+function customLineFor(keyword: string, lang: LyricLang, role: "intro" | "verse" | "chorus" | "outro", seed: number): string {
+  const kw = keyword;
+  const hangul = isHangulWord(kw);
   if (lang === "ko") {
-    const custom = pick(
+    if (role === "verse") {
+      return pick(
+        [
+          `${kw}처럼 번지는 마음`,
+          `‘${kw}’ 그 이름 품에 안고`,
+          `‘${kw}’ 곁에 머문 긴 이 밤`,
+          `오늘도 ${kw} 닮은 노래`,
+        ],
+        seed,
+      );
+    }
+    if (role === "chorus") {
+      return pick(
+        [
+          `${kw}처럼 밝아진 마음`,
+          `‘${kw}’ 그 이름 별이 되어`,
+          ...(kw.length <= 3 ? [`${kw}처럼 피어난 우리 사랑`] : []),
+          hangul ? `이 마음 ${kw}${josa(kw, "으로/로")} 물들어` : `이 마음 ‘${kw}’로 물들어`,
+        ],
+        seed,
+      );
+    }
+    if (role === "intro") {
+      return pick(
+        [
+          `${kw}처럼 번지는 마음`,
+          `‘${kw}’ 그 말을 안고 오늘도`,
+          `‘${kw}’ 그 기억 곁에 머물러`,
+        ],
+        seed,
+      );
+    }
+    return pick(
       [
-        `${kw}처럼 번지는 마음을 안고`,
-        `‘${kw}’ 그 말을 안고 오늘도 걸어`,
-        `‘${keywords[keywords.length - 1]}’ 그 기억 곁에서`,
+        `‘${kw}’ 그 이름 안고 살게`,
+        `‘${kw}’처럼 빛나는 내일로`,
+        hangul && kw.length <= 3 ? `${kw}${josa(kw, "을/를")} 품에 안고 걸어가` : `‘${kw}’ 그 꿈을 안고 걸어가`,
       ],
       seed,
     );
-    return [custom, ...lines];
   }
-  const custom = pick(
-    [
-      `Carrying ${kw} like a light through the night`,
-      `Holding the word "${kw}" close to my heart`,
-      `With ${keywords[keywords.length - 1]} on my mind`,
-    ],
+  if (role === "verse") {
+    return pick(
+      [`With ${kw} blooming in my heart`, `${kw} stays with me through the night`, `I carry ${kw} in every line`],
+      seed,
+    );
+  }
+  if (role === "chorus") {
+    return pick(
+      [`Like ${kw}, this heart keeps blooming`, `${kw} shines in every word I sing`, `With ${kw} in every beat of my heart`],
+      seed,
+    );
+  }
+  if (role === "intro") {
+    return pick(
+      [`Carrying ${kw} like a light through the night`, `Holding the word ${kw} close to my heart`, `With ${kw} on my mind`],
+      seed,
+    );
+  }
+  return pick(
+    [`I'll hold on to the name of ${kw}`, `With ${kw} in my heart, I keep walking`, `The thought of ${kw} leads me on`],
     seed,
   );
-  return [custom, ...lines];
-}
-
-function weaveOutro(lines: string[], keywords: string[], lang: LyricLang, seed: number): string[] {
-  if (keywords.length === 0) return [...lines];
-  const kw = keywords[0];
-  if (lang === "ko") {
-    const custom = isHangulWord(kw)
-      ? pick(
-          [
-            `‘${kw}’ 그 이름 하나로 버틸게`,
-            `${kw}${josa(kw, "을/를")} 품에 안고 걸어가`,
-            `${kw}${josa(kw, "이/가")} 남긴 온기를 안고`,
-          ],
-          seed + 1,
-        )
-      : pick([`‘${kw}’ 그 이름 하나로 버틸게`, `‘${kw}’ 그 기억을 안고 걸어가`, `‘${kw}’처럼 빛나는 내일로`], seed + 1);
-    return [...lines, custom];
-  }
-  const custom = pick(
-    [`I'll hold on to the name of ${kw}`, `With ${kw} in my heart, I keep walking`, `The thought of ${kw} leads me on`],
-    seed + 1,
-  );
-  return [...lines, custom];
 }
 
 function instrumentalTip(tag: string, theme: LyricThemeDef, mood: LyricMood, lang: LyricLang): string {
@@ -1381,31 +1403,40 @@ export function buildLyricResult(opts: {
   const bank = theme[lang];
   const variant = (pool: string[][], salt: number) => [...pick(pool, base + salt)];
 
-  const introBase = variant(bank.intro, 0);
-  const verse1 = variant(bank.verse1, 1);
+  let intro = variant(bank.intro, 0);
+  let verse1 = variant(bank.verse1, 1);
   const preBase = pick(bank.pre, base + 2);
   const moodLine = pick(MOOD_POETIC[mood.id][lang], base + 1);
   const pre = preBase.length > 1 ? [preBase[0], moodLine, ...preBase.slice(1)] : [moodLine, ...preBase];
-  const chorus = variant(bank.chorus, 0);
+  let chorus = variant(bank.chorus, 0);
   const verse2 = variant(bank.verse2, 1);
   const bridge = variant(bank.bridge, 2);
   const finalExtra = variant(bank.finalExtra, 1);
   const adlib = GENRE_ADLIB[genre.id]?.[lang] ?? "";
+  let outro = variant(bank.outro, 0);
+
+  /* 자유 줄거리 핵심 단어를 Intro · Verse 1 · Chorus · Outro 시적 구절 안에 녹인다 */
+  if (customKeywords.length > 0) {
+    const verseKw = customKeywords[0];
+    const chorusKw = customKeywords[1] ?? customKeywords[0];
+    intro = [customLineFor(verseKw, lang, "intro", base), ...intro];
+    verse1 = [verse1[0], customLineFor(verseKw, lang, "verse", base + 1), ...verse1.slice(1)];
+    chorus = [chorus[0], customLineFor(chorusKw, lang, "chorus", base + 2), ...chorus.slice(1)];
+    outro = [...outro, customLineFor(verseKw, lang, "outro", base + 1)];
+  }
+
   const finalChorus = [...chorus, ...finalExtra, ...(adlib ? [adlib] : [])];
-  const outroBase = variant(bank.outro, 0);
 
-  const intro = customKeywords.length ? weaveIntro(introBase, customKeywords, lang, base) : introBase;
-  const outro = customKeywords.length ? weaveOutro(outroBase, customKeywords, lang, base) : outroBase;
-
+  /* Suno v6 검증 콜론 연출 태그 반영 */
   const sections: LyricSection[] = [
-    { tag: "[Intro]", lines: intro },
-    { tag: "[Verse 1]", lines: verse1 },
-    { tag: "[Pre-Chorus]", lines: pre },
-    { tag: "[Chorus]", lines: chorus },
-    { tag: "[Verse 2]", lines: verse2 },
-    { tag: "[Bridge]", lines: bridge },
-    { tag: "[Final Chorus]", lines: finalChorus },
-    { tag: "[Outro]", lines: outro },
+    { tag: "[Intro: soft instrumental build]", lines: intro },
+    { tag: "[Verse 1: intimate close-mic vocal]", lines: verse1 },
+    { tag: "[Pre-Chorus: rising tension]", lines: pre },
+    { tag: "[Chorus: layered harmonies, soaring vocal]", lines: chorus },
+    { tag: "[Verse 2: intimate close-mic vocal, added texture]", lines: verse2 },
+    { tag: "[Bridge: stripped down]", lines: bridge },
+    { tag: "[Final Chorus: full intensity]", lines: finalChorus },
+    { tag: "[Outro: clean ending]", lines: outro },
   ];
 
   const fullText = sections.map((s) => `${s.tag}\n${s.lines.join("\n")}`).join("\n\n");

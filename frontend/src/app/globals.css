@@ -1799,13 +1799,49 @@ a.hero-chip:hover {
 .sph-lyric-body {
   background: var(--surface);
 }
-.sph-lyric-text {
+.sph-lyric-text,
+.sph-lyric-editor {
+  width: 100%;
   white-space: pre-wrap;
   word-break: break-word;
+  font-family: inherit;
   font-size: 0.8rem;
   line-height: 1.8;
   letter-spacing: -0.005em;
   color: var(--text);
+}
+.sph-lyric-editor {
+  display: block;
+  min-height: 360px;
+  resize: vertical;
+  border: 0;
+  background: transparent;
+}
+.sph-lyric-editor:focus {
+  outline: none;
+}
+.sph-count {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  padding: 1px 8px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.sph-count.ok {
+  border-color: color-mix(in srgb, var(--green) 45%, transparent);
+  background: color-mix(in srgb, var(--green) 10%, var(--surface));
+  color: var(--green);
+}
+.sph-count.over {
+  border-color: color-mix(in srgb, var(--gold) 45%, transparent);
+  background: color-mix(in srgb, var(--gold) 10%, var(--surface));
+  color: var(--gold);
 }
 .sph-instrumental-list {
   gap: 8px;
