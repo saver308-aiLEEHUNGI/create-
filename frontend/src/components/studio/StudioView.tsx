@@ -7,6 +7,7 @@ import { Alert, Card, Meter, SectionTitle, SliderRow, Tag } from "@/components/u
 import { FilePick, MasterPanel, QuickPanel, type QuickMutes } from "./ProPanels";
 import { DropZone, ProcessingSteps, StepBar, StepHead, type StudioStep } from "./StudioParts";
 import { SampleDemos } from "./SampleDemos";
+import { SunoPromptHelper } from "./SunoPromptHelper";
 import { apiFetch, ApiClientError, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { ensureWavFile, MAX_UPLOAD_BYTES } from "@/lib/audio-wav";
 import { studioEntitlement, planOf, FREE_BETA, isFreeBetaActive } from "@/lib/plans";
@@ -72,6 +73,7 @@ export function StudioView() {
   const { user, demo, openLogin } = useSession();
 
   const [tab, setTab] = useState<"simple" | "pro">("simple");
+  const [promptOpen, setPromptOpen] = useState(false);
   const [proTier, setProTier] = useState<ProTier>("quick");
   const mode: StudioMode = tab === "simple" ? "simple" : proTier === "quick" ? "quick_pro" : "master_pro";
 
@@ -486,7 +488,26 @@ export function StudioView() {
           </button>
         </div>
         <p className="mt-2 text-[0.74rem] leading-relaxed text-muted">{modeNote}</p>
+        <button
+          type="button"
+          className={`sph-toggle mt-3 ${promptOpen ? "on" : ""}`}
+          aria-expanded={promptOpen}
+          aria-controls="suno-prompt-helper"
+          data-sph="toggle"
+          onClick={() => setPromptOpen((v) => !v)}
+        >
+          <span className="min-w-0">
+            <b>🎹 Suno 프롬프트 도우미</b>
+            <small>장르별 히트 프롬프트(13종)에 분위기·보컬·템포를 얹어 1초 복사</small>
+          </span>
+          <span className="sph-toggle-cta">{promptOpen ? "접기 ▲" : "열기 ▼"}</span>
+        </button>
       </Card>
+
+      {/* ============ 🎹 Suno 프롬프트 도우미 (접이식 패널) ============ */}
+      {promptOpen ? (
+        <SunoPromptHelper onGoStep1={() => step1Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" })} />
+      ) : null}
 
       {/* ============ BEFORE / AFTER 샘플 듣기 (1단계 상단) ============ */}
       <SampleDemos />

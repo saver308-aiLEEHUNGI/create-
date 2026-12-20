@@ -1,0 +1,693 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Card, SectionTitle } from "@/components/ui";
+
+/* ================================================================== */
+/*  🎹 Suno 프롬프트 도우미                                             */
+/*  장르별 히트형 표준 프롬프트(뼈대) 위에 가사에 맞는 분위기·보컬·      */
+/*  템포를 얹어 Suno용 Style / Exclude / 가사 구조 템플릿을 즉시 조합    */
+/* ================================================================== */
+
+type MoodId = "heartbreak" | "love" | "hope" | "party" | "dreamy" | "epic";
+type VocalId = "female" | "male" | "duet" | "power" | "husky" | "clear" | "instrumental";
+type TempoId = "genre" | "slow" | "mid" | "fast";
+
+interface Option<T extends string> {
+  id: T;
+  emoji: string;
+  label: string;
+  /** Suno Style Prompt 에 들어가는 영문 표현 */
+  en: string;
+  /** Exclude Styles 에 추가할 표현 (선택) */
+  exclude?: string;
+}
+
+interface GenreDef {
+  id: string;
+  emoji: string;
+  name: string;
+  /** 장르 뼈대 — Suno Style Prompt 앞부분 (영문) */
+  style: string;
+  /** 장르별 피해야 할 태그 (영문) */
+  exclude: string;
+  defaultMood: MoodId;
+  defaultVocal: VocalId;
+  /** 권장(장르 시그니처) · 느리게 · 보통 · 빠르게 BPM */
+  bpm: Record<TempoId, number>;
+  sections: { tag: string; desc: string }[];
+}
+
+const GENRES: GenreDef[] = [
+  {
+    id: "kpop",
+    emoji: "🎤",
+    name: "K-POP · 댄스 팝",
+    style:
+      "K-pop dance pop, polished modern production, catchy synth hook, punchy electronic drums, groovy bassline, layered synths, tight rhythmic feel",
+    exclude: "rock guitar solo, country, folk, acoustic ballad, lo-fi noise, marching band",
+    defaultMood: "party",
+    defaultVocal: "female",
+    bpm: { genre: 118, slow: 92, mid: 106, fast: 128 },
+    sections: [
+      { tag: "[Intro]", desc: "짧은 신스·리듬 도입 (4~8마디)" },
+      { tag: "[Verse 1]", desc: "담백하게 시작하는 1절" },
+      { tag: "[Pre-Chorus]", desc: "빌드업 — 텐션과 음량 상승" },
+      { tag: "[Chorus]", desc: "중독성 있는 훅, 풀 에너지" },
+      { tag: "[Post-Chorus]", desc: "댄스 브레이크 훅 (악기·신스)" },
+      { tag: "[Verse 2]", desc: "2절 — 랩 또는 변주" },
+      { tag: "[Pre-Chorus]", desc: "두 번째 빌드업" },
+      { tag: "[Chorus]", desc: "후렴 반복" },
+      { tag: "[Bridge]", desc: "톤 다운 반전 구간" },
+      { tag: "[Final Chorus]", desc: "키업·화려한 마무리 후렴" },
+      { tag: "[Outro]", desc: "여운을 남기며 페이드아웃" },
+    ],
+  },
+  {
+    id: "ballad",
+    emoji: "🌙",
+    name: "감성 발라드 · K-발라드",
+    style:
+      "emotional Korean ballad, soft piano and warm strings, expressive melody, gentle acoustic guitar, cinematic swell, intimate verses, soaring chorus",
+    exclude: "heavy metal, aggressive rap, EDM drop, distorted guitars, screaming, marching drums",
+    defaultMood: "heartbreak",
+    defaultVocal: "female",
+    bpm: { genre: 72, slow: 60, mid: 84, fast: 100 },
+    sections: [
+      { tag: "[Intro]", desc: "피아노 솔로 도입" },
+      { tag: "[Verse 1]", desc: "조용하고 담담한 1절" },
+      { tag: "[Pre-Chorus]", desc: "감정이 차오르는 고조" },
+      { tag: "[Chorus]", desc: "터져 나오는 감정의 후렴" },
+      { tag: "[Verse 2]", desc: "한 단계 깊어진 2절" },
+      { tag: "[Pre-Chorus]", desc: "두 번째 고조" },
+      { tag: "[Chorus]", desc: "후렴 반복" },
+      { tag: "[Bridge]", desc: "클라이맥스 — 고음 절정" },
+      { tag: "[Final Chorus]", desc: "마지막 후렴, 감정 최고조" },
+      { tag: "[Outro]", desc: "피아노로 조용히 여운" },
+    ],
+  },
+  {
+    id: "rockballad",
+    emoji: "🎸",
+    name: "록 발라드",
+    style:
+      "rock ballad, tender piano and acoustic guitar intro, emotional verse, explosive chorus with crunchy distorted guitars, live drum kit, big anthemic wall of sound, cinematic rock production",
+    exclude: "EDM drop, hip-hop beat, trot, funk brass, country, lo-fi noise",
+    defaultMood: "heartbreak",
+    defaultVocal: "power",
+    bpm: { genre: 76, slow: 64, mid: 86, fast: 104 },
+    sections: [
+      { tag: "[Intro]", desc: "서정적인 피아노·어쿠스틱 기타 도입" },
+      { tag: "[Verse 1]", desc: "잔잔하고 애절한 1절" },
+      { tag: "[Pre-Chorus]", desc: "기타·드럼이 차오르는 빌드업" },
+      { tag: "[Chorus]", desc: "크런치 기타와 폭발적인 보컬의 후렴" },
+      { tag: "[Verse 2]", desc: "2절 — 감정이 깊어지게" },
+      { tag: "[Pre-Chorus]", desc: "두 번째 빌드업" },
+      { tag: "[Chorus]", desc: "후렴 반복" },
+      { tag: "[Bridge]", desc: "애절한 기타 솔로·감정의 반전" },
+      { tag: "[Final Chorus]", desc: "고음으로 부르는 마지막 후렴" },
+      { tag: "[Outro]", desc: "피아노로 조용히 여운" },
+    ],
+  },
+  {
+    id: "indie",
+    emoji: "🌿",
+    name: "인디 · 인디록",
+    style:
+      "Korean indie rock, clean jangly electric guitar with spacious reverb, driving live drums, melodic bassline, airy lo-fi indie atmosphere, youthful band energy",
+    exclude: "heavy metal, EDM drop, hip-hop beat, trot, orchestral fanfare, country",
+    defaultMood: "hope",
+    defaultVocal: "male",
+    bpm: { genre: 132, slow: 100, mid: 118, fast: 150 },
+    sections: [
+      { tag: "[Intro]", desc: "클린 일렉기타 리프 도입" },
+      { tag: "[Verse 1]", desc: "담백하고 개성 있는 1절" },
+      { tag: "[Pre-Chorus]", desc: "공간감이 커지는 빌드업" },
+      { tag: "[Chorus]", desc: "청량한 인디록 후렴" },
+      { tag: "[Verse 2]", desc: "2절" },
+      { tag: "[Pre-Chorus]", desc: "두 번째 빌드업" },
+      { tag: "[Chorus]", desc: "후렴 반복" },
+      { tag: "[Bridge]", desc: "기타 인터플레이·반전 구간" },
+      { tag: "[Final Chorus]", desc: "한층 커진 마지막 후렴" },
+      { tag: "[Outro]", desc: "잔향 속 여운으로 마무리" },
+    ],
+  },
+  {
+    id: "trot",
+    emoji: "🎺",
+    name: "정통 · 세미 트로트",
+    style:
+      "Korean trot, authentic trot rhythm, bouncy shuffle beat, accordion and brass section, bright guitar strumming, expressive singing, festive atmosphere",
+    exclude: "hip-hop beat, heavy metal, EDM drop, whisper vocals, lo-fi noise, grunge",
+    defaultMood: "party",
+    defaultVocal: "male",
+    bpm: { genre: 126, slow: 100, mid: 116, fast: 134 },
+    sections: [
+      { tag: "[Intro]", desc: "아코디언·브라스 리듬 도입" },
+      { tag: "[Verse 1]", desc: "흥겹게 시작하는 1절" },
+      { tag: "[Pre-Chorus]", desc: "꺾기 멘트, 분위기 전환" },
+      { tag: "[Chorus]", desc: "신나는 트로트 후렴" },
+      { tag: "[Verse 2]", desc: "2절 — 한결 신명나게" },
+      { tag: "[Pre-Chorus]", desc: "두 번째 꺾기" },
+      { tag: "[Chorus]", desc: "후렴 반복" },
+      { tag: "[Bridge]", desc: "아코디언 반주 간주" },
+      { tag: "[Final Chorus]", desc: "한 단계 올린 마지막 후렴" },
+      { tag: "[Outro]", desc: "반주와 함께 신명나게 마무리" },
+    ],
+  },
+  {
+    id: "hiphop",
+    emoji: "🎧",
+    name: "힙합 · R&B",
+    style:
+      "hip-hop R&B, smooth neo-soul groove, deep 808 bass, crisp hi-hats, warm electric piano, laid-back swing rhythm, melodic hook",
+    exclude: "country, folk, heavy metal, marching band, nursery rhyme, orchestral fanfare",
+    defaultMood: "dreamy",
+    defaultVocal: "male",
+    bpm: { genre: 90, slow: 72, mid: 96, fast: 110 },
+    sections: [
+      { tag: "[Intro]", desc: "베이스라인·리듬 도입" },
+      { tag: "[Verse 1]", desc: "플로우 중심의 1절" },
+      { tag: "[Pre-Chorus]", desc: "멜로디 훅으로 전환" },
+      { tag: "[Chorus]", desc: "중독성 있는 후렴" },
+      { tag: "[Verse 2]", desc: "2절 — 랩 변주" },
+      { tag: "[Pre-Chorus]", desc: "빌드업" },
+      { tag: "[Chorus]", desc: "후렴 반복" },
+      { tag: "[Bridge]", desc: "R&B 멜로디 브릿지" },
+      { tag: "[Outro]", desc: "여운을 남기는 아웃트로" },
+    ],
+  },
+  {
+    id: "band",
+    emoji: "🤘",
+    name: "밴드 · 모던 록",
+    style:
+      "modern rock band, driving electric guitar riffs, live drum kit, punchy bass, anthemic chorus, energetic live band sound, indie rock edge",
+    exclude: "trot, EDM drop, synth pop only, hip-hop beat, country, brass fanfare",
+    defaultMood: "hope",
+    defaultVocal: "male",
+    bpm: { genre: 140, slow: 104, mid: 124, fast: 156 },
+    sections: [
+      { tag: "[Intro]", desc: "일렉기타 리프 도입" },
+      { tag: "[Verse 1]", desc: "드럼·베이스 중심의 1절" },
+      { tag: "[Pre-Chorus]", desc: "텐션 상승" },
+      { tag: "[Chorus]", desc: "힘찬 밴드 후렴" },
+      { tag: "[Verse 2]", desc: "2절" },
+      { tag: "[Pre-Chorus]", desc: "빌드업" },
+      { tag: "[Chorus]", desc: "후렴 반복" },
+      { tag: "[Bridge]", desc: "기타 솔로·반전 구간" },
+      { tag: "[Final Chorus]", desc: "최고조의 마지막 후렴" },
+      { tag: "[Outro]", desc: "악기 여운으로 마무리" },
+    ],
+  },
+  {
+    id: "citypop",
+    emoji: "🌆",
+    name: "시티팝 · 신스웨이브",
+    style:
+      "city pop, synthwave, retro 80s synth funk, groovy slap bass, bright analog synth pads, dreamy Rhodes electric piano, gated reverb drum machine, neon night drive atmosphere, shimmering arpeggios",
+    exclude: "acoustic folk, country, heavy metal, marching band, accordion, distorted guitars",
+    defaultMood: "dreamy",
+    defaultVocal: "female",
+    bpm: { genre: 112, slow: 96, mid: 108, fast: 124 },
+    sections: [
+      { tag: "[Intro]", desc: "신스 아르페지오·드럼 머신 도입" },
+      { tag: "[Verse 1]", desc: "그루비한 1절" },
+      { tag: "[Pre-Chorus]", desc: "신스 패드가 차오르는 빌드업" },
+      { tag: "[Chorus]", desc: "반짝이는 시티팝 후렴" },
+      { tag: "[Verse 2]", desc: "2절" },
+      { tag: "[Pre-Chorus]", desc: "두 번째 빌드업" },
+      { tag: "[Chorus]", desc: "후렴 반복" },
+      { tag: "[Bridge]", desc: "신스 솔로·반전 구간" },
+      { tag: "[Final Chorus]", desc: "네온처럼 빛나는 마지막 후렴" },
+      { tag: "[Outro]", desc: "신스 여운으로 페이드아웃" },
+    ],
+  },
+  {
+    id: "edm",
+    emoji: "🔊",
+    name: "EDM · 하우스",
+    style:
+      "EDM house, four-on-the-floor kick drum, sidechain synth pads, uplifting piano stabs, energetic saw lead synth, snare roll build-up, euphoric festival drop, modern dance production",
+    exclude: "acoustic folk, country, heavy metal, marching band, accordion, distorted guitars",
+    defaultMood: "party",
+    defaultVocal: "female",
+    bpm: { genre: 126, slow: 112, mid: 122, fast: 132 },
+    sections: [
+      { tag: "[Intro]", desc: "킥·퍼커션 도입" },
+      { tag: "[Verse 1]", desc: "리듬 위의 1절" },
+      { tag: "[Pre-Chorus]", desc: "스네어 롤 빌드업" },
+      { tag: "[Chorus]", desc: "유포릭 드롭 후렴" },
+      { tag: "[Post-Chorus]", desc: "드롭 변주 (신스 훅)" },
+      { tag: "[Verse 2]", desc: "2절" },
+      { tag: "[Pre-Chorus]", desc: "두 번째 빌드업" },
+      { tag: "[Chorus]", desc: "드롭 반복" },
+      { tag: "[Bridge]", desc: "브레이크다운" },
+      { tag: "[Final Chorus]", desc: "최고조의 마지막 드롭" },
+      { tag: "[Outro]", desc: "킥 여운으로 마무리" },
+    ],
+  },
+  {
+    id: "folk",
+    emoji: "🪕",
+    name: "어쿠스틱 · 포크",
+    style:
+      "acoustic folk, warm acoustic guitar fingerpicking, soft mandolin and harmonica, gentle brush drums, organic intimate room sound, sing-along melody, cozy campfire warmth",
+    exclude: "EDM drop, heavy metal, hip-hop beat, distorted guitar, synth pop only, orchestral fanfare",
+    defaultMood: "hope",
+    defaultVocal: "male",
+    bpm: { genre: 88, slow: 72, mid: 96, fast: 112 },
+    sections: [
+      { tag: "[Intro]", desc: "어쿠스틱 기타 핑거피킹 도입" },
+      { tag: "[Verse 1]", desc: "담담하고 포근한 1절" },
+      { tag: "[Pre-Chorus]", desc: "하모니카·화음이 차오르는 고조" },
+      { tag: "[Chorus]", desc: "따뜻한 포크 후렴" },
+      { tag: "[Verse 2]", desc: "2절" },
+      { tag: "[Pre-Chorus]", desc: "두 번째 고조" },
+      { tag: "[Chorus]", desc: "후렴 반복" },
+      { tag: "[Bridge]", desc: "악기 인터루드·반전 구간" },
+      { tag: "[Final Chorus]", desc: "다 함께 부르는 마지막 후렴" },
+      { tag: "[Outro]", desc: "기타 여운으로 마무리" },
+    ],
+  },
+  {
+    id: "ccm",
+    emoji: "✝️",
+    name: "CCM · 워십",
+    style:
+      "worship CCM, uplifting praise and worship, warm piano and acoustic guitar, soft strings, building anthemic chorus, choir harmonies, sincere worshipful atmosphere, modern church band",
+    exclude: "heavy metal, EDM drop, hip-hop beat, aggressive rap, distorted guitar, dark ambient",
+    defaultMood: "hope",
+    defaultVocal: "female",
+    bpm: { genre: 74, slow: 64, mid: 82, fast: 100 },
+    sections: [
+      { tag: "[Intro]", desc: "피아노·어쿠스틱 기타 도입" },
+      { tag: "[Verse 1]", desc: "고백하듯 담담한 1절" },
+      { tag: "[Pre-Chorus]", desc: "마음이 열리는 고조" },
+      { tag: "[Chorus]", desc: "함께 부르는 워십 후렴" },
+      { tag: "[Verse 2]", desc: "2절" },
+      { tag: "[Pre-Chorus]", desc: "두 번째 고조" },
+      { tag: "[Chorus]", desc: "후렴 반복" },
+      { tag: "[Bridge]", desc: "감사·간구의 브릿지" },
+      { tag: "[Final Chorus]", desc: "합창으로 절정" },
+      { tag: "[Outro]", desc: "잔잔한 피아노로 마무리" },
+    ],
+  },
+  {
+    id: "jazzost",
+    emoji: "🎷",
+    name: "재즈 · 드라마 OST",
+    style:
+      "jazz, Korean drama OST, moody late-night jazz lounge, warm upright bass, brushed drums, lush grand piano, tenor saxophone solo, cinematic orchestral strings swell, nostalgic soundtrack atmosphere",
+    exclude: "EDM drop, heavy metal, hip-hop beat, trot, distorted guitar, lo-fi noise",
+    defaultMood: "dreamy",
+    defaultVocal: "husky",
+    bpm: { genre: 84, slow: 68, mid: 92, fast: 110 },
+    sections: [
+      { tag: "[Intro]", desc: "피아노·업라이트 베이스 도입" },
+      { tag: "[Verse 1]", desc: "나직하고 감성적인 1절" },
+      { tag: "[Pre-Chorus]", desc: "스트링이 차오르는 고조" },
+      { tag: "[Chorus]", desc: "드라마틱한 후렴" },
+      { tag: "[Verse 2]", desc: "2절" },
+      { tag: "[Pre-Chorus]", desc: "두 번째 고조" },
+      { tag: "[Chorus]", desc: "후렴 반복" },
+      { tag: "[Bridge]", desc: "색소폰 솔로·반전 구간" },
+      { tag: "[Final Chorus]", desc: "오케스트라와 함께 절정" },
+      { tag: "[Outro]", desc: "피아노 여운으로 마무리" },
+    ],
+  },
+  {
+    id: "lofi",
+    emoji: "☕",
+    name: "로파이 · 칠합",
+    style:
+      "lo-fi chillhop, warm rhodes electric piano, mellow boom-bap beat, cozy atmospheric pads, relaxed groove, soft vinyl crackle, mellow jazzy chords, laid-back dusty drums",
+    exclude: "harsh clipping, distorted bass, jarring high-frequency hiss, heavy metal, aggressive rap, EDM drop",
+    defaultMood: "dreamy",
+    defaultVocal: "instrumental",
+    bpm: { genre: 82, slow: 70, mid: 88, fast: 100 },
+    sections: [
+      { tag: "[Intro]", desc: "로즈 피아노·바이닐 도입" },
+      { tag: "[Verse 1]", desc: "나직하고 편안한 1절" },
+      { tag: "[Pre-Chorus]", desc: "패드가 감도는 부드러운 전환" },
+      { tag: "[Chorus]", desc: "포근한 후렴 훅" },
+      { tag: "[Verse 2]", desc: "2절" },
+      { tag: "[Pre-Chorus]", desc: "두 번째 전환" },
+      { tag: "[Chorus]", desc: "후렴 반복" },
+      { tag: "[Bridge]", desc: "재즈 코드 인터루드" },
+      { tag: "[Final Chorus]", desc: "한층 따뜻해진 마지막 후렴" },
+      { tag: "[Outro]", desc: "빗소리·바이닐 노이즈로 페이드아웃" },
+    ],
+  },
+];
+
+const MOODS: Option<MoodId>[] = [
+  { id: "heartbreak", emoji: "💔", label: "애절 · 이별", en: "heartfelt, sorrowful, aching emotional atmosphere, tender melancholic melody" },
+  { id: "love", emoji: "💕", label: "설렘 · 사랑", en: "romantic, fluttering, sweet and warm, affectionate melody" },
+  { id: "hope", emoji: "🌅", label: "희망 · 응원", en: "hopeful, uplifting, inspiring, encouraging bright feeling" },
+  { id: "party", emoji: "🎉", label: "신남 · 파티", en: "upbeat, joyful, festive party energy, feel-good groove" },
+  { id: "dreamy", emoji: "🌙", label: "몽환 · 밤", en: "dreamy, nocturnal, atmospheric, hazy and ethereal mood" },
+  { id: "epic", emoji: "🎬", label: "웅장 · 시네마틱", en: "epic, cinematic, grand and dramatic, orchestral scale" },
+];
+
+const VOCALS: Option<VocalId>[] = [
+  { id: "female", emoji: "👩", label: "여성", en: "female lead vocal, clear emotional delivery" },
+  { id: "male", emoji: "👨", label: "남성", en: "male lead vocal, warm expressive delivery" },
+  { id: "duet", emoji: "👫", label: "듀엣", en: "duet vocals, male and female harmony" },
+  { id: "power", emoji: "💥", label: "파워", en: "powerful belting vocal, strong emotional high notes" },
+  { id: "husky", emoji: "🔥", label: "허스키", en: "husky raspy soulful vocal, breathy texture" },
+  { id: "clear", emoji: "✨", label: "청아", en: "clear, crystalline, pure and airy vocal" },
+  { id: "instrumental", emoji: "🎹", label: "연주곡", en: "instrumental, no vocals", exclude: "vocals, singing, choir, spoken word" },
+];
+
+const TEMPO_LABEL: Record<TempoId, string> = {
+  genre: "장르 권장",
+  slow: "느리게",
+  mid: "보통",
+  fast: "빠르게",
+};
+
+const TEMPO_EN: Record<TempoId, string> = {
+  genre: "at the genre's signature tempo",
+  slow: "slow tempo, relaxed feel",
+  mid: "mid-tempo groove",
+  fast: "fast, driving tempo",
+};
+
+const CLEAN_STYLE = "clean balanced mix, controlled dynamics, smooth top end, mastering-friendly headroom";
+const CLEAN_STYLE_VOCAL = "clear vocal presence";
+const CLEAN_EXCLUDE = ["clipping", "distorted mix", "muddy low-end", "harsh sibilance", "excessive reverb", "over-compressed"];
+/** 로파이·칠합은 따뜻한 질감을 살려야 하므로 ‘lo-fi noise’를 빼고 거친 클리핑·왜곡 저역·거슬리는 고역 히스를 피한다 */
+const LOFI_CLEAN_STYLE = "clean master-ready mix with warm analog tape saturation, controlled dynamics, mastering-friendly headroom";
+
+function buildPrompt(genre: GenreDef, mood: Option<MoodId>, vocal: Option<VocalId>, tempo: TempoId, cleanMix: boolean) {
+  const bpm = genre.bpm[tempo];
+  const styleParts = [
+    genre.style,
+    mood.en,
+    vocal.en,
+    `${TEMPO_EN[tempo]} (~${bpm} BPM)`,
+  ];
+  const isLofi = genre.id === "lofi";
+  if (cleanMix) {
+    const cleanBase = isLofi ? LOFI_CLEAN_STYLE : CLEAN_STYLE;
+    styleParts.push(vocal.id === "instrumental" ? cleanBase : `${cleanBase}, ${CLEAN_STYLE_VOCAL}`);
+  }
+  const stylePrompt = styleParts.join(", ");
+
+  const excludeList = [genre.exclude, "off-key vocals", "out of tune"];
+  if (vocal.exclude) excludeList.push(vocal.exclude);
+  /* 로파이·칠합의 Exclude 에는 ‘lo-fi noise’를 넣지 않는다 (따뜻한 질감 유지) */
+  if (cleanMix && !isLofi) excludeList.push(...CLEAN_EXCLUDE);
+  // 중복 태그 제거
+  const seen = new Set<string>();
+  const excludePrompt = excludeList
+    .flatMap((s) => s.split(","))
+    .map((s) => s.trim())
+    .filter((s) => {
+      const k = s.toLowerCase();
+      if (!s || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    })
+    .join(", ");
+
+  const structureTemplate = genre.sections.map((s) => s.tag).join("\n");
+
+  return { stylePrompt, excludePrompt, structureTemplate, bpm };
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* 아래 폴백 시도 */
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-1000px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+type CopyKey = "style" | "exclude" | "structure";
+
+export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
+  const [genreId, setGenreId] = useState<string>(GENRES[0].id);
+  const [moodId, setMoodId] = useState<MoodId>(GENRES[0].defaultMood);
+  const [vocalId, setVocalId] = useState<VocalId>(GENRES[0].defaultVocal);
+  const [tempo, setTempo] = useState<TempoId>("genre");
+  const [cleanMix, setCleanMix] = useState(true);
+  const [copied, setCopied] = useState<CopyKey | null>(null);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+    };
+  }, []);
+
+  const genre = GENRES.find((g) => g.id === genreId) ?? GENRES[0];
+  const mood = MOODS.find((m) => m.id === moodId) ?? MOODS[0];
+  const vocal = VOCALS.find((v) => v.id === vocalId) ?? VOCALS[0];
+
+  const result = useMemo(() => buildPrompt(genre, mood, vocal, tempo, cleanMix), [genre, mood, vocal, tempo, cleanMix]);
+
+  function pickGenre(next: GenreDef) {
+    setGenreId(next.id);
+    setMoodId(next.defaultMood);
+    setVocalId(next.defaultVocal);
+    setTempo("genre");
+  }
+
+  async function handleCopy(key: CopyKey, text: string) {
+    const ok = await copyText(text);
+    if (!ok) {
+      setCopied(null);
+      return;
+    }
+    setCopied(key);
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopied(null), 1800);
+  }
+
+  const outputs: {
+    key: CopyKey;
+    title: string;
+    hint: string;
+    text: string;
+    render: ReactNode;
+  }[] = [
+    {
+      key: "style",
+      title: "🎼 Suno Style Prompt (영문)",
+      hint: "Suno ‘Style of Music’ 칸에 붙여넣기",
+      text: result.stylePrompt,
+      render: <p className="sph-out-text">{result.stylePrompt}</p>,
+    },
+    {
+      key: "exclude",
+      title: "🚫 Exclude Styles (피해야 할 태그)",
+      hint: "Suno ‘Exclude Styles’ 칸에 붙여넣기",
+      text: result.excludePrompt,
+      render: <p className="sph-out-text">{result.excludePrompt}</p>,
+    },
+    {
+      key: "structure",
+      title: "📝 가사 구조 태그 템플릿",
+      hint: "Suno 가사(Lyrics) 칸에 넣고 구간마다 가사를 채우세요",
+      text: result.structureTemplate,
+      render: (
+        <ul className="sph-struct-list">
+          {genre.sections.map((s, i) => (
+            <li key={`${s.tag}-${i}`}>
+              <code>{s.tag}</code>
+              <span>{s.desc}</span>
+            </li>
+          ))}
+        </ul>
+      ),
+    },
+  ];
+
+  return (
+    <Card className="sph">
+      <div id="suno-prompt-helper" className="scroll-mt-24" />
+      <SectionTitle
+        title="🎹 Suno 프롬프트 도우미"
+        right={
+          <button type="button" className="sph-close" onClick={onGoStep1}>
+            ↓ 1단계 곡 올리기로
+          </button>
+        }
+      />
+      <p className="mt-1.5 text-[0.78rem] leading-relaxed text-muted">
+        장르를 고르면 히트형 표준 프롬프트(뼈대)가 채워져요. 가사에 맞는 <b className="text-ink">분위기·보컬·템포</b>만 골라
+        Suno에 바로 붙여넣으세요.
+      </p>
+
+      {/* ① 장르 */}
+      <div className="mt-3">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
+          <b className="text-[0.84rem]">1️⃣ 장르 표준 뼈대 <span className="text-muted">(13종)</span></b>
+          <span className="text-[0.68rem] text-muted">장르를 바꾸면 뼈대와 추천 분위기·보컬이 함께 바뀌어요</span>
+        </div>
+        <div className="sph-genre-grid" role="group" aria-label="장르 선택">
+          {GENRES.map((g) => {
+            const on = g.id === genre.id;
+            return (
+              <button
+                key={g.id}
+                type="button"
+                aria-pressed={on}
+                data-sph={`genre-${g.id}`}
+                className={`sph-genre ${on ? "on" : ""}`}
+                onClick={() => pickGenre(g)}
+              >
+                <span className="sph-genre-ico" aria-hidden="true">
+                  {g.emoji}
+                </span>
+                <span>{g.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ② 분위기/감정 */}
+      <div className="mt-3">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
+          <b className="text-[0.84rem]">2️⃣ 가사에 맞는 분위기 · 감정</b>
+          <span className="text-[0.68rem] text-muted">가사의 감정을 하나 골라 주세요</span>
+        </div>
+        <div className="sph-chips" role="group" aria-label="분위기·감정 선택">
+          {MOODS.map((m) => {
+            const on = m.id === mood.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                aria-pressed={on}
+                data-sph={`mood-${m.id}`}
+                className={`sph-chip ${on ? "on" : ""}`}
+                onClick={() => setMoodId(m.id)}
+              >
+                <span aria-hidden="true">{m.emoji}</span> {m.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ③ 보컬 */}
+      <div className="mt-3">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
+          <b className="text-[0.84rem]">3️⃣ 보컬 스타일</b>
+          <span className="text-[0.68rem] text-muted">‘연주곡’을 고르면 보컬 태그가 빠지고 피해야 할 태그에 보컬이 들어가요</span>
+        </div>
+        <div className="sph-chips" role="group" aria-label="보컬 스타일 선택">
+          {VOCALS.map((v) => {
+            const on = v.id === vocal.id;
+            return (
+              <button
+                key={v.id}
+                type="button"
+                aria-pressed={on}
+                data-sph={`vocal-${v.id}`}
+                className={`sph-chip ${on ? "on" : ""}`}
+                onClick={() => setVocalId(v.id)}
+              >
+                <span aria-hidden="true">{v.emoji}</span> {v.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ④ 템포 */}
+      <div className="mt-3">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
+          <b className="text-[0.84rem]">4️⃣ 템포</b>
+          <span className="text-[0.68rem] text-muted">지금 {genre.name} · 약 {result.bpm} BPM</span>
+        </div>
+        <div className="sph-chips" role="group" aria-label="템포 선택">
+          {(Object.keys(TEMPO_LABEL) as TempoId[]).map((t) => {
+            const on = t === tempo;
+            return (
+              <button
+                key={t}
+                type="button"
+                aria-pressed={on}
+                data-sph={`tempo-${t}`}
+                className={`sph-chip ${on ? "on" : ""}`}
+                onClick={() => setTempo(t)}
+              >
+                {TEMPO_LABEL[t]} <small>~{genre.bpm[t]} BPM</small>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ⑤ 클린 믹스 */}
+      <label className="sph-clean mt-3">
+        <input type="checkbox" checked={cleanMix} onChange={(e) => setCleanMix(e.target.checked)} data-sph="clean-mix" />
+        <span>
+          <b>🎚️ 마스터링 친화 클린 믹스</b>
+          <small>
+            켜면 Suno 결과물이 덜 뭉개지고 깨지지 않게 ‘clean mix·headroom’ 태그와 피해야 할 태그를 더해요. (권장 · 기본 ON)
+          </small>
+        </span>
+      </label>
+
+      {/* ============ 출력 3종 ============ */}
+      <div className="sph-outputs mt-3">
+        {outputs.map((o) => (
+          <section key={o.key} className="sph-outbox" data-sph={`out-${o.key}`}>
+            <div className="sph-outhead">
+              <div className="min-w-0">
+                <div className="sph-outtitle">{o.title}</div>
+                <div className="sph-outhint">{o.hint}</div>
+              </div>
+              <button
+                type="button"
+                className={`sph-copy ${copied === o.key ? "copied" : ""}`}
+                data-sph={`copy-${o.key}`}
+                onClick={() => void handleCopy(o.key, o.text)}
+                aria-label={`${o.title} 복사`}
+              >
+                {copied === o.key ? "✅ 복사됨!" : "📋 복사"}
+              </button>
+            </div>
+            <div className="sph-outbody">{o.render}</div>
+          </section>
+        ))}
+      </div>
+
+      <div className="sph-guide mt-3">
+        <p>
+          Suno에서 곡을 만든 뒤 WAV(또는 MP3)로 받아 아래 <b>1단계 곡 올리기</b>에 넣으면 K-AI MUSIC 스튜디오 마스터링과 차트
+          등록까지 한 번에 진행됩니다.
+        </p>
+        {onGoStep1 ? (
+          <button type="button" className="sph-gobtn" onClick={onGoStep1}>
+            ↓ 1단계 곡 올리기로 이동
+          </button>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
