@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Card, SectionTitle } from "@/components/ui";
+import { useSession } from "@/components/SessionProvider";
+import { apiFetch, ApiClientError, errorMessage } from "@/lib/client-api";
 import { buildLyricResult, LYRIC_THEMES, type LyricLang } from "./suno-lyrics";
 
 /* ================================================================== */
-/*  🎹 Suno 프롬프트 도우미                                             */
+/*  🎹 Suno용 프롬프트 도우미                                           */
 /*  장르별 히트형 표준 프롬프트(뼈대) 위에 가사에 맞는 분위기·보컬·      */
 /*  템포를 얹어 Suno용 Style / Exclude / 가사 구조 템플릿을 즉시 조합    */
 /* ================================================================== */
@@ -463,7 +465,26 @@ async function copyText(text: string): Promise<boolean> {
 
 type CopyKey = "style" | "exclude" | "structure" | "lyrics" | "lyricstags";
 
+interface LyricsUsage {
+  month: string;
+  used: number;
+  limit: number | null;
+  unlimited: boolean;
+  remaining: number | null;
+  plan: "free" | "starter" | "pro" | "admin";
+}
+
+interface AiLyricsState {
+  title: string;
+  text: string;
+  key: string;
+}
+
 export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
+  const { user, demo, openLogin } = useSession();
+  const userId = user?.id ?? null;
+  const canUseAi = Boolean(userId) && !demo;
+
   const [genreId, setGenreId] = useState<string>(GENRES[0].id);
   const [moodId, setMoodId] = useState<MoodId>(GENRES[0].defaultMood);
   const [vocalId, setVocalId] = useState<VocalId>(GENRES[0].defaultVocal);
@@ -475,6 +496,16 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const [storyHint, setStoryHint] = useState<string | null>(null);
   const [edited, setEdited] = useState<{ key: string; text: string } | null>(null);
   const [copied, setCopied] = useState<CopyKey | null>(null);
+  /* ✨ AI 맞춤 작사 (로그인 회원 전용 · OpenAI gpt-4o-mini) */
+  const [aiLyrics, setAiLyrics] = useState<AiLyricsState | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [usage, setUsage] = useState<LyricsUsage | null>(null);
+  /* 💾 내 방 보관함 저장 (제목 입력·저장 상태) */
+  const [noteTitle, setNoteTitle] = useState("");
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -482,6 +513,24 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       if (copyTimer.current) clearTimeout(copyTimer.current);
     };
   }, []);
+
+  /* 이번 달 AI 작사 사용량 (GET /api/lyrics) */
+  const loadUsage = useCallback(async () => {
+    if (!userId || demo) {
+      setUsage(null);
+      return;
+    }
+    try {
+      const data = await apiFetch<{ ok: true; usage: LyricsUsage }>("/api/lyrics");
+      setUsage(data.usage);
+    } catch {
+      setUsage(null);
+    }
+  }, [userId, demo]);
+
+  useEffect(() => {
+    void loadUsage();
+  }, [loadUsage]);
 
   const genre = GENRES.find((g) => g.id === genreId) ?? GENRES[0];
   const mood = MOODS.find((m) => m.id === moodId) ?? MOODS[0];
@@ -493,15 +542,20 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   );
 
   const lyricResult = useMemo(() => {
+    /* AI 맞춤 작사 결과가 있으면 예시 가사 대신 AI 가사를 보여준다 */
+    if (aiLyrics) return null;
     if (!draft) return null;
     return buildLyricResult({ story: draft.story, lang, genre, mood, vocalId: vocal.id, seed: draft.seed });
-  }, [draft, lang, genre, mood, vocal.id]);
+  }, [aiLyrics, draft, lang, genre, mood, vocal.id]);
 
-  /* 편집용 가사 textarea 값 — 새로 생성(예시 칩·다시 쓰기·언어/장르/분위기 변경)되면새 가사로 다시 채운다 */
+  /* 편집용 가사 textarea 값 — 새로 생성(예시 칩·다시 쓰기·AI 작사·언어/장르/분위기 변경)되면 새 가사로 다시 채운다 */
   const lyricKey = lyricResult
     ? `${draft?.story ?? ""}|${draft?.seed ?? 0}|${lang}|${genre.id}|${mood.id}|${vocal.id}`
     : "";
-  const editedLyrics = lyricResult ? (edited && edited.key === lyricKey ? edited.text : lyricResult.fullText) : "";
+  const activeKey = aiLyrics ? `ai:${aiLyrics.key}` : lyricKey;
+  const hasLyricsBox = Boolean(aiLyrics || lyricResult);
+  const baseLyricsText = aiLyrics ? aiLyrics.text : lyricResult ? lyricResult.fullText : "";
+  const editedLyrics = hasLyricsBox ? (edited && edited.key === activeKey ? edited.text : baseLyricsText) : "";
 
   const styleSummaryEn = useMemo(() => {
     const parts = genre.style.split(",").map((s) => s.trim());
@@ -519,13 +573,15 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     return `${langTag}${head}, ~${result.bpm} BPM, ${v}, ${rest}, ${m}${tempoPart}`;
   }, [genre, mood, vocal, tempo, result.bpm, lang]);
 
-  const storyLabel = draft
-    ? lyricResult && lyricResult.matchedPreset
-      ? lyricResult.themeLabel
-      : draft.story.length > 40
-        ? `${draft.story.slice(0, 40)}…`
-        : draft.story
-    : "";
+  const storyLabel = aiLyrics
+    ? `✨ ${aiLyrics.title || (story.trim().length > 40 ? `${story.trim().slice(0, 40)}…` : story.trim())}`
+    : draft
+      ? lyricResult && lyricResult.matchedPreset
+        ? lyricResult.themeLabel
+        : draft.story.length > 40
+          ? `${draft.story.slice(0, 40)}…`
+          : draft.story
+      : "";
 
   function pickGenre(next: GenreDef) {
     setGenreId(next.id);
@@ -537,6 +593,10 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   function pickLyricTheme(theme: (typeof LYRIC_THEMES)[number]) {
     setStory(theme.story);
     setDraft({ story: theme.story, seed: 0 });
+    setAiLyrics(null);
+    setAiError(null);
+    setSaveMsg(null);
+    setSaveError(null);
     setStoryHint(null);
   }
 
@@ -547,11 +607,65 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       return;
     }
     setStoryHint(null);
+    setAiLyrics(null);
+    setAiError(null);
+    setSaveMsg(null);
+    setSaveError(null);
     setDraft({ story: text, seed: 0 });
   }
 
   function rewriteLyrics() {
     setDraft((d) => (d ? { ...d, seed: d.seed + 1 } : d));
+  }
+
+  /* ✨ AI 맞춤 작사 — POST /api/lyrics (로그인 회원 전용 · 월 한도 차감) */
+  async function generateAiLyrics() {
+    setAiError(null);
+    if (!userId || demo) {
+      setAiError("✨ AI 맞춤 작사는 로그인 회원 전용입니다. 로그인 후 이용해 주세요. (Free 월 2회 · Starter 월 30회 · Pro 월 80회)");
+      return;
+    }
+    if (vocal.id === "instrumental") {
+      setStoryHint("연주곡 모드에서는 가사가 없게 돼요. 보컬을 고르면 AI 맞춤 작사를 쓸 수 있어요.");
+      return;
+    }
+    const text = story.trim();
+    if (!text) {
+      setStoryHint("주제나 줄거리를 먼저 입력하거나 예시 주제를 눌러 주세요.");
+      return;
+    }
+    setStoryHint(null);
+    setAiBusy(true);
+    try {
+      const data = await apiFetch<{ ok: true; title: string; lyrics: string; usage: LyricsUsage }>("/api/lyrics", {
+        method: "POST",
+        body: JSON.stringify({
+          genre: genre.name,
+          moods: [mood.label],
+          vocal: vocal.label,
+          tempo: TEMPO_LABEL[tempo],
+          story: text,
+          lang,
+          cleanMix,
+        }),
+      });
+      setUsage(data.usage);
+      setAiLyrics({ title: data.title, text: data.lyrics, key: `${Date.now()}` });
+      setNoteTitle(data.title);
+      setEdited(null);
+      setSaveMsg(null);
+      setSaveError(null);
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        const details = err.details as { usage?: LyricsUsage } | undefined;
+        if (details?.usage) setUsage(details.usage);
+        setAiError(err.status === 401 ? "로그인이 필요합니다. 로그인 후 다시 시도해 주세요." : err.message);
+      } else {
+        setAiError(errorMessage(err));
+      }
+    } finally {
+      setAiBusy(false);
+    }
   }
 
   async function handleCopy(key: CopyKey, text: string) {
@@ -563,6 +677,52 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     setCopied(key);
     if (copyTimer.current) clearTimeout(copyTimer.current);
     copyTimer.current = setTimeout(() => setCopied(null), 1800);
+  }
+
+  /* 🎵 가사 복사 후 Suno 새 탭 열기 — 팝업 차단을 피하려고 클릭 즉시 새 탭을 연다 */
+  function copyLyricsAndOpenSuno(text: string) {
+    window.open("https://suno.com/create", "_blank", "noopener,noreferrer");
+    void handleCopy("lyrics", text);
+  }
+
+  /* 💾 내 방(보관함)에 제목·가사·스타일 프롬프트·제외 태그를 날짜별로 저장 */
+  async function saveNoteToRoom() {
+    setSaveMsg(null);
+    setSaveError(null);
+    if (!userId || demo) {
+      setSaveError("로그인 후 내 방 보관함에 저장할 수 있어요.");
+      return;
+    }
+    if (!editedLyrics.trim()) {
+      setSaveError("저장할 가사를 먼저 만들어 주세요.");
+      return;
+    }
+    const finalTitle = (noteTitle.trim() || aiLyrics?.title || `${genre.name} 가사`).slice(0, 120);
+    setSaveBusy(true);
+    try {
+      const res = await apiFetch<{ ok: true; note: { id: string; title: string; createdAt: string } }>("/api/lyrics-notes", {
+        method: "POST",
+        body: JSON.stringify({
+          title: finalTitle,
+          lyrics: editedLyrics,
+          stylePrompt: result.stylePrompt,
+          excludeStyles: result.excludePrompt,
+          genre: genre.name,
+          mood: mood.label,
+          source: aiLyrics ? "ai" : "template",
+        }),
+      });
+      const d = new Date(res.note.createdAt);
+      const pad = (x: number) => String(x).padStart(2, "0");
+      const when = Number.isNaN(d.getTime())
+        ? ""
+        : ` (${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())})`;
+      setSaveMsg(`💾 내 방 보관함에 저장했어요${when} — [내 방]에서 다시 볼 수 있어요`);
+    } catch (err) {
+      setSaveError(err instanceof ApiClientError ? err.message : errorMessage(err));
+    } finally {
+      setSaveBusy(false);
+    }
   }
 
   const outputs: {
@@ -608,7 +768,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     <Card className="sph">
       <div id="suno-prompt-helper" className="scroll-mt-24" />
       <SectionTitle
-        title="🎹 Suno 프롬프트 도우미"
+        title="🎹 Suno용 프롬프트 도우미"
         right={
           <button type="button" className="sph-close" onClick={onGoStep1}>
             ↓ 1단계 곡 올리기로
@@ -805,50 +965,140 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
           ) : null}
         </div>
 
-        {lyricResult ? (
+        {/* ✨ AI 맞춤 작사 — 로그인 회원 전용 (Free 월 2회 · Starter 월 30회 · Pro 월 80회 · 관리자 무제한) */}
+        <div className="sph-ai-panel mt-2" data-sph="ai-panel">
+          <div className="sph-ai-actions">
+            <button
+              type="button"
+              className="sph-ai-gen"
+              data-sph="ai-lyrics"
+              disabled={aiBusy}
+              onClick={() => {
+                if (!canUseAi) {
+                  setAiError(
+                    "✨ AI 맞춤 작사는 로그인 회원 전용입니다. 로그인 후 이용해 주세요. (Free 월 2회 · Starter 월 30회 · Pro 월 80회)",
+                  );
+                  return;
+                }
+                void generateAiLyrics();
+              }}
+            >
+              {aiBusy ? "✨ AI가 새 가사를 짓는 중…" : "✨ AI 맞춤 작사 (나만의 새 가사)"}
+            </button>
+            <span className="sph-ai-usage" data-sph="ai-usage">
+              {canUseAi
+                ? usage
+                  ? usage.unlimited
+                    ? `이번 달 AI 작사 ${usage.used}회 · 무제한`
+                    : `이번 달 AI 작사 ${usage.used} / ${usage.limit}회`
+                  : "이번 달 AI 작사"
+                : "로그인 회원 전용"}
+            </span>
+            {!canUseAi ? (
+              <button type="button" className="sph-ai-login" data-sph="ai-login" onClick={openLogin}>
+                🔐 로그인
+              </button>
+            ) : null}
+          </div>
+          {!canUseAi ? (
+            <p className="sph-ai-loginmsg" data-sph="ai-login-guide">
+              🔐 AI 맞춤 작사는 <b>로그인 회원만</b> 이용할 수 있어요. 로그인하면 예시 가사와 겹치지 않는 <b>나만의 새 가사</b>를
+              만들어 드려요. (Free 월 2회 · Starter 월 30회 · Pro 월 80회 · 관리자 무제한)
+            </p>
+          ) : null}
+          {aiError ? (
+            <p className="sph-hint-error" data-sph="ai-error" role="alert">
+              {aiError}
+            </p>
+          ) : null}
+        </div>
+
+        {hasLyricsBox ? (
           <div className="sph-lyricbox mt-2" data-sph="lyrics-box">
             <div className="sph-outhead">
               <div className="min-w-0">
                 <div className="sph-outtitle">
-                  📝 시적 가사 초안{" "}
-                  <span className="sph-badge">
-                    {lyricResult.themeEmoji} {lyricResult.matchedPreset ? lyricResult.themeLabel : "자유 줄거리"}
-                  </span>
-                  <span className="sph-badge">{lyricResult.lang === "ko" ? "한국어" : "English"}</span>
-                  {lyricResult.isInstrumental ? (
-                    <span className="sph-badge">연주곡 구조 가이드</span>
-                  ) : (
-                    <span className="sph-count" data-sph="lyrics-count">
-                      글자 수 {editedLyrics.length} / 3000
-                    </span>
-                  )}
+                  {aiLyrics ? (
+                    <>
+                      ✨ AI 맞춤 작사{" "}
+                      <span className="sph-badge sph-badge-ai">AI 창작</span>
+                      <span className="sph-badge">{lang === "ko" ? "한국어" : "English"}</span>
+                      {aiLyrics.title ? <span className="sph-ai-title">《{aiLyrics.title}》</span> : null}
+                      <span className="sph-count" data-sph="lyrics-count">
+                        글자 수 {editedLyrics.length} / 3000
+                      </span>
+                    </>
+                  ) : lyricResult ? (
+                    <>
+                      📝 시적 가사 초안{" "}
+                      <span className="sph-badge">
+                        {lyricResult.themeEmoji} {lyricResult.matchedPreset ? lyricResult.themeLabel : "자유 줄거리"}
+                      </span>
+                      <span className="sph-badge">{lyricResult.lang === "ko" ? "한국어" : "English"}</span>
+                      {lyricResult.isInstrumental ? (
+                        <span className="sph-badge">연주곡 구조 가이드</span>
+                      ) : (
+                        <span className="sph-count" data-sph="lyrics-count">
+                          글자 수 {editedLyrics.length} / 3000
+                        </span>
+                      )}
+                    </>
+                  ) : null}
                 </div>
                 <div className="sph-outhint">
-                  {lyricResult.isInstrumental
-                    ? "연주곡 모드에서는 가사 대신 연주곡 구조 가이드를 보여줘요"
-                    : "Suno ‘Lyrics’ 칸에 붙여넣으세요 · 아래 칸에서 단어·문장을 바로 고쳐도 돼요"}
+                  {aiLyrics
+                    ? "Suno ‘Lyrics’ 칸에 붙여넣으세요 · 내가 원하는 대로 아래 칸에서 바로 고쳐도 돼요"
+                    : lyricResult?.isInstrumental
+                      ? "연주곡 모드에서는 가사 대신 연주곡 구조 가이드를 보여줘요"
+                      : "Suno ‘Lyrics’ 칸에 붙여넣으세요 · 아래 칸에서 단어·문장을 바로 고쳐도 돼요"}
                 </div>
               </div>
               <div className="sph-lyric-btns">
-                {!lyricResult.isInstrumental ? (
-                  <button type="button" className="sph-rewrite" data-sph="rewrite-lyrics" onClick={rewriteLyrics}>
-                    🎲 다른 표현으로 다시 쓰기
+                {aiLyrics || (lyricResult && !lyricResult.isInstrumental) ? (
+                  <button
+                    type="button"
+                    className="sph-rewrite"
+                    data-sph="rewrite-lyrics"
+                    disabled={aiBusy}
+                    onClick={() => (aiLyrics ? void generateAiLyrics() : rewriteLyrics())}
+                  >
+                    {aiLyrics && aiBusy ? "✨ AI가 다시 쓰는 중…" : "🎲 다른 표현으로 다시 쓰기"}
                   </button>
                 ) : null}
                 <button
                   type="button"
                   className={`sph-copy ${copied === "lyrics" ? "copied" : ""}`}
                   data-sph="copy-lyrics"
-                  onClick={() => void handleCopy("lyrics", lyricResult.isInstrumental ? lyricResult.fullText : editedLyrics)}
-                  aria-label={lyricResult.isInstrumental ? "연주곡 가이드 전체 복사" : "가사 전체 복사"}
+                  onClick={() =>
+                    void handleCopy("lyrics", lyricResult?.isInstrumental ? lyricResult.fullText : editedLyrics)
+                  }
+                  aria-label={lyricResult?.isInstrumental ? "연주곡 가이드 전체 복사" : "가사 전체 복사"}
                 >
-                  {copied === "lyrics" ? "✅ 복사됨!" : lyricResult.isInstrumental ? "📋 가이드 전체 복사" : "📋 가사 전체 복사"}
+                  {copied === "lyrics"
+                    ? "✅ 복사됨!"
+                    : lyricResult?.isInstrumental
+                      ? "📋 가이드 전체 복사"
+                      : "📋 가사 전체 복사"}
+                </button>
+                <button
+                  type="button"
+                  className="sph-suno-open"
+                  data-sph="copy-open-suno"
+                  onClick={() => copyLyricsAndOpenSuno(lyricResult?.isInstrumental ? lyricResult.fullText : editedLyrics)}
+                  aria-label="가사 복사 후 Suno 새 탭 열기"
+                >
+                  🎵 가사 복사 &amp; Suno 열기 ↗
                 </button>
                 <button
                   type="button"
                   className={`sph-copy sph-copy-ghost ${copied === "lyricstags" ? "copied" : ""}`}
                   data-sph="copy-lyric-tags"
-                  onClick={() => void handleCopy("lyricstags", lyricResult.tagsText)}
+                  onClick={() =>
+                    void handleCopy(
+                      "lyricstags",
+                      aiLyrics ? (editedLyrics.match(/^\[[^\]]+\]$/gm) ?? []).join("\n") : (lyricResult?.tagsText ?? ""),
+                    )
+                  }
                   aria-label="구조 태그만 복사"
                 >
                   {copied === "lyricstags" ? "✅ 복사됨!" : "📋 구조 태그만 복사"}
@@ -880,8 +1130,52 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
               </p>
             </div>
 
+            {/* 💾 곡 제목 입력 + 내 방 보관함에 날짜별 저장 */}
+            <div className="sph-save-row" data-sph="save-row">
+              <label className="sph-title-label">
+                <span>곡 제목</span>
+                <input
+                  className="sph-title-input"
+                  data-sph="note-title"
+                  value={noteTitle}
+                  maxLength={120}
+                  placeholder="곡 제목 (AI 작사 시 자동 입력 · 직접 수정 가능)"
+                  onChange={(e) => {
+                    setNoteTitle(e.target.value);
+                    if (saveMsg) setSaveMsg(null);
+                    if (saveError) setSaveError(null);
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="sph-save"
+                data-sph="save-note"
+                disabled={saveBusy}
+                onClick={() => {
+                  if (!canUseAi) {
+                    setSaveError("로그인 후 내 방 보관함에 저장할 수 있어요.");
+                    return;
+                  }
+                  void saveNoteToRoom();
+                }}
+              >
+                {saveBusy ? "💾 저장 중…" : "💾 내 방에 저장"}
+              </button>
+            </div>
+            {saveMsg ? (
+              <p className="sph-save-msg" data-sph="save-msg" role="status">
+                {saveMsg}
+              </p>
+            ) : null}
+            {saveError ? (
+              <p className="sph-hint-error" data-sph="save-error" role="alert">
+                {saveError}
+              </p>
+            ) : null}
+
             <div className="sph-outbody sph-lyric-body">
-              {lyricResult.isInstrumental ? (
+              {lyricResult?.isInstrumental ? (
                 <ul className="sph-struct-list sph-instrumental-list" data-sph="instrumental-guide">
                   {lyricResult.sections.map((s, i) => (
                     <li key={`${s.tag}-${i}`}>
@@ -894,14 +1188,26 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                   ))}
                 </ul>
               ) : (
-                <textarea
-                  className="sph-lyric-editor"
-                  data-sph="lyrics-text"
-                  aria-label="생성된 시적 가사 (편집 가능)"
-                  value={editedLyrics}
-                  spellCheck={false}
-                  onChange={(event) => setEdited({ key: lyricKey, text: event.target.value })}
-                />
+                <>
+                  {aiLyrics ? (
+                    <div className="sph-ai-created" data-sph="ai-badge" role="status">
+                      ✨ AI가 새로 창작한 나만의 맞춤 가사입니다
+                    </div>
+                  ) : (
+                    <div className="sph-example-warn" data-sph="example-warn" role="alert">
+                      ⚠️ 예시 가사입니다 — 그대로 쓰면 다른 분과 겹칠 수 있으니 직접 고쳐 쓰거나 [✨ AI 맞춤 작사]로 나만의 새 가사를
+                      만드세요
+                    </div>
+                  )}
+                  <textarea
+                    className="sph-lyric-editor"
+                    data-sph="lyrics-text"
+                    aria-label={aiLyrics ? "AI가 만든 맞춤 가사 (편집 가능)" : "생성된 시적 가사 (편집 가능)"}
+                    value={editedLyrics}
+                    spellCheck={false}
+                    onChange={(event) => setEdited({ key: activeKey, text: event.target.value })}
+                  />
+                </>
               )}
             </div>
           </div>

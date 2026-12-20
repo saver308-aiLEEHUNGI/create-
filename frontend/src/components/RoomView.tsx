@@ -33,6 +33,52 @@ const CONTRIBUTION = [
   { id: "prompt_only", label: "프롬프트 입력 중심" },
 ];
 
+/** 📝 내 가사 · 프롬프트 보관함 (/api/lyrics-notes) */
+interface LyricsNote {
+  id: string;
+  title: string;
+  lyrics: string;
+  stylePrompt: string;
+  excludeStyles: string;
+  genre: string | null;
+  mood: string | null;
+  source: "ai" | "template";
+  createdAt: string;
+}
+
+function fmtNoteDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function copyNoteText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* 아래 폴백 시도 */
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-1000px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function RoomView() {
   const { user, demo, openLogin } = useSession();
   const [data, setData] = useState<SongsResponse | null>(null);
@@ -58,6 +104,16 @@ export function RoomView() {
   const [uploadPct, setUploadPct] = useState(0);
   const [busySong, setBusySong] = useState<string | null>(null);
 
+  /* 📝 내 가사 · 프롬프트 보관함 상태 */
+  const [notes, setNotes] = useState<LyricsNote[]>([]);
+  const [notesLoading, setNotesLoading] = useState(false);
+  const [notesError, setNotesError] = useState<string | null>(null);
+  const [notesMessage, setNotesMessage] = useState<string | null>(null);
+  const [openNoteId, setOpenNoteId] = useState<string | null>(null);
+  const [confirmNoteId, setConfirmNoteId] = useState<string | null>(null);
+  const [noteBusyId, setNoteBusyId] = useState<string | null>(null);
+  const [noteCopiedKey, setNoteCopiedKey] = useState<string | null>(null);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -75,6 +131,51 @@ export function RoomView() {
     if (user) void load();
     else setLoading(false);
   }, [user, load]);
+
+  const loadNotes = useCallback(async () => {
+    setNotesLoading(true);
+    setNotesError(null);
+    try {
+      const res = await apiFetch<{ ok: true; notes: LyricsNote[]; demo?: boolean }>("/api/lyrics-notes");
+      setNotes(res.notes ?? []);
+    } catch (err) {
+      setNotesError(errorMessage(err));
+    } finally {
+      setNotesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user) void loadNotes();
+    else {
+      setNotes([]);
+      setNotesLoading(false);
+    }
+  }, [user, loadNotes]);
+
+  async function handleCopyNote(key: string, text: string) {
+    const ok = await copyNoteText(text);
+    if (!ok) return;
+    setNoteCopiedKey(key);
+    window.setTimeout(() => setNoteCopiedKey((cur) => (cur === key ? null : cur)), 1800);
+  }
+
+  async function deleteNote(id: string) {
+    setNotesError(null);
+    setNotesMessage(null);
+    setNoteBusyId(id);
+    try {
+      await apiFetch(`/api/lyrics-notes?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      setNotes((prev) => prev.filter((n) => n.id !== id));
+      setConfirmNoteId(null);
+      if (openNoteId === id) setOpenNoteId(null);
+      setNotesMessage("🗑 보관함에서 삭제했습니다.");
+    } catch (err) {
+      setNotesError(errorMessage(err));
+    } finally {
+      setNoteBusyId(null);
+    }
+  }
 
   const plan = user ? planOf(user.plan) : null;
   // 관리자 계정은 월 업로드 한도(예: 23 / 5)를 적용하지 않고 무제한으로 표시한다.
@@ -409,6 +510,109 @@ export function RoomView() {
 
       {error ? <Alert tone="error">{error}</Alert> : null}
       {message ? <Alert tone="good">{message}</Alert> : null}
+
+      {/* ============ 📝 내 가사 · 프롬프트 보관함 (날짜별 저장) ============ */}
+      <Card>
+        <SectionTitle
+          title="📝 내 가사 · 프롬프트 보관함"
+          right={notes.length > 0 ? `${notes.length}개 저장됨` : "날짜별 저장"}
+        />
+        <p className="mt-1.5 text-[0.76rem] leading-relaxed text-muted">
+          스튜디오의 <b className="text-ink">Suno용 프롬프트 도우미</b>에서 <b className="text-ink">[💾 내 방에 저장]</b>한 제목·가사·스타일
+          프롬프트를 날짜별로 모아 봅니다. 항목을 누르면 본문이 펼쳐지고, 복사·삭제할 수 있어요.
+        </p>
+        {notesError ? (
+          <div className="mt-2">
+            <Alert tone="error">{notesError}</Alert>
+          </div>
+        ) : null}
+        {notesMessage ? (
+          <div className="mt-2">
+            <Alert tone="good">{notesMessage}</Alert>
+          </div>
+        ) : null}
+        {notesLoading ? (
+          <Spinner label="보관함을 불러오는 중" />
+        ) : notes.length === 0 ? (
+          <Empty>아직 저장한 가사·프롬프트가 없습니다. 스튜디오의 Suno용 프롬프트 도우미에서 가사를 만들고 [💾 내 방에 저장]을 눌러 보세요.</Empty>
+        ) : (
+          <div className="mt-2 flex flex-col gap-2" data-sph="room-notes">
+            {notes.map((n) => {
+              const expanded = openNoteId === n.id;
+              return (
+                <div key={n.id} className="lyric-note" data-note-id={n.id}>
+                  <div className="lyric-note-head">
+                    <button
+                      type="button"
+                      className="lyric-note-main"
+                      aria-expanded={expanded}
+                      onClick={() => setOpenNoteId(expanded ? null : n.id)}
+                    >
+                      <span className="lyric-note-date">{fmtNoteDate(n.createdAt)}</span>
+                      <span className="lyric-note-title">{expanded ? "▾" : "▸"} {n.title}</span>
+                      <span className="lyric-note-meta">
+                        {n.source === "ai" ? "✨ AI 맞춤 작사" : "📝 예시·템플릿 가사"}
+                        {n.genre ? ` · ${n.genre}` : ""}
+                        {n.mood ? ` · ${n.mood}` : ""}
+                      </span>
+                    </button>
+                    <div className="lyric-note-actions">
+                      <button type="button" onClick={() => void handleCopyNote(`${n.id}:lyrics`, n.lyrics)}>
+                        {noteCopiedKey === `${n.id}:lyrics` ? "✅ 복사됨!" : "📋 가사 복사"}
+                      </button>
+                      {n.stylePrompt ? (
+                        <button type="button" onClick={() => void handleCopyNote(`${n.id}:style`, n.stylePrompt)}>
+                          {noteCopiedKey === `${n.id}:style` ? "✅ 복사됨!" : "📋 프롬프트 복사"}
+                        </button>
+                      ) : null}
+                      <a href="https://suno.com/create" target="_blank" rel="noreferrer">
+                        🎵 Suno 열기 ↗
+                      </a>
+                      {confirmNoteId === n.id ? (
+                        <>
+                          <button
+                            type="button"
+                            className="lyric-note-del"
+                            disabled={noteBusyId === n.id}
+                            onClick={() => void deleteNote(n.id)}
+                          >
+                            {noteBusyId === n.id ? "삭제 중…" : "삭제 확인"}
+                          </button>
+                          <button type="button" onClick={() => setConfirmNoteId(null)} disabled={noteBusyId === n.id}>
+                            취소
+                          </button>
+                        </>
+                      ) : (
+                        <button type="button" className="lyric-note-del" onClick={() => setConfirmNoteId(n.id)}>
+                          🗑 삭제
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {expanded ? (
+                    <div className="lyric-note-body">
+                      <div>
+                        <b>📝 가사</b>
+                        <pre>{n.lyrics}</pre>
+                      </div>
+                      <div>
+                        <b>🎼 스타일 프롬프트 (Suno용 Style)</b>
+                        <pre>{n.stylePrompt || "-"}</pre>
+                      </div>
+                      {n.excludeStyles ? (
+                        <div>
+                          <b>🚫 제외 태그 (Exclude Styles)</b>
+                          <pre>{n.excludeStyles}</pre>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
 
       {loading ? (
         <Card>

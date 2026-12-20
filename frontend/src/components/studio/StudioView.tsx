@@ -139,7 +139,7 @@ export function StudioView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
-  /* ?sph=1 또는 #suno-prompt-helper 로 들어오면 Suno 도우미를 바로 열어 준다 */
+  /* ?sph=1 또는 #suno-prompt-helper 로 들어오면 Suno용 프롬프트 도우미를 바로 열어 준다 */
   function openPromptHelper() {
     setPromptOpen(true);
     window.setTimeout(() => {
@@ -468,19 +468,19 @@ export function StudioView() {
 
   return (
     <div className="flex flex-col gap-3">
-      {/* ============ ✍️ 시적 가사 · Suno 프롬프트 홍보 배너 ============ */}
+      {/* ============ ✍️ 시적 가사 · Suno용 프롬프트 홍보 배너 ============ */}
       <div className="suno-promo" data-sph="studio-promo">
         <div className="suno-promo-row">
           <div>
             <span className="suno-promo-badge">✍️ NEW · 무료</span>
-            <h3>Suno 한국어 발음·보컬 명료도 최적화 · 고퀄리티 시적 가사 &amp; 프롬프트 무료 생성</h3>
+            <h3>Suno용 한국어 발음·보컬 명료도 최적화 · 고퀄리티 시적 가사 &amp; 프롬프트 무료 생성</h3>
             <p>
               주제·줄거리를 고르면 13종 장르 스타일 프롬프트를 v6 황금 순서(<b>sung in Korean</b> → 장르 → BPM → 보컬 → 악기 → 믹스)로 조립하고,
-              시적 완편 가사까지 바로 만들어 드려요.
+              시적 완편 가사를 바로 만들어 드려요. 로그인 회원은 <b>✨ AI 맞춤 작사</b>로 예시와 겹치지 않는 나만의 새 가사도 만들 수 있어요.
             </p>
           </div>
           <button type="button" className="suno-promo-cta" data-sph="studio-promo-cta" onClick={openPromptHelper}>
-            ✍️ Suno 도우미 열기 ›
+            ✍️ Suno용 도우미 열기 ›
           </button>
         </div>
       </div>
@@ -537,14 +537,14 @@ export function StudioView() {
           onClick={() => setPromptOpen((v) => !v)}
         >
           <span className="min-w-0">
-            <b>🎹 Suno 프롬프트 도우미</b>
+            <b>🎹 Suno용 프롬프트 도우미</b>
             <small>Suno v6 황금 순서 프롬프트(13종) + 주제·줄거리로 만드는 시적 완편 가사</small>
           </span>
           <span className="sph-toggle-cta">{promptOpen ? "접기 ▲" : "열기 ▼"}</span>
         </button>
       </Card>
 
-      {/* ============ 🎹 Suno 프롬프트 도우미 (접이식 패널) ============ */}
+      {/* ============ 🎹 Suno용 프롬프트 도우미 (접이식 패널) ============ */}
       {promptOpen ? (
         <SunoPromptHelper onGoStep1={() => step1Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" })} />
       ) : null}

@@ -1268,8 +1268,8 @@ function customLineFor(keyword: string, lang: LyricLang, role: "intro" | "verse"
       return pick(
         [
           `${kw}처럼 번지는 마음`,
-          `‘${kw}’ 그 이름 품에 안고`,
-          `‘${kw}’ 곁에 머문 긴 이 밤`,
+          `가슴에 남는 ${kw}`,
+          `${kw} 곁에 머문 긴 이 밤`,
           `오늘도 ${kw} 닮은 노래`,
         ],
         seed,
@@ -1279,9 +1279,9 @@ function customLineFor(keyword: string, lang: LyricLang, role: "intro" | "verse"
       return pick(
         [
           `${kw}처럼 밝아진 마음`,
-          `‘${kw}’ 그 이름 별이 되어`,
+          `가슴에 빛나는 ${kw}`,
           ...(kw.length <= 3 ? [`${kw}처럼 피어난 우리 사랑`] : []),
-          hangul ? `이 마음 ${kw}${josa(kw, "으로/로")} 물들어` : `이 마음 ‘${kw}’로 물들어`,
+          hangul ? `이 마음 ${kw}${josa(kw, "으로/로")} 물들어` : `이 마음 속 ${kw}에 물들어`,
         ],
         seed,
       );
@@ -1290,17 +1290,17 @@ function customLineFor(keyword: string, lang: LyricLang, role: "intro" | "verse"
       return pick(
         [
           `${kw}처럼 번지는 마음`,
-          `‘${kw}’ 그 말을 안고 오늘도`,
-          `‘${kw}’ 그 기억 곁에 머물러`,
+          `가슴에 ${kw} 안고 오늘도`,
+          `곁에 머문 ${kw}의 기억`,
         ],
         seed,
       );
     }
     return pick(
       [
-        `‘${kw}’ 그 이름 안고 살게`,
-        `‘${kw}’처럼 빛나는 내일로`,
-        hangul && kw.length <= 3 ? `${kw}${josa(kw, "을/를")} 품에 안고 걸어가` : `‘${kw}’ 그 꿈을 안고 걸어가`,
+        `가슴에 ${kw} 안고 살게`,
+        `${kw}처럼 빛나는 내일로`,
+        hangul && kw.length <= 3 ? `${kw}${josa(kw, "을/를")} 품에 안고 걸어가` : `그 꿈 ${kw} 안고 걸어가`,
       ],
       seed,
     );
@@ -1333,7 +1333,7 @@ function instrumentalTip(tag: string, theme: LyricThemeDef, mood: LyricMood, lan
   const t = tag.toLowerCase();
   const inst = theme.instrument[lang];
   if (lang === "ko") {
-    if (t.includes("intro")) return `${inst}로 문을 열고, ‘${mood.label}’의 공기를 깔아요.`;
+    if (t.includes("intro")) return `${inst}로 문을 열고, ${mood.label} 분위기의 공기를 깔아요.`;
     if (t.includes("pre-chorus")) return "악기를 한 겹씩 더해 텐션을 끌어올려요.";
     if (t.includes("post-chorus")) return "신스·악기 훅으로 리듬을 이어가요.";
     if (t.includes("final")) return "모든 악기와 화음을 풀가동해 최고조로 끌어올려요.";

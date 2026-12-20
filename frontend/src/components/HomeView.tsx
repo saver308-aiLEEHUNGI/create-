@@ -151,7 +151,7 @@ export function HomeView() {
               <span className="hero-chip">🔒 AI 학습 미사용</span>
               {betaActive ? <span className="hero-chip gold">🎁 무료 오픈 베타 · 월 5곡 무료</span> : null}
               <Link href="/studio?sph=1" className="hero-chip gold">
-                ✍️ Suno 한국어 발음·보컬 명료도 최적화 · 고퀄리티 시적 가사 & 프롬프트 무료 생성
+                ✍️ Suno용 한국어 발음·보컬 명료도 최적화 · 고퀄리티 시적 가사 & 프롬프트 무료 생성
               </Link>
             </div>
 
@@ -215,16 +215,17 @@ export function HomeView() {
         </div>
       </section>
 
-      {/* ============ ✍️ 시적 가사 · Suno 프롬프트 무료 생성 배너 ============ */}
+      {/* ============ ✍️ 시적 가사 · Suno용 프롬프트 무료 생성 배너 ============ */}
       <section className="suno-promo" data-sph="home-promo">
         <div className="suno-promo-row">
           <div>
             <span className="suno-promo-badge">✍️ NEW · 무료</span>
-            <h2>Suno 한국어 발음·보컬 명료도 최적화 · 고퀄리티 시적 가사 &amp; 프롬프트 무료 생성</h2>
+            <h2>Suno용 한국어 발음·보컬 명료도 최적화 · 고퀄리티 시적 가사 &amp; 프롬프트 무료 생성</h2>
             <p>
               주제와 줄거리를 고르면 13종 장르의 스타일 프롬프트를 Suno v6 황금 순서(<b className="text-ink">sung in Korean</b> → 장르 → BPM →
               보컬 → 악기 → 믹스)로 조합하고, 한 줄 8~12음절·시적 은유가 담긴 완편 가사를 바로 만들어 드려요. 로그인 없이 무료로
-              체험하고, 생성된 가사는 편집·복사해 그대로 Suno에 붙여넣으세요.
+              체험하고, 생성된 가사는 편집·복사해 그대로 Suno에 붙여넣으세요. 로그인 회원은 <b className="text-ink">✨ AI 맞춤 작사</b>로
+              예시와 겹치지 않는 나만의 새 가사도 만들 수 있어요.
             </p>
           </div>
           <Link href="/studio?sph=1" className="suno-promo-cta">
