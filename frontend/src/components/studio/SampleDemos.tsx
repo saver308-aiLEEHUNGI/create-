@@ -135,7 +135,7 @@ export function SampleDemos() {
         }
       />
       <p className="mt-1.5 text-[0.78rem] leading-relaxed text-muted">
-        곡을 올리기 전에 원음과 믹싱 후를 음량을 맞춰 바로 비교해 보세요. A/B 전환 시 듣던 위치가 그대로 유지돼요.
+        내 곡을 올리기 전에, 준비된 샘플 곡으로 원음과 믹싱 후를 먼저 비교해 보세요. A/B 전환 시 듣던 위치가 그대로 유지돼요.
       </p>
 
       <div className="demo-grid mt-3">
