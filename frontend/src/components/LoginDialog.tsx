@@ -4,6 +4,7 @@ import { useState } from "react";
 import { browserSupabase } from "@/lib/browser-supabase";
 import { errorMessage } from "@/lib/client-api";
 import { Alert } from "./ui";
+import { ModalNav } from "./ModalNav";
 
 export function LoginDialog({ open, onClose, onSuccess }: { open: boolean; onClose: () => void; onSuccess: () => void }) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
@@ -65,6 +66,7 @@ export function LoginDialog({ open, onClose, onSuccess }: { open: boolean; onClo
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true">
       <div className="card w-full max-w-[400px]">
+        <ModalNav onBack={onClose} onHome={onClose} />
         <div className="mb-3 flex items-center justify-between">
           <b className="text-[0.95rem]">🔐 K-AI MUSIC 로그인</b>
           <button type="button" className="btn-sub px-2 py-0.5 text-[0.72rem]" onClick={onClose} aria-label="닫기">

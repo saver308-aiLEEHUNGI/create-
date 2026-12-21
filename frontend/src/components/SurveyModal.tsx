@@ -12,6 +12,7 @@ import {
   type SurveyState,
 } from "@/lib/survey";
 import { Alert } from "@/components/ui";
+import { ModalNav } from "@/components/ModalNav";
 
 interface Props {
   open: boolean;
@@ -126,6 +127,7 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 pt-[6vh]" role="dialog" aria-modal="true" aria-labelledby="survey-title">
       <div className="card w-full max-w-[520px]">
+        <ModalNav onBack={onCancel} />
         <div className="mb-2 flex items-start justify-between gap-2">
           <div>
             <b id="survey-title" className="text-[0.98rem]">

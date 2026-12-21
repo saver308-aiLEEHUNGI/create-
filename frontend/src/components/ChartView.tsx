@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Card, Empty, SectionTitle, Spinner, Tag } from "@/components/ui";
+import { ModalNav } from "@/components/ModalNav";
 import { useSession } from "@/components/SessionProvider";
 import { apiFetch, errorMessage } from "@/lib/client-api";
 import { GENRES, type ChartItem, type ChartResponse } from "@/lib/types";
@@ -472,6 +473,7 @@ export function ChartView() {
       {artist ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true">
           <div className="card max-h-[80dvh] w-full max-w-[420px] overflow-y-auto">
+            <ModalNav onBack={() => setArtist(null)} />
             <div className="flex items-center justify-between">
               <b className="text-[0.92rem]">🎤 {artist} 곡 목록</b>
               <button type="button" className="btn-sub px-2 py-0.5 text-[0.72rem]" onClick={() => setArtist(null)}>
