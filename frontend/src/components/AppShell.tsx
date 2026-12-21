@@ -162,8 +162,16 @@ export function AppShell({ children }: { children: ReactNode }) {
                   로그아웃
                 </button>
               </>
+            ) : loading ? (
+              <span
+                className="btn-sub px-3 py-1.5 text-[0.74rem] opacity-70"
+                aria-live="polite"
+                data-session-loading
+              >
+                세션 확인 중…
+              </span>
             ) : (
-              <button type="button" className="btn px-4 py-2 text-[0.8rem]" onClick={openLogin} disabled={loading}>
+              <button type="button" className="btn px-4 py-2 text-[0.8rem]" onClick={openLogin}>
                 로그인
               </button>
             )}
