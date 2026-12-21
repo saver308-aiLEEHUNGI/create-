@@ -1578,6 +1578,21 @@ a.hero-chip:hover {
   background: var(--grad-green);
   box-shadow: 0 10px 20px -12px rgba(5, 150, 105, 0.8);
 }
+a.sph-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+.sph-copy.sph-copy-linked {
+  background: var(--surface);
+  color: var(--primary);
+  border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent);
+  box-shadow: none;
+}
+.sph-copy.sph-copy-linked:hover {
+  background: var(--primary-soft);
+}
 .sph-outbody {
   margin-top: 9px;
   border: 1px solid var(--border);
@@ -2548,6 +2563,196 @@ a.hero-chip:hover {
 .distro-copy-btn.copied {
   border-color: var(--green, var(--primary));
   color: var(--green, var(--primary));
+}
+
+/* ---------- 🔗 연동 앱 안내 (발음·음절 교정기 · 15초 숏폼 MV) ---------- */
+.linked-apps {
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+  border-radius: 18px;
+  padding: 14px 14px 12px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 10%, var(--surface)), color-mix(in srgb, var(--accent) 12%, var(--surface)));
+}
+@media (min-width: 640px) {
+  .linked-apps {
+    padding: 18px 18px 16px;
+  }
+}
+.linked-apps-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.linked-apps-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--grad-primary);
+  color: #fff;
+  padding: 3px 10px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+.linked-apps-head h2 {
+  margin: 2px 0 0;
+  font-size: 1.02rem;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+  color: var(--text);
+}
+.linked-apps-head p {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.linked-apps-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 10px;
+}
+@media (min-width: 720px) {
+  .linked-apps-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+.linked-app-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  padding: 12px 13px;
+  text-decoration: none;
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.linked-app-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--primary);
+  box-shadow: var(--shadow-md);
+}
+.linked-app-card.is-pronounce {
+  border-left: 4px solid var(--primary-2);
+}
+.linked-app-card.is-mv {
+  border-left: 4px solid var(--accent);
+}
+.linked-app-ico {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  font-size: 1.25rem;
+  background: var(--primary-soft);
+}
+.linked-app-card.is-mv .linked-app-ico {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.linked-app-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.linked-app-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+}
+.linked-app-top h3 {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  color: var(--text);
+  word-break: keep-all;
+}
+.linked-app-tag {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 0.64rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.linked-app-tag.free {
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+  color: var(--green);
+  border: 1px solid color-mix(in srgb, var(--green) 35%, transparent);
+}
+.linked-app-tag.disc {
+  background: color-mix(in srgb, var(--gold) 14%, transparent);
+  color: var(--gold);
+  border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent);
+  white-space: normal;
+  line-height: 1.35;
+}
+.linked-app-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.linked-app-desc {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.linked-app-cta {
+  margin-top: 2px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--primary);
+}
+.linked-app-card.is-mv .linked-app-cta {
+  color: color-mix(in srgb, var(--accent) 70%, var(--primary));
+}
+.linked-app-cta b {
+  font-size: 0.8rem;
+}
+.studio-linked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.studio-linked-label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--muted);
+}
+.studio-linked-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, transparent);
+  border-radius: 999px;
+  background: var(--surface);
+  padding: 4px 11px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--primary);
+  text-decoration: none;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+.studio-linked-link:hover {
+  background: var(--primary-soft);
+  transform: translateY(-1px);
 }
 
 /* ---------- ✍️ 시적 가사·Suno용 프롬프트 홍보 배너 ---------- */

@@ -6,6 +6,7 @@ import { useSession } from "@/components/SessionProvider";
 import { Card, Meter, SectionTitle, Spinner, Tag } from "@/components/ui";
 import { apiFetch, errorMessage } from "@/lib/client-api";
 import { FREE_BETA, isFreeBetaActive, planOf } from "@/lib/plans";
+import { LINKED_APPS } from "@/lib/linked-apps";
 import type { ChartItem, ChartResponse } from "@/lib/types";
 
 const ROADMAP = [
@@ -212,6 +213,48 @@ export function HomeView() {
               ))}
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* ============ 🔗 연동 앱 (발음·음절 교정기 · 15초 숏폼 MV) ============ */}
+      <section className="linked-apps" data-linked-apps="home" aria-labelledby="linked-apps-title">
+        <div className="linked-apps-head">
+          <span className="linked-apps-badge">🔗 연동 앱 · 바로 사용</span>
+          <h2 id="linked-apps-title">Suno 작업을 돕는 연동 앱 2종</h2>
+          <p>
+            가사를 만든 다음 단계까지 버튼 하나로 이어집니다. 새 탭에서 열리고, 가사는 주소에만 담겨 전달돼요.
+          </p>
+        </div>
+        <div className="linked-apps-grid">
+          {LINKED_APPS.map((app) => (
+            <a
+              key={app.id}
+              href={app.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`linked-app-card ${app.id === "pronounce-fixer" ? "is-pronounce" : "is-mv"}`}
+              data-linked-app={app.id}
+            >
+              <span className="linked-app-ico" aria-hidden="true">
+                {app.emoji}
+              </span>
+              <div className="linked-app-body">
+                <div className="linked-app-top">
+                  <h3>{app.name}</h3>
+                  <span className="linked-app-tag free">{app.priceLabel}</span>
+                </div>
+                <p className="linked-app-desc">{app.detail}</p>
+                {"discountLabel" in app && app.discountLabel ? (
+                  <div className="linked-app-tags">
+                    <span className="linked-app-tag disc">{app.discountLabel}</span>
+                  </div>
+                ) : null}
+                <span className="linked-app-cta">
+                  {app.cta} <b aria-hidden="true">↗</b>
+                </span>
+              </div>
+            </a>
+          ))}
         </div>
       </section>
 

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Card, SectionTitle } from "@/components/ui";
+import { LinkedAppLinks } from "@/components/LinkedAppLinks";
 import { useSession } from "@/components/SessionProvider";
 import { apiFetch, ApiClientError, errorMessage } from "@/lib/client-api";
 import { buildLyricResult, LYRIC_THEMES, type LyricLang, type LyricDraftResult } from "./suno-lyrics";
@@ -1457,6 +1458,13 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                 >
                   🎵 가사 복사 &amp; Suno 열기 ↗
                 </button>
+                {lyricResult?.isInstrumental ? null : (
+                  <LinkedAppLinks
+                    lyrics={hasLyricsBox ? editedLyrics : ""}
+                    className="sph-copy sph-copy-linked"
+                    testPrefix="sph"
+                  />
+                )}
                 <button
                   type="button"
                   className={`sph-copy sph-copy-ghost ${copied === "lyricstags" ? "copied" : ""}`}

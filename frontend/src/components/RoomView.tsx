@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
 import { Alert, Card, Empty, Meter, SectionTitle, Spinner, Tag } from "@/components/ui";
+import { LinkedAppLinks } from "@/components/LinkedAppLinks";
 import { apiFetch, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { planOf } from "@/lib/plans";
 import { keyShiftLabel } from "@/lib/studio-params";
@@ -978,6 +979,7 @@ export function RoomView() {
                       <a href="https://suno.com/create" target="_blank" rel="noreferrer">
                         🎵 Suno 열기 ↗
                       </a>
+                      <LinkedAppLinks lyrics={n.lyrics} testPrefix="room-note" />
                       {confirmNoteId === n.id ? (
                         <>
                           <button

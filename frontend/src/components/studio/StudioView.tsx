@@ -8,6 +8,7 @@ import { FilePick, MasterPanel, QuickPanel, type QuickMutes } from "./ProPanels"
 import { DropZone, ProcessingSteps, StepBar, StepHead, type StudioStep } from "./StudioParts";
 import { SampleDemos } from "./SampleDemos";
 import { SunoPromptHelper } from "./SunoPromptHelper";
+import { LINKED_APPS } from "@/lib/linked-apps";
 import { apiFetch, ApiClientError, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { collectSoundDirecting } from "@/lib/sound-directing";
 import { ensureWavFile, MAX_UPLOAD_BYTES } from "@/lib/audio-wav";
@@ -497,6 +498,23 @@ export function StudioView() {
             ✍️ Suno용 도우미 열기 ›
           </button>
         </div>
+      </div>
+
+      {/* ============ 🔗 연동 앱 바로가기 (발음·음절 교정기 · 15초 숏폼 MV) ============ */}
+      <div className="studio-linked" data-linked-apps="studio">
+        <span className="studio-linked-label">🔗 가사를 만든 뒤 연동 앱으로:</span>
+        {LINKED_APPS.map((app) => (
+          <a
+            key={app.id}
+            href={app.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="studio-linked-link"
+            data-linked-app={app.id}
+          >
+            {app.emoji} {app.name} ↗
+          </a>
+        ))}
       </div>
 
       {/* ============ 헤더 ============ */}
