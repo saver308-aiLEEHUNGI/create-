@@ -54,6 +54,32 @@ export async function readObjectPrefix(key: string, bytes = 4096): Promise<Uint8
   return body.transformToByteArray();
 }
 
+export interface R2ObjectStream {
+  body: ReadableStream<Uint8Array>;
+  contentLength: number | null;
+  contentRange: string | null;
+  contentType: string | null;
+}
+
+/** Range 지정 스트리밍 GET — 비회원 60초 미리듣기(/api/chart/preview/[id])에서 앞부분만 잘라 보낼 때 쓴다. */
+export async function getObjectStream(key: string, range?: { start: number; end: number }): Promise<R2ObjectStream> {
+  const res = await r2().send(
+    new GetObjectCommand({
+      Bucket: env.r2Bucket,
+      Key: key,
+      ...(range ? { Range: `bytes=${range.start}-${range.end}` } : {}),
+    }),
+  );
+  const body = res.Body as { transformToWebStream?: () => ReadableStream<Uint8Array> } | undefined;
+  if (!body?.transformToWebStream) throw new Error("R2 응답 본문을 스트리밍할 수 없습니다.");
+  return {
+    body: body.transformToWebStream(),
+    contentLength: res.ContentLength ?? null,
+    contentRange: res.ContentRange ?? null,
+    contentType: res.ContentType ?? null,
+  };
+}
+
 export async function objectExists(key: string): Promise<boolean> {
   try {
     await r2().send(new GetObjectCommand({ Bucket: env.r2Bucket, Key: key, Range: "bytes=0-0" }));

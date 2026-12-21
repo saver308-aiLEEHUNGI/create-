@@ -57,6 +57,7 @@ export function mapChartRow(row: Row): ChartItem {
     completeRate: num(row.complete_rate),
     youtubeUrl: row.youtube_url ? str(row.youtube_url) : null,
     durationSec: num(row.duration_sec),
+    audioUrl: null,
     genreRank: null,
     genreTotal: null,
     overallRank: numOr(row.rank, 0),

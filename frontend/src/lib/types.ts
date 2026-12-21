@@ -73,6 +73,13 @@ export interface ChartItem {
   completeRate: number | null;
   youtubeUrl: string | null;
   durationSec: number | null;
+  /**
+   * 바로 듣기용 스트림 URL.
+   * · 로그인 회원: R2 presigned URL(완곡, Range 탐색 가능)
+   * · 비회원: /api/chart/preview/[songId] (서버가 60초 분량만 잘라 내려주는 미리듣기 스트림)
+   * · 음원이 없거나 체험 데이터면 null
+   */
+  audioUrl: string | null;
   /** 차트에 오른 곡의 장르별 순위 · 해당 장르 전체 곡 수 */
   genreRank: number | null;
   genreTotal: number | null;

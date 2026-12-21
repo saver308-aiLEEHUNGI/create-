@@ -76,6 +76,7 @@ export const DEMO_CHART: ChartItem[] = (() => {
     completeRate: t.completeRate,
     youtubeUrl: t.youtubeUrl,
     durationSec: t.durationSec,
+    audioUrl: null,
     genreRank: null,
     genreTotal: null,
     overallRank: null,

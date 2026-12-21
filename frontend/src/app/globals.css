@@ -2920,3 +2920,28 @@ a.sph-copy {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ==================================================================
+   공정차트 미니 플레이어 (비회원 60초 미리듣기 · 회원 완곡 감상)
+   모바일 하단 탭(약 57px) 위에 뜨고, 데스크톱(lg)에서는 화면 맨 아래에 붙는다.
+   ================================================================== */
+.chart-mini-player {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(57px + env(safe-area-inset-bottom));
+  z-index: 40;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: 0 -12px 30px -18px rgba(17, 20, 45, 0.35);
+}
+@media (min-width: 1024px) {
+  .chart-mini-player {
+    bottom: 0;
+  }
+}
+.chart-mini-player input[type="range"] {
+  cursor: pointer;
+}
