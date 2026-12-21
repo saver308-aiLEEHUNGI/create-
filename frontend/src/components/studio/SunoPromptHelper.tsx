@@ -941,6 +941,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
           moods: [mood.label],
           vocal: vocal.label,
           tempo: TEMPO_LABEL[tempo],
+          bpm: result.bpm,
           story: text,
           lang,
           cleanMix,

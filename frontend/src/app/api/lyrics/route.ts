@@ -14,7 +14,7 @@ export const maxDuration = 30;
  * 공용 Supabase 테이블: public.aimm_lyrics_runs (AI MIXMASTER 와 공용)
  *
  *  GET  /api/lyrics — 로그인 회원의 이번 달 사용량 { used, limit, unlimited, remaining, month, plan }
- *  POST /api/lyrics — { genre, moods, vocal, tempo, story, lang, cleanMix, provider? }
+ *  POST /api/lyrics — { genre, moods, vocal, tempo, bpm?, story, lang, cleanMix, provider? }
  *                      → provider('claude'|'openai', 기본 'claude')가 새 가사 + Suno v6 스타일 프롬프트를 창작
  *                      → 선택한 공급자 실패(429·5xx·네트워크·빈 응답 등) 시 다른 공급자로 자동 백업
  *                      → aimm_lyrics_runs 1건 기록 (model = 실제 사용된 모델)
@@ -136,6 +136,7 @@ const postSchema = z.object({
   moods: z.union([z.string().trim().max(120), z.array(z.string().trim().max(60)).max(6)]).optional(),
   vocal: z.string().trim().max(60).optional().default(""),
   tempo: z.string().trim().max(40).optional().default(""),
+  bpm: z.number().int().min(40).max(220).optional(),
   story: z
     .string()
     .trim()
@@ -170,7 +171,7 @@ const SYSTEM_PROMPT = `당신은 K-AI MUSIC의 전문 작사가이자 Suno v6 �
 
 [style_prompt — Suno v6 Style of Music용 영문 스타일 프롬프트]
 9. style_prompt 는 Suno v6 ‘Style of Music’ 칸에 그대로 붙여넣는 영문(English) 스타일 프롬프트입니다. 반드시 영문으로만, 쉼표로 구분한 태그형 한 줄로 120~400자(공백 포함, 400자를 넘기지 않음)로 씁니다. 문장형 서술·한국어·구간 태그([Verse] 등)·가사·유명 아티스트 이름은 넣지 않습니다.
-10. 요청된 장르·분위기·보컬·템포·줄거리의 정서를 반영해 악기 구성(핵심 악기 3~5개), 보컬 톤과 창법, 편곡·전개 특징, BPM(숫자로, 예: ~88 BPM), 믹싱 질감을 담습니다. 줄거리의 구체적 사건·고유명사를 그대로 옮기지 말고 그 정서를 분위기·악기·질감으로 표현합니다.
+10. 요청된 장르·분위기·보컬·템포·줄거리의 정서를 반영해 악기 구성(핵심 악기 3~5개), 보컬 톤과 창법, 편곡·전개 특징, BPM, 믹싱 질감을 담습니다. BPM 은 반드시 숫자로 표기하고(예: ~88 BPM), ‘mid-tempo’·‘slow’ 같은 말만 쓰고 숫자를 빼지 않습니다. 줄거리의 구체적 사건·고유명사를 그대로 옮기지 말고 그 정서를 분위기·악기·질감으로 표현합니다.
 11. cleanMix 가 true 이면 clean balanced mix, crisp vocal separation, dry close-mic vocal, controlled dynamics, mastering-friendly headroom 같은 깔끔한 믹싱 태그를 포함하고, false 이면 그 태그 대신 곡 분위기에 맞는 질감(예: warm analog tape saturation, lush reverb, wide stereo field)을 씁니다. 보컬이 ‘연주곡·instrumental’이면 instrumental, no vocals 를 포함합니다.
 12. style_prompt 는 그 곡에만 어울리는 맞춤 표현으로 씁니다. (같은 장르라도 분위기·줄거리에 따라 악기·질감·전개를 다르게)
 13. 아래는 형식 참고용 예시입니다. 그대로 베끼지 말고 이처럼 쉼표 태그를 나열한 한 줄로 쓰세요.
@@ -185,15 +186,18 @@ function buildUserPrompt(input: {
   moodText: string;
   vocal: string;
   tempo: string;
+  bpm?: number;
   story: string;
   lang: "ko" | "en";
   cleanMix: boolean;
 }): string {
+  const bpmHint = input.bpm ? `~${input.bpm} BPM` : "장르·템포에 맞는 숫자(예: ~88 BPM)";
   const lines = [
     `장르: ${input.genre || "(자유)"}`,
     `분위기·감정: ${input.moodText || "(자유)"}`,
     `보컬: ${input.vocal || "(자유)"}`,
     `템포: ${input.tempo || "(장르 권장)"}`,
+    `style_prompt BPM: ${bpmHint} — style_prompt 에 반드시 이 숫자 BPM(예: ~88 BPM)을 넣으세요`,
     `가사 언어: ${input.lang === "en" ? "English" : "한국어"}`,
     `클린 믹스: ${input.cleanMix ? "예 — 발음 또렷·깔끔한 믹싱" : "아니오"}`,
     "",
@@ -248,7 +252,7 @@ function parseModelContent(content: string): { title: string; lyrics: string; st
   // (스네이크 케이스 style_prompt 우선, 혹시 camelCase stylePrompt 로 와도 받아 준다)
   const rawStyle =
     typeof obj?.style_prompt === "string" ? obj.style_prompt : typeof obj?.stylePrompt === "string" ? obj.stylePrompt : "";
-  const stylePrompt = rawStyle
+  let stylePrompt = rawStyle
     .replace(/^```[a-z]*\s*/i, "")
     .replace(/```\s*$/i, "")
     .replace(/\s*\n+\s*/g, " ")
@@ -256,6 +260,12 @@ function parseModelContent(content: string): { title: string; lyrics: string; st
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 1000);
+  // 120~400자 규격 — 모델이 400자를 살짝 넘기면 마지막 쉼표(태그 경계)에서 깔끔하게 잘라 400자 이내로 맞춘다.
+  if (stylePrompt.length > 400) {
+    const head = stylePrompt.slice(0, 400);
+    const cut = head.lastIndexOf(", ");
+    stylePrompt = (cut >= 120 ? head.slice(0, cut) : head).trim();
+  }
 
   return { title: title.slice(0, 60), lyrics, style_prompt: stylePrompt };
 }
@@ -396,6 +406,7 @@ export async function POST(req: Request) {
     moodText,
     vocal: body.vocal,
     tempo: body.tempo,
+    bpm: body.bpm,
     story: body.story,
     lang: body.lang,
     cleanMix: body.cleanMix,
