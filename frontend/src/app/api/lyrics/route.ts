@@ -15,10 +15,11 @@ export const maxDuration = 30;
  *
  *  GET  /api/lyrics — 로그인 회원의 이번 달 사용량 { used, limit, unlimited, remaining, month, plan }
  *  POST /api/lyrics — { genre, moods, vocal, tempo, story, lang, cleanMix, provider? }
- *                      → provider('claude'|'openai', 기본 'claude')가 새 가사를 창작
+ *                      → provider('claude'|'openai', 기본 'claude')가 새 가사 + Suno v6 스타일 프롬프트를 창작
  *                      → 선택한 공급자 실패(429·5xx·네트워크·빈 응답 등) 시 다른 공급자로 자동 백업
  *                      → aimm_lyrics_runs 1건 기록 (model = 실제 사용된 모델)
- *                      → { ok: true, title, lyrics, usage, provider_used, fallback, model_used }
+ *                      → { ok: true, title, lyrics, style_prompt, usage, provider_used, fallback, model_used }
+ *                        (style_prompt: 곡의 장르·분위기·보컬·템포·줄거리·cleanMix를 반영한 영문 Suno 스타일 프롬프트 120~400자)
  *
  * 플랜별 월 한도
  *  · 관리자(role='admin' 또는 saver308@gmail.com) : 무제한 (unlimited: true)
@@ -167,9 +168,17 @@ const SYSTEM_PROMPT = `당신은 K-AI MUSIC의 전문 작사가이자 Suno v6 �
 7. cleanMix가 true이면 발음이 또렷하고 믹싱이 깔끔하게 들리도록 과도한 의성어·어려운 외래어·발음이 뭉개지는 표현을 피합니다.
 8. 가사에는 구간 태그와 가사 줄만 넣습니다. 설명, 해설, 따옴표 감싸기는 넣지 않습니다.
 
+[style_prompt — Suno v6 Style of Music용 영문 스타일 프롬프트]
+9. style_prompt 는 Suno v6 ‘Style of Music’ 칸에 그대로 붙여넣는 영문(English) 스타일 프롬프트입니다. 반드시 영문으로만, 쉼표로 구분한 태그형 한 줄로 120~400자(공백 포함, 400자를 넘기지 않음)로 씁니다. 문장형 서술·한국어·구간 태그([Verse] 등)·가사·유명 아티스트 이름은 넣지 않습니다.
+10. 요청된 장르·분위기·보컬·템포·줄거리의 정서를 반영해 악기 구성(핵심 악기 3~5개), 보컬 톤과 창법, 편곡·전개 특징, BPM(숫자로, 예: ~88 BPM), 믹싱 질감을 담습니다. 줄거리의 구체적 사건·고유명사를 그대로 옮기지 말고 그 정서를 분위기·악기·질감으로 표현합니다.
+11. cleanMix 가 true 이면 clean balanced mix, crisp vocal separation, dry close-mic vocal, controlled dynamics, mastering-friendly headroom 같은 깔끔한 믹싱 태그를 포함하고, false 이면 그 태그 대신 곡 분위기에 맞는 질감(예: warm analog tape saturation, lush reverb, wide stereo field)을 씁니다. 보컬이 ‘연주곡·instrumental’이면 instrumental, no vocals 를 포함합니다.
+12. style_prompt 는 그 곡에만 어울리는 맞춤 표현으로 씁니다. (같은 장르라도 분위기·줄거리에 따라 악기·질감·전개를 다르게)
+13. 아래는 형식 참고용 예시입니다. 그대로 베끼지 말고 이처럼 쉼표 태그를 나열한 한 줄로 쓰세요.
+예시: "slow K-ballad, ~72 BPM, emotional female vocal, dry close-mic, warm grand piano and lush strings, gentle acoustic guitar, cinematic swell, clean balanced mix, crisp vocal separation, controlled dynamics, mastering-friendly headroom, tender melancholic atmosphere"
+
 [출력 형식]
 오직 JSON 객체 하나만 반환합니다. 코드펜스나 설명을 덧붙이지 마세요.
-{"title": "곡 제목(한 줄, 20자 이내)", "lyrics": "구간 태그와 가사를 줄바꿈으로 이은 전체 가사"}`;
+{"title": "곡 제목(한 줄, 20자 이내)", "lyrics": "구간 태그와 가사를 줄바꿈으로 이은 전체 가사", "style_prompt": "Suno v6 Style of Music용 영문 스타일 프롬프트 1줄(120~400자)"}`;
 
 function buildUserPrompt(input: {
   genre: string;
@@ -191,17 +200,21 @@ function buildUserPrompt(input: {
     "주제·줄거리:",
     input.story,
     "",
-    "위 조건으로 Suno v6용 완편 가사를 새로 창작해 JSON으로만 반환하세요.",
+    "요청: 위 조건에 맞는 Suno v6용 완편 가사(lyrics)와, 장르·분위기·보컬·템포·줄거리·클린 믹스를 반영한 영문 Suno 스타일 프롬프트(style_prompt, 120~400자)를 함께 새로 창작해 JSON으로만 반환하세요.",
   ];
   return lines.join("\n");
 }
 
-function parseModelContent(content: string): { title: string; lyrics: string } | null {
+function parseModelContent(content: string): { title: string; lyrics: string; style_prompt: string } | null {
   const cleaned = content.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
-  const tryParse = (text: string): { title?: unknown; lyrics?: unknown } | null => {
+  const tryParse = (
+    text: string,
+  ): { title?: unknown; lyrics?: unknown; style_prompt?: unknown; stylePrompt?: unknown } | null => {
     try {
       const obj = JSON.parse(text);
-      return obj && typeof obj === "object" ? (obj as { title?: unknown; lyrics?: unknown }) : null;
+      return obj && typeof obj === "object"
+        ? (obj as { title?: unknown; lyrics?: unknown; style_prompt?: unknown; stylePrompt?: unknown })
+        : null;
     } catch {
       return null;
     }
@@ -230,7 +243,21 @@ function parseModelContent(content: string): { title: string; lyrics: string } |
       .find((l) => l && !l.startsWith("["));
     title = (firstLine ? firstLine.slice(0, 24) : "AI 맞춤 가사").trim();
   }
-  return { title: title.slice(0, 60), lyrics };
+
+  // style_prompt 는 모델이 누락해도 가사만으로 정상 동작하도록 빈 문자열로 호환 유지한다.
+  // (스네이크 케이스 style_prompt 우선, 혹시 camelCase stylePrompt 로 와도 받아 준다)
+  const rawStyle =
+    typeof obj?.style_prompt === "string" ? obj.style_prompt : typeof obj?.stylePrompt === "string" ? obj.stylePrompt : "";
+  const stylePrompt = rawStyle
+    .replace(/^```[a-z]*\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .replace(/\s*\n+\s*/g, " ")
+    .replace(/^["'“”‘’]+|["'“”‘’]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 1000);
+
+  return { title: title.slice(0, 60), lyrics, style_prompt: stylePrompt };
 }
 
 interface ProviderCallResult {
@@ -253,7 +280,7 @@ async function callOpenAi(userPrompt: string, timeoutMs: number): Promise<Provid
       body: JSON.stringify({
         model: MODEL_OPENAI,
         temperature: 0.88,
-        max_tokens: 1100,
+        max_tokens: 1300,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
@@ -287,7 +314,7 @@ async function callClaude(userPrompt: string, timeoutMs: number): Promise<Provid
       signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         model: MODEL_CLAUDE,
-        max_tokens: 1600,
+        max_tokens: 1800,
         temperature: 0.88,
         system: SYSTEM_PROMPT,
         messages: [{ role: "user", content: userPrompt }],
@@ -375,7 +402,7 @@ export async function POST(req: Request) {
   });
   const order: LyricsProvider[] = requested === "claude" ? ["claude", "openai"] : ["openai", "claude"];
   let providerUsed: LyricsProvider | null = null;
-  let result: { title: string; lyrics: string } | null = null;
+  let result: { title: string; lyrics: string; style_prompt: string } | null = null;
   let lastError = "";
   const failures: string[] = [];
   for (let i = 0; i < order.length; i++) {
@@ -447,6 +474,7 @@ export async function POST(req: Request) {
     ok: true,
     title: result.title,
     lyrics: result.lyrics,
+    style_prompt: result.style_prompt || "",
     usage,
     provider_used: providerUsed,
     fallback,

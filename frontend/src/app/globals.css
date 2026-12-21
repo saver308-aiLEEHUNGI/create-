@@ -1879,6 +1879,27 @@ a.sph-copy {
 }
 
 /* ---------- ✨ AI 맞춤 작사 · 예시 가사 경고 ---------- */
+.sph-ai-dual-notice {
+  margin: 0;
+  border: 1px dashed color-mix(in srgb, var(--primary) 52%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--primary) 9%, var(--surface));
+  padding: 7px 10px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 1.5;
+  color: var(--text);
+}
+.sph-ai-dual-notice b {
+  color: var(--primary);
+}
+.sph-summary-ai-note {
+  margin: 2px 0 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--primary);
+}
 .sph-ai-panel {
   display: flex;
   flex-direction: column;
@@ -2800,6 +2821,21 @@ a.sph-copy {
   font-size: 0.76rem;
   line-height: 1.55;
   color: var(--muted);
+}
+.suno-promo p.suno-promo-ai {
+  display: inline-block;
+  margin-top: 8px;
+  border: 1px solid color-mix(in srgb, var(--primary) 38%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
+  padding: 6px 10px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 1.5;
+  color: var(--text);
+}
+.suno-promo p.suno-promo-ai b {
+  color: var(--primary);
 }
 .suno-promo-cta {
   flex-shrink: 0;

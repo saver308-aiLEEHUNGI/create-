@@ -564,6 +564,8 @@ interface AiLyricsState {
   title: string;
   text: string;
   key: string;
+  /** AI가 곡의 장르·분위기·줄거리에 맞춰 함께 만든 영문 Suno 스타일 프롬프트 (없을 수 있음) */
+  stylePrompt?: string;
   /** 실제로 가사를 쓴 엔진 (자동 백업 시 선택한 엔진과 다를 수 있음) */
   providerUsed?: LyricsProvider;
   modelUsed?: string;
@@ -688,6 +690,11 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const isEdited = hasLyricsBox && editedText !== null && editedText !== baseLyricsText;
   /* 고친 가사 · AI 가사 보존 상태 — 장르·분위기·주제 칩을 눌러도 가사 칸을 덮어쓰지 않는다 */
   const isProtected = isAiLyrics || isEdited;
+  /* ✨ AI 맞춤 프롬프트 — POST /api/lyrics 응답의 style_prompt 가 있으면 기본 템플릿 대신 스타일 프롬프트 칸에 즉시 반영한다.
+     [↩️ 예시로 되돌리기]로 aiLyrics 가 해제되면 기본 템플릿(result.stylePrompt)으로 돌아간다. */
+  const aiStylePrompt = aiLyrics?.stylePrompt?.trim() ?? "";
+  const hasAiStylePrompt = aiStylePrompt.length > 0;
+  const effectiveStylePrompt = hasAiStylePrompt ? aiStylePrompt : result.stylePrompt;
 
   const styleSummaryEn = useMemo(() => {
     const parts = genre.style.split(",").map((s) => s.trim());
@@ -861,7 +868,11 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
      AI 가사 · 직접 고친 가사가 사라지므로 확인을 받은 뒤에만 되돌린다. */
   function revertToExample() {
     if (isAiLyrics || isEdited) {
-      const ok = window.confirm("AI 가사나 직접 고친 가사가 사라집니다. 예시 가사로 되돌릴까요?");
+      const ok = window.confirm(
+        isAiLyrics
+          ? "AI 가사·맞춤 스타일 프롬프트와 직접 고친 가사가 사라집니다. 예시 가사와 기본 프롬프트로 되돌릴까요?"
+          : "직접 고친 가사가 사라집니다. 예시 가사로 되돌릴까요?",
+      );
       if (!ok) return;
     }
     setAiLyrics(null);
@@ -917,6 +928,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
         ok: true;
         title: string;
         lyrics: string;
+        style_prompt?: string;
         usage: LyricsUsage;
         provider_used?: LyricsProvider;
         fallback?: boolean;
@@ -939,6 +951,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       setAiLyrics({
         title: data.title,
         text: data.lyrics,
+        stylePrompt: typeof data.style_prompt === "string" ? data.style_prompt.trim() : "",
         key: `${Date.now()}`,
         providerUsed: data.provider_used,
         modelUsed: data.model_used,
@@ -1005,7 +1018,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       return;
     }
     const finalTitle = (noteTitle.trim() || aiLyrics?.title || `${genre.name} 가사`).slice(0, 120);
-    const signature = `${finalTitle}|${lyricsText}|${result.stylePrompt}|${result.excludePrompt}`;
+    const signature = `${finalTitle}|${lyricsText}|${effectiveStylePrompt}|${result.excludePrompt}`;
     /* 연속 중복 저장 방지 — 요청 전에 서명을 먼저 기록해 빠른 연속 클릭에도 1건만 저장 */
     if (lastSavedKeyRef.current === signature) return;
     const prevSignature = lastSavedKeyRef.current;
@@ -1019,7 +1032,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
         body: JSON.stringify({
           title: finalTitle,
           lyrics: lyricsText,
-          stylePrompt: result.stylePrompt,
+          stylePrompt: effectiveStylePrompt,
           excludeStyles: result.excludePrompt,
           genre: genre.name,
           mood: mood.label,
@@ -1055,9 +1068,11 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     {
       key: "style",
       title: "🎼 Suno Style Prompt (영문)",
-      hint: "Suno ‘Style of Music’ 칸에 붙여넣기",
-      text: result.stylePrompt,
-      render: <p className="sph-out-text">{result.stylePrompt}</p>,
+      hint: hasAiStylePrompt
+        ? `${aiLyrics?.providerUsed ? `${PROVIDER_LABEL[aiLyrics.providerUsed]}가 ` : "AI가 "}이 곡의 장르·분위기·줄거리에 맞춰 만든 맞춤 프롬프트예요 · [↩️ 예시로 되돌리기]를 누르면 기본 프롬프트로 돌아가요`
+        : "Suno ‘Style of Music’ 칸에 붙여넣기",
+      text: effectiveStylePrompt,
+      render: <p className="sph-out-text">{effectiveStylePrompt}</p>,
     },
     {
       key: "exclude",
@@ -1097,7 +1112,8 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       />
       <p className="mt-1.5 text-[0.78rem] leading-relaxed text-muted">
         장르를 고르면 히트형 표준 프롬프트(뼈대)가 채워져요. <b className="text-ink">분위기·보컬·템포</b>를 고르고 <b className="text-ink">주제·줄거리</b>를
-        입력하면 스타일 요약과 시적 완편 가사까지 바로 만들어 드려요.
+        입력하면 스타일 요약과 시적 완편 가사까지 바로 만들어 드려요. 로그인하면 <b className="text-ink">Claude · ChatGPT</b>로 가사뿐만 아니라 곡에 맞는{" "}
+        <b className="text-ink">Suno 스타일 프롬프트</b>도 함께 만들 수 있어요.
       </p>
 
       {/* ① 장르 */}
@@ -1289,8 +1305,11 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
 
         {/* ✨ AI 맞춤 작사 — 로그인 회원 전용 (Free 월 5회 · Starter 월 50회 · Pro 월 150회 · 관리자 무제한) */}
         <div className="sph-ai-panel mt-2" data-sph="ai-panel">
+          <p className="sph-ai-dual-notice" data-sph="ai-dual-notice">
+            ✨ <b>Claude · ChatGPT</b>로 <b>가사뿐만 아니라</b> 곡에 맞는 <b>Suno 스타일 프롬프트</b>도 함께 만들 수 있어요
+          </p>
           <div className="sph-provider-row">
-            <span className="sph-provider-label">🎛️ 작사 엔진 선택</span>
+            <span className="sph-provider-label">🎛️ 작사·프롬프트 엔진 선택</span>
             <div className="sph-provider-toggle" role="group" aria-label="AI 작사 엔진 선택">
               <button
                 type="button"
@@ -1331,7 +1350,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                 void generateAiLyrics();
               }}
             >
-              {aiBusy ? "✨ AI가 새 가사를 짓는 중…" : "✨ AI 맞춤 작사 (나만의 새 가사)"}
+              {aiBusy ? "✨ AI가 가사와 스타일 프롬프트를 짓는 중…" : "✨ AI 맞춤 작사 + 스타일 프롬프트"}
             </button>
             <span className="sph-ai-usage" data-sph="ai-usage">
               {canUseAi
@@ -1350,8 +1369,8 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
           </div>
           {!canUseAi ? (
             <p className="sph-ai-loginmsg" data-sph="ai-login-guide">
-              🔐 AI 맞춤 작사는 <b>로그인 회원만</b> 이용할 수 있어요. 로그인하면 예시 가사와 겹치지 않는 <b>나만의 새 가사</b>를
-              만들어 드려요. (Free 월 5회 · Starter 월 50회 · Pro 월 150회 · 관리자 무제한)
+              🔐 AI 맞춤 작사는 <b>로그인 회원만</b> 이용할 수 있어요. 로그인하면 예시 가사와 겹치지 않는 <b>나만의 새 가사</b>와 곡에 맞는{" "}
+              <b>Suno 스타일 프롬프트</b>를 함께 만들어 드려요. (Free 월 5회 · Starter 월 50회 · Pro 월 150회 · 관리자 무제한)
             </p>
           ) : null}
           {aiError ? (
@@ -1484,7 +1503,14 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
 
             {/* 스타일 프롬프트 요약 */}
             <div className="sph-style-summary" data-sph="style-summary">
-              <div className="sph-summary-title">🎼 스타일 프롬프트 요약</div>
+              <div className="sph-summary-title">
+                🎼 스타일 프롬프트 요약
+                {hasAiStylePrompt ? (
+                  <span className="sph-badge sph-badge-ai" data-sph="summary-ai-badge">
+                    ✨ AI 맞춤 프롬프트 적용 중
+                  </span>
+                ) : null}
+              </div>
               <div className="sph-summary-pills">
                 <span>
                   {genre.emoji} {genre.name}
@@ -1504,6 +1530,11 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
               <p className="sph-summary-en" data-sph="style-summary-en">
                 {styleSummaryEn}
               </p>
+              {hasAiStylePrompt ? (
+                <p className="sph-summary-ai-note" data-sph="style-ai-note">
+                  ✨ 아래 <b>🎼 Suno Style Prompt</b> 칸에는 AI가 이 곡의 장르·분위기·줄거리에 맞춰 만든 맞춤 프롬프트가 적용돼 있어요.
+                </p>
+              ) : null}
             </div>
 
             {/* 💾 곡 제목 입력 + 내 방 보관함에 날짜별 저장 */}
@@ -1600,11 +1631,16 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                             : `작성 엔진: ${PROVIDER_LABEL[aiLyrics.providerUsed]}${aiLyrics.modelUsed ? ` · ${aiLyrics.modelUsed}` : ""}`}
                         </span>
                       ) : null}
+                      {hasAiStylePrompt ? (
+                        <span className="sph-engine-line" data-sph="ai-style-info">
+                          🎼 아래 Suno Style Prompt 칸에 이 곡에 맞는 맞춤 스타일 프롬프트를 함께 만들었어요
+                        </span>
+                      ) : null}
                     </div>
                   ) : (
                     <div className="sph-example-warn" data-sph="example-warn" role="alert">
-                      ⚠️ 예시 가사입니다 — 그대로 쓰면 다른 분과 겹칠 수 있으니 직접 고쳐 쓰거나 [✨ AI 맞춤 작사]로 나만의 새 가사를
-                      만드세요
+                      ⚠️ 예시 가사입니다 — 그대로 쓰면 다른 분과 겹칠 수 있으니 직접 고쳐 쓰거나 [✨ AI 맞춤 작사]로 나만의 새 가사와
+                      곡에 맞는 스타일 프롬프트를 함께 만드세요
                     </div>
                   )}
                   <textarea
@@ -1631,14 +1667,37 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                 <div className="sph-outtitle">
                   {o.title}
                   {o.key === "style" ? (
-                    <span
-                      className={`sph-count ${
-                        result.stylePrompt.length >= 250 && result.stylePrompt.length <= 450 ? "ok" : "over"
-                      }`}
-                      data-sph="style-count"
-                    >
-                      글자 수 {result.stylePrompt.length} / 1000 (권장 250~450자)
-                    </span>
+                    <>
+                      {hasAiStylePrompt ? (
+                        <>
+                          <span className="sph-badge sph-badge-ai" data-sph="style-ai-badge">
+                            ✨ AI 맞춤 프롬프트
+                          </span>
+                          {aiLyrics?.providerUsed ? (
+                            <span
+                              className={`sph-badge sph-badge-engine ${aiLyrics.providerUsed === "claude" ? "claude" : "gpt"}`}
+                              data-sph="style-engine-badge"
+                            >
+                              {aiLyrics.providerUsed === "claude" ? "✨ Claude 작성" : "⚡ GPT 작성"}
+                            </span>
+                          ) : null}
+                        </>
+                      ) : null}
+                      <span
+                        className={`sph-count ${
+                          hasAiStylePrompt
+                            ? effectiveStylePrompt.length >= 120 && effectiveStylePrompt.length <= 400
+                              ? "ok"
+                              : "over"
+                            : effectiveStylePrompt.length >= 250 && effectiveStylePrompt.length <= 450
+                              ? "ok"
+                              : "over"
+                        }`}
+                        data-sph="style-count"
+                      >
+                        글자 수 {effectiveStylePrompt.length} / 1000 (권장 {hasAiStylePrompt ? "120~400" : "250~450"}자)
+                      </span>
+                    </>
                   ) : null}
                 </div>
                 <div className="sph-outhint">{o.hint}</div>

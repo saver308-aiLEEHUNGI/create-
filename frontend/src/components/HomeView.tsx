@@ -270,6 +270,9 @@ export function HomeView() {
               체험하고, 생성된 가사는 편집·복사해 그대로 Suno에 붙여넣으세요. 로그인 회원은 <b className="text-ink">✨ AI 맞춤 작사</b>로
               예시와 겹치지 않는 나만의 새 가사도 만들 수 있어요.
             </p>
+            <p className="suno-promo-ai" data-sph="promo-ai">
+              ✨ <b>Claude · ChatGPT</b>로 가사뿐만 아니라 곡에 맞는 <b>Suno 스타일 프롬프트</b>도 함께 만들 수 있어요
+            </p>
           </div>
           <Link href="/studio?sph=1" className="suno-promo-cta">
             ✍️ 시적 가사 · 프롬프트 만들기 ›

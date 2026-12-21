@@ -493,6 +493,9 @@ export function StudioView() {
               주제·줄거리를 고르면 13종 장르 스타일 프롬프트를 v6 황금 순서(<b>sung in Korean</b> → 장르 → BPM → 보컬 → 악기 → 믹스)로 조립하고,
               시적 완편 가사를 바로 만들어 드려요. 로그인 회원은 <b>✨ AI 맞춤 작사</b>로 예시와 겹치지 않는 나만의 새 가사도 만들 수 있어요.
             </p>
+            <p className="suno-promo-ai" data-sph="studio-promo-ai">
+              ✨ <b>Claude · ChatGPT</b>로 가사뿐만 아니라 곡에 맞는 <b>Suno 스타일 프롬프트</b>도 함께 만들 수 있어요
+            </p>
           </div>
           <button type="button" className="suno-promo-cta" data-sph="studio-promo-cta" onClick={openPromptHelper}>
             ✍️ Suno용 도우미 열기 ›
@@ -570,7 +573,7 @@ export function StudioView() {
         >
           <span className="min-w-0">
             <b>🎹 Suno용 프롬프트 도우미</b>
-            <small>Suno v6 황금 순서 프롬프트(13종) + 주제·줄거리로 만드는 시적 완편 가사</small>
+            <small>Suno v6 황금 순서 프롬프트(13종) + 주제·줄거리로 만드는 시적 완편 가사 · Claude·ChatGPT 가사 &amp; 맞춤 스타일 프롬프트</small>
           </span>
           <span className="sph-toggle-cta">{promptOpen ? "접기 ▲" : "열기 ▼"}</span>
         </button>
