@@ -13,6 +13,8 @@ interface BgmTrack {
   instrumental: boolean;
   minutes: number | null;
   audioUrl: string | null;
+  /** true = 60초 미리듣기만 제공 (비구독자·방문자) */
+  previewOnly?: boolean;
 }
 
 interface BgmResponse {
@@ -20,6 +22,8 @@ interface BgmResponse {
   plans: { tier: string; label: string; priceKrw: number; note: string }[];
   filters: { industry: string; timeSlot: string; genre: string };
   certification: { title: string; note: string };
+  /** 매장 BGM 구독자·관리자만 완곡 발급 */
+  fullAccess?: boolean;
   demo: boolean;
 }
 
@@ -97,6 +101,9 @@ export function BgmView() {
             </button>
           ))}
         </div>
+        <p className="mt-1.5 text-[0.68rem] leading-relaxed text-muted">
+          ※ 유료 결제·구독 기능은 준비 중입니다(현재 결제·청구 없음). 완곡 청취는 매장 BGM 구독자·관리자에게만 제공되고, 그 밖에는 60초 미리듣기만 재생됩니다.
+        </p>
       </Card>
 
       <Card>
@@ -156,7 +163,14 @@ export function BgmView() {
                 {current.bpm ? ` · ${current.bpm} BPM` : ""}
               </span>
               {current.audioUrl ? (
-                <audio ref={audioRef} controls className="w-full" />
+                <>
+                  {current.previewOnly ? (
+                    <span className="text-[0.68rem] font-semibold text-amber-700 dark:text-amber-300">
+                      🔒 60초 미리듣기 — 완곡은 매장 BGM 구독(준비 중) 후 제공됩니다.
+                    </span>
+                  ) : null}
+                  <audio ref={audioRef} controls className="w-full" />
+                </>
               ) : (
                 <span className="text-[0.72rem] text-muted">체험 모드: 실제 스트리밍 URL 은 R2 연결 후 제공됩니다.</span>
               )}

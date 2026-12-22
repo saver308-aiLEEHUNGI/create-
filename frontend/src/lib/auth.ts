@@ -74,10 +74,13 @@ export async function resolveSession(req: Request): Promise<Session | null> {
   if (!row) return null;
 
   const db = getServiceClient();
+  // 거절(rejected)·미완료(draft) 업로드는 월 한도에 차감하지 않는다 (v_monthly_uploads 와 같은 기준).
   const { count } = await db
     .from("songs")
     .select("id", { count: "exact", head: true })
     .eq("user_id", row.id)
+    .neq("status", "draft")
+    .neq("status", "rejected")
     .gte("created_at", monthStartIso());
 
   const plan = planOf(row.plan);
