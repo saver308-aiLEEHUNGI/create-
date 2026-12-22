@@ -515,3 +515,31 @@ def test_pipeline_does_not_raise_already_loud_song(tmp_path):
     assert applied["lufs_normalize"]["gain_db"] <= 0.0
     assert applied["true_peak_limiter"]["measured_dbtp"] <= -0.95
 
+
+
+def test_process_endpoint_spawns_render_job_when_spawner_registered(monkeypatch):
+    """/process 는 spawner 가 등록되면 GPU 작업을 spawn 하고 바로 202 로 응답한다 (웹 컨테이너 대기 없음)."""
+    from fastapi.testclient import TestClient
+
+    spawned: list[dict] = []
+    monkeypatch.setattr(main, "ENGINE_API_KEY", "test-engine-key")
+    monkeypatch.setattr(main, "RUN_SYNC", False)
+    monkeypatch.setattr(main, "set_render_spawner", main.set_render_spawner, raising=False)
+    main.set_render_spawner(lambda payload: spawned.append(payload))
+    try:
+        client = TestClient(main.app)
+        body = {
+            "job_id": "11111111-2222-3333-4444-777777777777",
+            "mode": "simple",
+            "inputs": [{"url": "https://x.r2.cloudflarestorage.com/a.wav", "kind": "master"}],
+            "params": {"genre": "발라드"},
+            "output": {"sample_rate": SR, "bit_depth": 24},
+            "callback_url": None,
+        }
+        res = client.post("/process", json=body, headers={"authorization": "Bearer test-engine-key"})
+        assert res.status_code == 202
+        assert res.json().get("spawned") is True
+        assert len(spawned) == 1 and spawned[0]["job_id"] == "11111111-2222-3333-4444-777777777777"
+        assert "inputs" in spawned[0]
+    finally:
+        main.set_render_spawner(None)

@@ -9,6 +9,13 @@ Modal 배포 — 같은 FastAPI 앱을 서버리스 GPU로 올린다.
 
 배포 후 URL 예: https://<workspace>--kaim-audio-engine.modal.run
 Next.js 쪽 AUDIO_ENGINE_URL 에 그 주소를 넣고 AUDIO_ENGINE_PROVIDER=modal 로 둔다.
+
+구조 (2026-12-22 분리)
+  · engine      — 웹 엔드포인트(CPU). /process 는 입력 검증 후 GPU 작업을 render_job 으로 spawn 하고
+                  곧바로 202 로 응답한다. /analyze(1차 청음)와 /health 도 여기서 처리한다.
+  · render_job  — GPU 믹싱·마스터링 작업(최대 2컨테이너 · 작업당 1건). 웹 요청과 무관하게 큐에서 실행된다.
+  GPU 2대가 모두 바빠도 세 번째·네 번째 요청은 웹 컨테이너가 즉시 접수하므로 20초 타임아웃으로
+  실패하거나, 실패 처리된 작업이 나중에 Modal 에서 뒤늦게 실행되는 일이 없다.
 """
 from __future__ import annotations
 
@@ -47,7 +54,7 @@ volume = modal.Volume.from_name("kaim-models", create_if_missing=True)
     gpu="A10G",
     timeout=1800,
     memory=16384,
-    # GPU 비용 상한: 컨테이너는 아무리 바빠도 2개까지만 동시에 띄운다.
+    # GPU 비용 상한: GPU 컨테이너는 아무리 바빠도 2개까지만 동시에 띄운다.
     # 작업당 1건(modal.concurrent max_inputs=1)이므로 동시 처리도 최대 2건이다.
     # (워크스페이스 지출 한도는 Modal 콘솔 Settings > Billing > Spending limit 에서 설정한다)
     max_containers=2,
@@ -61,11 +68,33 @@ volume = modal.Volume.from_name("kaim-models", create_if_missing=True)
     env={"TORCH_HOME": "/models/torch", "STEM_SEPARATOR": "auto"},
 )
 @modal.concurrent(max_inputs=1)
+def render_job(payload: dict) -> None:
+    """GPU 믹싱·마스터링 작업 1건. 웹 엔드포인트가 spawn() 으로 큐에 넣고 바로 응답한다."""
+    import sys
+
+    sys.path.insert(0, "/app")
+    from main import ProcessRequest, run_job
+
+    run_job(ProcessRequest(**payload))
+
+
+@app.function(
+    image=image,
+    # 웹 엔드포인트는 GPU 가 필요 없다 — 입력 검증 · render_job spawn · 경량 /analyze 만 수행한다.
+    timeout=300,
+    memory=4096,
+    max_containers=4,
+    secrets=[modal.Secret.from_name("kaim-audio")],
+    env={"KAIM_MODAL_SPAWN": "1"},
+)
+@modal.concurrent(max_inputs=8)
 @modal.asgi_app()
 def engine():
     import sys
 
     sys.path.insert(0, "/app")
-    from main import app as fastapi_app
+    import main as engine_main
 
-    return fastapi_app
+    # /process 는 GPU 작업을 render_job 으로 spawn 하고 곧바로 202 로 응답한다.
+    engine_main.set_render_spawner(lambda payload: render_job.spawn(payload))
+    return engine_main.app

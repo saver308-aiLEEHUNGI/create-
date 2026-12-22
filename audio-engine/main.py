@@ -34,7 +34,7 @@ import shutil
 import tempfile
 import time
 import traceback
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 from urllib.parse import urlparse
 
 import httpx
@@ -53,6 +53,15 @@ MAX_INPUT_BYTES = int(os.environ.get("MAX_INPUT_BYTES", str(400 * 1024 * 1024)))
 ALLOW_FILE_URLS = os.environ.get("ALLOW_FILE_URLS", "0") == "1"
 RUN_SYNC = os.environ.get("RUN_SYNC", "0") == "1"
 CALLBACK_ATTEMPTS = 3
+# Modal 배포에서는 웹 컨테이너가 GPU 작업을 별도 함수(render_job)로 spawn 한다.
+# 로컬/self 호스팅(RUN_SYNC·uvicorn)에서는 None 이고 기존 BackgroundTasks 경로를 쓴다.
+_RENDER_SPAWNER: Callable[[dict[str, Any]], Any] | None = None
+
+
+def set_render_spawner(spawner: Callable[[dict[str, Any]], Any] | None) -> None:
+    """GPU 작업을 다른 Modal 함수로 spawn 하는 함수를 등록한다 (modal_app.engine 이 호출)."""
+    global _RENDER_SPAWNER
+    _RENDER_SPAWNER = spawner
 # SSRF 방지 — 내려받기 허용 호스트(쉼표 구분, 앞에 점을 붙이면 서브도메인 포함)와 콜백 허용 호스트
 ALLOWED_DOWNLOAD_HOSTS = os.environ.get("ALLOWED_DOWNLOAD_HOSTS", ".r2.cloudflarestorage.com")
 ALLOWED_CALLBACK_HOSTS = os.environ.get(
@@ -364,6 +373,11 @@ def process(req: ProcessRequest, tasks: BackgroundTasks, _: None = Depends(requi
     if RUN_SYNC:
         run_job(req)
         return JSONResponse({"job_id": req.job_id, "status": "accepted", "sync": True}, status_code=202)
+    if _RENDER_SPAWNER is not None:
+        # GPU 작업은 별도 Modal 함수(render_job)로 spawn — GPU 2대가 모두 바빠도 웹 요청은 대기 없이 바로 응답한다.
+        # spawn 자체가 실패하면 예외 → 500 (큐에 남는 작업이 없어 나중에 뒤늦게 실행되지 않는다).
+        _RENDER_SPAWNER(req.model_dump())
+        return JSONResponse({"job_id": req.job_id, "status": "accepted", "spawned": True}, status_code=202)
     tasks.add_task(run_job, req)
     return JSONResponse({"job_id": req.job_id, "status": "accepted"}, status_code=202)
 
