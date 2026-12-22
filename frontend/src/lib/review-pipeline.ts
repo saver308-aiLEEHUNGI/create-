@@ -7,7 +7,8 @@ import { finalGrade, REWARD_POINTS } from "./scoring";
  *
  * 1단계  AI 청음        : /analyze → ai_score (70점 미만이면 재생성 권장으로 종결)
  * 2단계  회원 블라인드  : 5인 × 90초 × 4항목 → blind_score
- * 3단계  상위 % 판정    : 상위 10% 이내만 3차 진출, 아니면 OPEN 확정
+ * 3단계  3차 진출 판정  : 점수 있는 곡이 30곡 미만이면 블라인드 75점 이상,
+ *                          30곡 이상이면 상위 10% 이내만 3차 진출, 아니면 OPEN 확정
  * 4단계  전문가 심사    : 3인 교차 → expert_score
  * 5단계  등급 확정      : PREMIUM / SELECTED → 차트·매장 배치, 포인트 지급
  */
@@ -15,14 +16,19 @@ import { finalGrade, REWARD_POINTS } from "./scoring";
 export const STAGES: { stage: SongStage; label: string; short: string; detail: string }[] = [
   { stage: 1, label: "1차 AI 청음", short: "1차 AI 검사", detail: "GPU 청음 엔진이 음질·밸런스·구조를 분석 (즉시)" },
   { stage: 2, label: "2차 회원 블라인드", short: "2차 회원 블라인드", detail: "평가단 5인 · 최소 90초 청취 · 4항목 채점 (1~3일)" },
-  { stage: 3, label: "상위 % 판정", short: "상위 % 판정", detail: "블라인드 점수 상위 10% 이내만 3차 진출" },
+  { stage: 3, label: "3차 진출 판정", short: "3차 진출 판정", detail: "점수 곡 30곡 미만: 블라인드 75점 이상 / 30곡 이상: 상위 10% 이내 진출" },
   { stage: 4, label: "3차 전문가 심사", short: "3차 전문가 정밀", detail: "현업 작곡가 3인 교차 정밀 심사" },
   { stage: 5, label: "최종 등급 확정", short: "등급 확정", detail: "PREMIUM·SELECTED 확정 → 차트·매장 BGM 배치" },
 ];
 
 export const BLIND_QUORUM = 5;
 export const EXPERT_QUORUM = 3;
+/** 점수 있는 곡이 이 수 이상 모이면 상위 % 기준, 미만이면 절대 점수 기준을 쓴다 */
+export const EXPERT_ENTRY_POOL_MIN = 30;
+/** 상위 % 기준 3차 진출 컷 */
 export const EXPERT_ENTRY_TOP_PCT = 10;
+/** 점수 있는 곡이 30곡 미만일 때 3차 진출 절대 기준 (블라인드 0~100점) */
+export const EXPERT_ENTRY_ABSOLUTE_SCORE = 75;
 
 export function stageLabel(stage: SongStage): string {
   return STAGES.find((s) => s.stage === stage)?.label ?? `${stage}단계`;
@@ -104,6 +110,8 @@ export interface TransitionContext {
   topPct: number | null;
   expertCount: number;
   expertScore: number | null;
+  /** 블라인드 점수가 있는(집계된) 전체 곡 수 — 30곡 미만이면 절대 점수 기준 */
+  scoredSongCount?: number;
 }
 
 export function evaluateAdvance(song: Song, ctx: TransitionContext): Transition {
@@ -148,6 +156,32 @@ export function evaluateAdvance(song: Song, ctx: TransitionContext): Transition 
       };
     }
     case 3: {
+      const blind = ctx.blindScore ?? song.blindScore;
+      const scored = ctx.scoredSongCount ?? 0;
+
+      // ① 점수 있는 곡이 30곡 미만: 상위 % 대신 절대 기준 (블라인드 75점 이상 진출)
+      if (scored < EXPERT_ENTRY_POOL_MIN) {
+        if (blind === null) {
+          return { kind: "blocked", reason: "블라인드 점수 집계에 실패했습니다. 잠시 후 다시 시도해 주세요." };
+        }
+        if (blind < EXPERT_ENTRY_ABSOLUTE_SCORE) {
+          return {
+            kind: "finalized",
+            stage: 3,
+            grade: "OPEN",
+            message: `2차 블라인드 ${blind}점 — 점수 있는 곡이 ${scored}곡(30곡 미만)일 때의 3차 진출 기준(블라인드 ${EXPERT_ENTRY_ABSOLUTE_SCORE}점 이상)에 들지 못해 OPEN 등급으로 확정되었습니다. OPEN 곡은 일반 차트·매장 BGM에는 노출되지 않습니다.`,
+            awardPoints: 0,
+          };
+        }
+        return {
+          kind: "advanced",
+          stage: 4,
+          message: `2차 블라인드 ${blind}점(절대 기준 ${EXPERT_ENTRY_ABSOLUTE_SCORE}점 이상 · 점수 곡 ${scored}곡) → 3차 전문가 심사(3인)로 배정되었습니다. +${REWARD_POINTS.expertEntry}P 적립.`,
+          awardPoints: REWARD_POINTS.expertEntry,
+        };
+      }
+
+      // ② 점수 있는 곡이 30곡 이상: 기존 상위 10% 기준
       if (ctx.topPct === null) {
         return { kind: "blocked", reason: "상위 % 산출에 실패했습니다. 잠시 후 다시 시도해 주세요." };
       }
@@ -156,7 +190,7 @@ export function evaluateAdvance(song: Song, ctx: TransitionContext): Transition 
           kind: "finalized",
           stage: 3,
           grade: "OPEN",
-          message: `상위 ${ctx.topPct}% — 3차 전문가 진출 기준(상위 10%)에 들지 못해 OPEN 등급으로 확정되었습니다. 차트·매장 BGM에는 계속 노출됩니다.`,
+          message: `상위 ${ctx.topPct}% — 3차 전문가 진출 기준(상위 10%)에 들지 못해 OPEN 등급으로 확정되었습니다. OPEN 곡은 일반 차트·매장 BGM에는 노출되지 않습니다.`,
           awardPoints: 0,
         };
       }
@@ -199,7 +233,7 @@ export function evaluateAdvance(song: Song, ctx: TransitionContext): Transition 
             ? `PREMIUM 확정 — 전문가 차트·매장 BGM 최상위 배치. +${award}P 적립.`
             : grade === "SELECTED"
               ? "SELECTED 확정 — 일반 차트(TOP 50·장르 TOP 30)에 반영되었습니다."
-              : "OPEN 확정 — 기본검사를 통과했습니다. 스튜디오 보정 후 재도전할 수 있습니다.",
+              : "OPEN 확정 — 기본검사를 통과했습니다. OPEN 곡은 일반 차트·매장 BGM에는 노출되지 않으며, 스튜디오 보정 후 재도전할 수 있습니다.",
         awardPoints: award,
       };
     }

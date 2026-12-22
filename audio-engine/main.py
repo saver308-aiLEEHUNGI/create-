@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import shutil
@@ -34,6 +35,7 @@ import tempfile
 import time
 import traceback
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
@@ -51,6 +53,11 @@ MAX_INPUT_BYTES = int(os.environ.get("MAX_INPUT_BYTES", str(400 * 1024 * 1024)))
 ALLOW_FILE_URLS = os.environ.get("ALLOW_FILE_URLS", "0") == "1"
 RUN_SYNC = os.environ.get("RUN_SYNC", "0") == "1"
 CALLBACK_ATTEMPTS = 3
+# SSRF 방지 — 내려받기 허용 호스트(쉼표 구분, 앞에 점을 붙이면 서브도메인 포함)와 콜백 허용 호스트
+ALLOWED_DOWNLOAD_HOSTS = os.environ.get("ALLOWED_DOWNLOAD_HOSTS", ".r2.cloudflarestorage.com")
+ALLOWED_CALLBACK_HOSTS = os.environ.get(
+    "ALLOWED_CALLBACK_HOSTS", "k-aimusic.vercel.app,k-aimusic.com,koreaaimusic.com,localhost,127.0.0.1"
+)
 
 app = FastAPI(title="K-AI MUSIC Audio Engine", version=APP_VERSION)
 
@@ -140,8 +147,9 @@ class AnalyzeRequest(BaseModel):
 # 인증
 # --------------------------------------------------------------------------- #
 async def require_api_key(request: Request) -> None:
+    # 키가 비어 있으면 누구에게나 열리므로 아예 요청을 거부한다.
     if not ENGINE_API_KEY:
-        return
+        raise HTTPException(status_code=503, detail="engine api key is not configured")
     auth = request.headers.get("authorization", "")
     token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
     if not hmac.compare_digest(token, ENGINE_API_KEY):
@@ -151,6 +159,51 @@ async def require_api_key(request: Request) -> None:
 # --------------------------------------------------------------------------- #
 # 유틸
 # --------------------------------------------------------------------------- #
+def _host_matches(host: str, patterns: str) -> bool:
+    host = (host or "").lower()
+    for raw in patterns.split(","):
+        pat = raw.strip().lower()
+        if not pat:
+            continue
+        if pat.startswith("."):
+            if host.endswith(pat) and len(host) > len(pat):
+                return True
+        elif host == pat or host.endswith("." + pat):
+            return True
+    return False
+
+
+def _assert_allowed_download_url(url: str) -> None:
+    """SSRF 방지 — 허용된 R2 계열 https 호스트만 내려받는다 (사설/로컬 IP 불가)."""
+    p = urlparse(url)
+    if p.scheme != "https":
+        raise HTTPException(status_code=400, detail="only https download URLs are allowed")
+    host = (p.hostname or "").lower()
+    if not host or not _host_matches(host, ALLOWED_DOWNLOAD_HOSTS):
+        raise HTTPException(status_code=400, detail="download host is not allowed")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+            raise HTTPException(status_code=400, detail="private address is not allowed")
+    except ValueError:
+        pass
+
+
+def _callback_allowed(url: str | None) -> bool:
+    if not url:
+        return False
+    try:
+        p = urlparse(url)
+        host = (p.hostname or "").lower()
+        if p.scheme == "https" and _host_matches(host, ALLOWED_CALLBACK_HOSTS):
+            return True
+        if p.scheme == "http" and host in ("localhost", "127.0.0.1"):
+            return True
+        return False
+    except Exception:
+        return False
+
+
 def download(url: str, dest: str) -> int:
     """presigned URL → 로컬 파일. 크기 제한을 넘으면 중단."""
     if url.startswith("file://"):
@@ -159,8 +212,9 @@ def download(url: str, dest: str) -> int:
         shutil.copyfile(url[7:], dest)
         return os.path.getsize(dest)
 
+    _assert_allowed_download_url(url)
     written = 0
-    with httpx.stream("GET", url, timeout=300.0, follow_redirects=True) as res:
+    with httpx.stream("GET", url, timeout=300.0, follow_redirects=False) as res:
         res.raise_for_status()
         with open(dest, "wb") as fh:
             for chunk in res.iter_bytes(1024 * 512):
@@ -181,6 +235,10 @@ def upload_result(path: str, url: str) -> int:
 
 def post_callback(callback_url: str | None, payload: dict[str, Any]) -> None:
     if not callback_url:
+        return
+    if not _callback_allowed(callback_url):
+        # 허용되지 않은 콜백 주소로는 보내지 않는다 (임의 요청 유도 방지).
+        print(f"[callback] blocked disallowed callback url", flush=True)
         return
     body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     headers = {"content-type": "application/json"}
@@ -290,6 +348,8 @@ def health() -> dict[str, Any]:
         "version": APP_VERSION,
         "gpu": gpu,
         "separator": os.environ.get("STEM_SEPARATOR", "auto"),
+        "api_key_required": bool(ENGINE_API_KEY),
+        "allowed_download_hosts": ALLOWED_DOWNLOAD_HOSTS,
         "pitch_engine": available_pitch_engine(),
         "reference_match": "kaim-refmatch-32band-v1",
         "limiter": "lookahead-truepeak-v2",

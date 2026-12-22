@@ -1,30 +1,41 @@
 """
-스템 분리 — Demucs htdemucs_6s (GPU) 우선, 없으면 밴드 스플릿 대체 모드.
+스템 분리 — Demucs htdemucs_6s (GPU/CPU).
 
 반환하는 6스템 이름은 UI/DB와 동일하다:
   vocals, chorus, drums, bass, guitar, keys
 
-· demucs 모드      : htdemucs_6s 의 (vocals, drums, bass, guitar, piano, other) →
-                     keys←piano, chorus←other 로 매핑
-· band-split 모드  : 저역부터 6개 상보 밴드로 나눠 합이 원본과 같게 만든다.
-                     악기 분리는 아니므로 리포트에 separation 값을 남겨 UI/운영에서 구분한다.
+· demucs 4.0.1 에는 demucs.api 모듈이 없다 → demucs.pretrained.get_model("htdemucs_6s") +
+  demucs.apply.apply_model 로 직접 실행한다 (모델 입력 정규화도 demucs Separator 와 같게).
+  htdemucs_6s 의 (drums, bass, other, vocals, guitar, piano) → keys←piano, chorus←other.
+· 분리에 실패하면 조용히 다른 방식으로 바꾸지 않고 예외를 그대로 올려 작업을 실패 처리한다.
+  (리포트 applied.separation = "demucs")
+· band_split_stems 는 악기 분리가 아닌 테스트·로컬 개발용 대체 모드(prefer="bandsplit")로만 남긴다.
 """
 from __future__ import annotations
 
 import os
-import tempfile
 import threading
 
 import numpy as np
-import soundfile as sf
 from scipy.signal import butter, sosfiltfilt
 
 from dsp import ensure_stereo, resample_audio
 
 STEM_ORDER = ("vocals", "chorus", "drums", "bass", "guitar", "keys")
 
-_separator = None
-_separator_lock = threading.Lock()
+# htdemucs_6s source 이름 → 우리 스템 이름
+_DEMUCS_TO_OURS = {
+    "vocals": "vocals",
+    "drums": "drums",
+    "bass": "bass",
+    "guitar": "guitar",
+    "piano": "keys",
+    "other": "chorus",
+}
+
+_model = None
+_model_device: str | None = None
+_model_lock = threading.Lock()
 
 
 def _device() -> str:
@@ -36,60 +47,96 @@ def _device() -> str:
         return "cpu"
 
 
-def _get_separator(prefer: str = "auto"):
-    """demucs.api.Separator 를 지연 로딩 (모델은 프로세스당 1회)."""
-    global _separator
-    if prefer == "bandsplit":
-        return None
-    with _separator_lock:
-        if _separator is not None:
-            return _separator
+def _get_model():
+    """htdemucs_6s 모델을 지연 로딩 (프로세스당 1회). 로딩 실패는 예외로 올린다."""
+    global _model, _model_device
+    if _model is not None:
+        return _model, _model_device
+    with _model_lock:
+        if _model is not None:
+            return _model, _model_device
         try:
-            from demucs.api import Separator  # type: ignore
-
-            _separator = Separator(model="htdemucs_6s", device=_device(), progress=False)
-            return _separator
-        except Exception:
-            return None
+            from demucs.pretrained import get_model  # type: ignore
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"demucs.pretrained 를 불러올 수 없습니다: {type(exc).__name__}: {exc}") from exc
+        model = get_model("htdemucs_6s")
+        device = _device()
+        model.eval()
+        model.to(device)
+        _model = model
+        _model_device = device
+        return _model, _model_device
 
 
 def separate_six_stems(x: np.ndarray, sr: int, prefer: str = "auto") -> tuple[dict[str, np.ndarray], str]:
+    """
+    x: (channels, samples) float
+    반환: (stems dict, separation label). 정상 분리 label 은 "demucs".
+    prefer == "bandsplit" 일 때만 테스트용 밴드 스플릿을 쓴다.
+    """
     audio = ensure_stereo(x)
-    sep = _get_separator(prefer) if prefer in ("auto", "demucs") else None
 
-    if sep is not None:
-        try:
-            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-                sf.write(tmp.name, audio.T, sr, subtype="FLOAT")
-                path = tmp.name
-            try:
-                _origin, separated = sep.separate_audio_file(path)
-            finally:
-                os.unlink(path)
+    if prefer == "bandsplit":
+        return band_split_stems(audio, sr), "band-split"
 
-            stems: dict[str, np.ndarray] = {}
-            mapping = {"vocals": "vocals", "drums": "drums", "bass": "bass", "guitar": "guitar", "piano": "keys", "other": "chorus"}
-            for demucs_name, our_name in mapping.items():
-                tensor = separated.get(demucs_name)
-                if tensor is None:
-                    stems[our_name] = np.zeros_like(audio)
-                    continue
-                arr = tensor.detach().cpu().numpy() if hasattr(tensor, "detach") else np.asarray(tensor)
-                arr = ensure_stereo(arr)
-                if arr.shape[-1] != audio.shape[-1] or True:
-                    # demucs 는 44.1kHz 고정 → 요청 샘플레이트로 리샘플
-                    arr = resample_audio(arr, 44100, sr)
-                stems[our_name] = _fit_length(arr, audio.shape[-1])
-            return stems, "demucs-htdemucs-6s"
-        except Exception:
-            # 모델 다운로드 실패·메모리 부족 등 → 대체 모드
-            pass
+    import torch  # torch 는 demucs 와 함께 설치된다 (없으면 예외 → 작업 실패)
 
-    return band_split_stems(audio, sr), "band-split"
+    from demucs.apply import apply_model  # type: ignore
+
+    model, device = _get_model()
+    model_sr = int(getattr(model, "samplerate", 44100))
+    model_channels = int(getattr(model, "audio_channels", 2))
+
+    work = audio
+    if sr != model_sr:
+        work = resample_audio(work, sr, model_sr)
+    work = ensure_stereo(work)
+    if work.shape[0] != model_channels:
+        work = work[:model_channels] if work.shape[0] > model_channels else np.vstack([work] * model_channels)
+
+    wav = torch.from_numpy(np.ascontiguousarray(work)).float()
+    if device:
+        wav = wav.to(device)
+
+    # demucs Separator 와 같은 입력 정규화
+    ref = wav.mean(0)
+    mean = ref.mean()
+    std = ref.std()
+    wav_n = (wav - mean) / (std + 1e-8)
+
+    with torch.no_grad():
+        sources = apply_model(
+            model,
+            wav_n[None],
+            device=device,
+            split=True,
+            overlap=0.25,
+            progress=False,
+        )[0]
+    sources = sources * std + mean
+
+    available = list(getattr(model, "sources", []))
+    stems: dict[str, np.ndarray] = {}
+    for idx, src_name in enumerate(available):
+        our_name = _DEMUCS_TO_OURS.get(src_name)
+        if not our_name:
+            continue
+        arr = sources[idx].detach().cpu().numpy() if hasattr(sources[idx], "detach") else np.asarray(sources[idx])
+        arr = ensure_stereo(arr)
+        if sr != model_sr:
+            arr = resample_audio(arr, model_sr, sr)
+        stems[our_name] = _fit_length(arr, audio.shape[-1])
+
+    # 매핑되는 6스템이 모두 있어야 정상 — 하나라도 비면 실패 처리
+    missing = [name for name in STEM_ORDER if name not in stems]
+    if missing:
+        raise RuntimeError(f"Demucs 출력에서 필요한 스템을 찾지 못했습니다: {missing} (model.sources={available})")
+
+    return stems, "demucs"
 
 
 def band_split_stems(x: np.ndarray, sr: int) -> dict[str, np.ndarray]:
-    """상보 밴드 6개 (합 = 원본). 악기 분리가 아닌 스펙트럴 대체 모드."""
+    """상보 밴드 6개 (합 = 원본). 악기 분리가 아닌 테스트·개발 전용 대체 모드."""
     audio = ensure_stereo(x)
 
     def lp(fc: float) -> np.ndarray:

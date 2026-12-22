@@ -1,4 +1,4 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { env, isR2Configured } from "./env";
 
@@ -80,6 +80,32 @@ export async function getObjectStream(key: string, range?: { start: number; end:
   };
 }
 
+/** 오브젝트 실제 크기(바이트). 없으면 null */
+export async function headObjectSize(key: string): Promise<number | null> {
+  try {
+    const res = await r2().send(new HeadObjectCommand({ Bucket: env.r2Bucket, Key: key }));
+    return res.ContentLength === undefined || res.ContentLength === null ? null : Number(res.ContentLength);
+  } catch {
+    return null;
+  }
+}
+
+/** R2 서버 안에서 오브젝트를 다른 키로 복사 (검사 후 최종 보관 경로로 옮길 때 사용) */
+export async function copyObject(sourceKey: string, destKey: string): Promise<void> {
+  const encodedSource = `${env.r2Bucket}/${sourceKey.split("/").map(encodeURIComponent).join("/")}`;
+  await r2().send(
+    new CopyObjectCommand({
+      Bucket: env.r2Bucket,
+      Key: destKey,
+      CopySource: encodedSource,
+    }),
+  );
+}
+
+export async function deleteObject(key: string): Promise<void> {
+  await r2().send(new DeleteObjectCommand({ Bucket: env.r2Bucket, Key: key }));
+}
+
 export async function objectExists(key: string): Promise<boolean> {
   try {
     await r2().send(new GetObjectCommand({ Bucket: env.r2Bucket, Key: key, Range: "bytes=0-0" }));
@@ -96,11 +122,22 @@ const safeName = (name: string) =>
     .replace(/-+/g, "-")
     .slice(-80);
 
-/** songs/{userId}/{yyyy}/{uuid}-{name}.wav */
-export function buildSongKey(userId: string, filename: string): string {
-  const now = new Date();
-  const uuid = crypto.randomUUID();
-  return `songs/${userId}/${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, "0")}/${uuid}-${safeName(filename)}`;
+/**
+ * 업로드 임시 키 — 사용자 ID·파일명을 넣지 않는 불투명 경로.
+ * 차트·블라인드 재생 주소(presigned URL)에 올린 사람 ID나 파일명이 드러나지 않게 한다.
+ */
+export function buildUploadKey(): string {
+  return `uploads/${crypto.randomUUID()}.wav`;
+}
+
+/** 검사·복사를 마친 심사 곡 최종 키 — 불투명 경로 (songs/{uuid}.wav) */
+export function buildFinalSongKey(): string {
+  return `songs/${crypto.randomUUID()}.wav`;
+}
+
+/** @deprecated 불투명 최종 키를 쓴다. 호환용으로 남겨 둔 별칭. */
+export function buildSongKey(_userId: string, _filename: string): string {
+  return buildFinalSongKey();
 }
 
 /** studio/{userId}/{mode}/{jobId}.wav */

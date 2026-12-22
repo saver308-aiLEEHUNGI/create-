@@ -10,8 +10,13 @@ import { dispatchRender, type RenderInput } from "@/lib/audio-engine";
 import { demoJobState, demoReport, isDemoJobId, newDemoJobId, parseDemoJobId } from "@/lib/demo-jobs";
 import { enforceSurveyGate } from "@/lib/survey-gate";
 import { collectSoundDirecting } from "@/lib/sound-directing";
-import { mixRunProofHash } from "@/lib/proof-hash";
+import { mixRunProofHash, signProofHash } from "@/lib/proof-hash";
 import type { StudioJob } from "@/lib/types";
+
+/** 동시에 진행할 수 있는 본인 GPU 작업 수 */
+const MAX_ACTIVE_JOBS_PER_USER = 1;
+/** 콜백이 이 시간 안에 오지 않으면 실패로 정리한다 (분) */
+const STALE_JOB_MINUTES = 45;
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -53,7 +58,9 @@ export async function POST(req: Request) {
     }
   }
 
-  // 3) 재처리 한도 (곡당 실버 2회·골드 3회, 일반 1회)
+  const trackTitle = request.title?.trim() || `${request.genre} 마스터링`;
+
+  // 3) 재처리 한도 (곡당 실버 2회·골드 3회, 일반 1회) — songId 가 있는 곡 단위 요청
   if (request.songId && !session.demo && isR2Configured() && isEngineConfigured()) {
     const retry = await countRetries(session.user.id, request.songId);
     if (retry > session.user.retriesPerSong) {
@@ -93,6 +100,54 @@ export async function POST(req: Request) {
 
   /* ---------------- 실제 작업 ---------------- */
   try {
+    const db = getServiceClient();
+    const adminUnlimited = session.user.role === "admin" || Boolean(session.user.admin);
+    const planNow = planOf(session.user.plan);
+
+    // (필수) 본인 스튜디오 폴더(studio/{userId}/)의 파일만 서명한다 — 남의 음원 경로를 받아가지 못하게 막는다.
+    const ownPrefix = `studio/${session.user.id}/`;
+    const signKeys = [...inputs.map((i) => i.key), request.reference?.key].filter(Boolean) as string[];
+    if (signKeys.some((k) => !k.startsWith(ownPrefix) || k.includes("..") || k.includes("\\"))) {
+      return fail(403, "not_your_file", "본인이 올린 파일만 처리할 수 있습니다.");
+    }
+
+    // (a) 이번 달 GPU 스튜디오 처리 한도 — 요금제 월 곡 수(베타 무료 5곡 등)와 같다.
+    if (!adminUnlimited) {
+      const monthStart = kstMonthStartIso();
+      const { count: monthJobs } = await db
+        .from("studio_jobs")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", session.user.id)
+        .gte("created_at", monthStart)
+        .in("status", ["dispatched", "running", "succeeded"]);
+      if ((monthJobs ?? 0) >= planNow.monthlyUploads) {
+        return fail(
+          429,
+          "studio_quota_exceeded",
+          `이번 달 GPU 스튜디오 처리 한도(${planNow.monthlyUploads}곡)를 모두 사용했습니다. 다음 달에 다시 충전됩니다.`,
+          { used: monthJobs ?? 0, limit: planNow.monthlyUploads, plan: planNow.tier },
+        );
+      }
+    }
+
+    // (b) 동시 진행 중 작업 수 제한
+    const { count: activeJobs } = await db
+      .from("studio_jobs")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", session.user.id)
+      .in("status", ["queued", "dispatched", "running"]);
+    if ((activeJobs ?? 0) >= MAX_ACTIVE_JOBS_PER_USER) {
+      return fail(429, "studio_busy", "이미 처리 중인 스튜디오 작업이 있습니다. 완료된 뒤 다시 시작해 주세요.");
+    }
+
+    // (c) songId 없이 다시 돌리는 재처리에도 곡당 재처리 한도를 적용한다 (같은 제목 = 같은 곡으로 본다).
+    if (!request.songId && !adminUnlimited) {
+      const retryNoSong = await countRetriesByTitle(session.user.id, trackTitle, kstMonthStartIso());
+      if (retryNoSong > session.user.retriesPerSong) {
+        return fail(429, "retry_limit", `이 곡의 재처리 한도(${session.user.retriesPerSong}회)를 모두 사용했습니다. 포인트 상점의 재마스터링(200P)으로 계속할 수 있습니다.`);
+      }
+    }
+
     const signedInputs: { kind: RenderInput["kind"]; url: string }[] = [];
     for (const input of inputs) {
       const url = await presignGet(input.key, 3600);
@@ -124,9 +179,7 @@ export async function POST(req: Request) {
       referenceKey: request.reference?.key ?? null,
     };
 
-    const db = getServiceClient();
     const soundDirecting = collectSoundDirecting(request, "kaim_studio");
-    const trackTitle = request.title?.trim() || `${request.genre} 마스터링`;
     const { data: jobRow, error: insertError } = await db
       .from("studio_jobs")
       .insert({
@@ -202,7 +255,7 @@ export async function POST(req: Request) {
         contrib_detail: contribDetail,
         manual_count: soundDirecting.manualCount,
       };
-      const proofHash = mixRunProofHash(runRowBase);
+      const proofHash = signProofHash(mixRunProofHash(runRowBase));
       const { error: runError } = await db.from("aimm_runs").insert({ ...runRowBase, proof_hash: proofHash });
       // 23505(이미 같은 run_id 기록)는 무시한다 — 재시도 중복 방지
       if (runError && runError.code !== "23505") {
@@ -301,25 +354,27 @@ export async function GET(req: Request) {
     if (!jobId) {
       const { data, error } = await db
         .from("studio_jobs")
-        .select("id,song_id,mode,status,progress,target_lufs,true_peak_dbtp,result_key,result_bytes,report,error,created_at,finished_at")
+        .select("id,song_id,mode,status,progress,target_lufs,true_peak_dbtp,result_key,result_bytes,report,error,created_at,updated_at,finished_at")
         .eq("user_id", session.user.id)
         .order("created_at", { ascending: false })
         .limit(10);
       if (error) return fail(500, "job_list_failed", error.message);
-      return json({ jobs: (data ?? []).map((row) => mapJobRow(row as Record<string, unknown>, null)), demo: false });
+      const rows = await Promise.all((data ?? []).map((row) => settleStaleJob(db, row as Record<string, unknown>)));
+      return json({ jobs: rows.map((row) => mapJobRow(row, null)), demo: false });
     }
 
     const { data, error } = await db
       .from("studio_jobs")
-      .select("id,song_id,mode,status,progress,target_lufs,true_peak_dbtp,result_key,result_bytes,report,error,created_at,finished_at")
+      .select("id,song_id,mode,status,progress,target_lufs,true_peak_dbtp,result_key,result_bytes,report,error,created_at,updated_at,finished_at")
       .eq("id", jobId)
       .eq("user_id", session.user.id)
       .maybeSingle();
     if (error) return fail(500, "job_query_failed", error.message);
     if (!data) return fail(404, "job_not_found", "작업을 찾을 수 없습니다.");
 
-    const resultUrl = data.result_key && data.status === "succeeded" ? await presignGet(String(data.result_key), 3600) : null;
-    return json({ job: mapJobRow(data as Record<string, unknown>, resultUrl), demo: false });
+    const settled = await settleStaleJob(db, data as Record<string, unknown>);
+    const resultUrl = settled.result_key && settled.status === "succeeded" ? await presignGet(String(settled.result_key), 3600) : null;
+    return json({ job: mapJobRow(settled, resultUrl), demo: false });
   } catch (err) {
     return fail(500, "job_status_failed", (err as Error).message);
   }
@@ -349,11 +404,55 @@ function mapJobRow(row: Record<string, unknown>, resultUrl: string | null): Stud
 /* 내부 헬퍼                                                          */
 /* ------------------------------------------------------------------ */
 
+/** KST(UTC+9) 기준 이번 달 시작 시각(ISO) */
+function kstMonthStartIso(now: Date = new Date()): string {
+  const k = new Date(now.getTime() + 9 * 3600 * 1000);
+  const startKst = Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), 1) - 9 * 3600 * 1000;
+  return new Date(startKst).toISOString();
+}
+
 /** KST(UTC+9) 기준 YYYY-MM */
 function kstMonthOf(iso: string): string {
   const t = Date.parse(iso);
   const d = new Date((Number.isNaN(t) ? Date.now() : t) + 9 * 3600 * 1000);
   return d.toISOString().slice(0, 7);
+}
+
+/** 콜백이 끊겨 dispatched/running 에 오래 머문 작업을 실패로 정리한다 (조회 시 지연 처리 + 매일 크론). */
+const STALE_ERROR_MESSAGE = "GPU 워커 응답이 없어 처리 시간 초과로 실패 처리되었습니다. 다시 시도해 주세요.";
+
+async function settleStaleJob(db: ReturnType<typeof getServiceClient>, row: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const status = String(row.status ?? "");
+  if (status !== "dispatched" && status !== "running") return row;
+  const ts = Date.parse(String(row.updated_at ?? row.created_at ?? ""));
+  if (!Number.isFinite(ts) || Date.now() - ts < STALE_JOB_MINUTES * 60_000) return row;
+  const now = new Date().toISOString();
+  const { error } = await db
+    .from("studio_jobs")
+    .update({ status: "failed", error: STALE_ERROR_MESSAGE, finished_at: now })
+    .eq("id", String(row.id))
+    .in("status", ["dispatched", "running"]);
+  if (error) return row;
+  return { ...row, status: "failed", error: STALE_ERROR_MESSAGE, finished_at: now };
+}
+
+/** songId 없는 재처리 — 이번 달 같은 제목으로 dispatched/running/succeeded 된 작업 수 */
+async function countRetriesByTitle(userId: string, title: string, monthStartIso: string): Promise<number> {
+  const db = getServiceClient();
+  const { data } = await db
+    .from("studio_jobs")
+    .select("params")
+    .eq("user_id", userId)
+    .gte("created_at", monthStartIso)
+    .in("status", ["dispatched", "running", "succeeded"])
+    .limit(500);
+  let count = 0;
+  for (const row of data ?? []) {
+    const params = ((row as { params?: unknown }).params ?? {}) as Record<string, unknown>;
+    const t = typeof params.title === "string" ? params.title.trim() : "";
+    if (t && t === title.trim()) count += 1;
+  }
+  return count;
 }
 
 async function countTrialUsage(userId: string, demo: boolean): Promise<{ blocked: boolean }> {

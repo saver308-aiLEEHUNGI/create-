@@ -101,25 +101,63 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         playCount: song.playCount,
       });
       if (transition.grade === "NEEDS_REWORK") patch.rejection_reason = transition.message;
+      // 승인 등급(SELECTED·PREMIUM)으로 확정된 곡만 매장 BGM 편입 대상(store_eligible)이 된다.
+      if (transition.grade === "SELECTED" || transition.grade === "PREMIUM" || transition.grade === "BGM") {
+        patch.store_eligible = true;
+      }
     }
 
-    const { data: updated, error: updateError } = await db.from("songs").update(patch).eq("id", id).select("*").single();
+    // 현재 단계 조건을 붙인 조건부 update — 연속 클릭·동시 요청으로 같은 전이가
+    // 두 번 일어나 진출 포인트가 이중 지급되는 것을 DB 에서 원자적으로 막는다.
+    const { data: updated, error: updateError } = await db
+      .from("songs")
+      .update(patch)
+      .eq("id", id)
+      .eq("stage", song.stage)
+      .select("*")
+      .maybeSingle();
     if (updateError) return fail(500, "song_update_failed", updateError.message);
+    if (!updated) {
+      const { data: latest } = await db.from("songs").select("*").eq("id", id).maybeSingle();
+      const latestSong = latest ? mapSongRow(latest as Record<string, unknown>) : song;
+      return json(
+        {
+          ok: false,
+          blocked: true,
+          reason: "다른 요청이 먼저 처리했습니다. 최신 상태를 확인해 주세요.",
+          need: null,
+          song: latestSong,
+          stages: stageStatuses(latestSong),
+        },
+        { status: 409 },
+      );
+    }
 
+    let awardedPoints = 0;
     if (transition.awardPoints > 0) {
       const isPremium = transition.kind === "finalized" && transition.grade === "PREMIUM";
-      await db.from("point_ledger").insert({
-        user_id: session.user.id,
-        delta: transition.awardPoints,
-        reason: isPremium ? "premium_bonus" : "expert_entry",
-        ref_type: "song",
-        ref_id: id,
-        note: isPremium ? "PREMIUM 선정 보상" : "3차 전문가 심사 진출 보상",
-      });
-      await db
-        .from("songs")
-        .update({ points_awarded: Number(updated.points_awarded ?? 0) + transition.awardPoints })
-        .eq("id", id);
+      // point_ledger_reward_once 유니크 인덱스로 같은 곡·같은 보상의 중복 지급을 한 번 더 막는다.
+      const { error: ledgerError } = await db
+        .from("point_ledger")
+        .insert({
+          user_id: session.user.id,
+          delta: transition.awardPoints,
+          reason: isPremium ? "premium_bonus" : "expert_entry",
+          ref_type: "song",
+          ref_id: id,
+          note: isPremium ? "PREMIUM 선정 보상" : "3차 전문가 심사 진출 보상",
+        })
+        .select("id")
+        .maybeSingle();
+      if (!ledgerError) {
+        awardedPoints = transition.awardPoints;
+        await db
+          .from("songs")
+          .update({ points_awarded: Number(updated.points_awarded ?? 0) + awardedPoints })
+          .eq("id", id);
+      } else if (ledgerError.code !== "23505") {
+        console.error("[advance] point_ledger insert failed:", ledgerError.message);
+      }
     }
 
     await db.from("review_events").insert({
@@ -129,14 +167,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       payload: { message: transition.message, grade: transition.kind === "finalized" ? transition.grade : null },
     });
 
-    const finalSong = mapSongRow({ ...(updated as Record<string, unknown>), points_awarded: Number(updated.points_awarded ?? 0) + transition.awardPoints });
+    const finalSong = mapSongRow({ ...(updated as Record<string, unknown>), points_awarded: Number(updated.points_awarded ?? 0) + awardedPoints });
 
     return json({
       ok: true,
       message: transition.message,
       stage: transition.stage,
       finalGrade: transition.kind === "finalized" ? transition.grade : null,
-      awardPoints: transition.awardPoints,
+      awardPoints: awardedPoints,
       song: finalSong,
       stages: stageStatuses(finalSong),
     });
@@ -187,17 +225,19 @@ async function buildContext(song: Song): Promise<TransitionContext> {
     : null;
 
   let topPct: number | null = null;
+  let scoredSongCount = 0;
+  const { count: total } = await db.from("songs").select("id", { count: "exact", head: true }).not("blind_score", "is", null);
+  scoredSongCount = total ?? 0;
   if (blindScore !== null) {
-    const { count: total } = await db.from("songs").select("id", { count: "exact", head: true }).not("blind_score", "is", null);
     const { count: better } = await db
       .from("songs")
       .select("id", { count: "exact", head: true })
       .not("blind_score", "is", null)
       .gt("blind_score", blindScore);
-    topPct = ratioOrNull((better ?? 0) + 1, total ?? 0);
+    topPct = ratioOrNull((better ?? 0) + 1, Math.max(scoredSongCount, 1));
   }
 
-  return { blindCount, blindScore, topPct, expertCount, expertScore };
+  return { blindCount, blindScore, topPct, expertCount, expertScore, scoredSongCount };
 }
 
 /* ---------------- 체험 모드: 한 번 누를 때마다 다음 단계로 ---------------- */

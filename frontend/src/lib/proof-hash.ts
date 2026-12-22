@@ -1,11 +1,16 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { env } from "./env";
 
 /**
- * 🔐 공인용 위변조 방지 증빙 해시 (SHA-256)
- * - 기록의 핵심 내용을 키 순서까지 고정한 canonical 문자열로 만들어 해시한다.
- * - 같은 내용이면 언제나 같은 해시가 나오고, 한 글자라도 바뀌면 해시가 달라진다.
+ * 🔐 공인용 위변조 방지 증빙 해시 (SHA-256 + 서버 비밀키 HMAC 서명)
+ * - 기록의 핵심 내용을 키 순서까지 고정한 canonical 문자열로 만들어 해시한다(내용 해시).
+ * - 저장할 때는 내용 해시를 서버 비밀키(PROOF_HMAC_SECRET, 없으면 WORKER_CALLBACK_SECRET)로
+ *   HMAC-SHA256 서명해 `v2:<hex>` 로 보관한다. 비밀키 없이 저장 해시를 위조할 수 없다.
+ * - 조회할 때는 저장된 해시와 "현재 내용으로 다시 계산한 해시"를 비교해 위변조를 잡는다.
  * - 서버 라우트(/api/lyrics-notes, /api/mix-history, /api/studio/process)에서만 사용한다.
  */
+
+export const PROOF_SIGNATURE_PREFIX = "v2:";
 
 export function sha256Hex(input: string): string {
   return createHash("sha256").update(input, "utf8").digest("hex");
@@ -28,6 +33,41 @@ export function stableStringify(value: unknown): string {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(",")}}`;
 }
 
+/** 내용 해시(SHA-256 16진수)에 서버 비밀키 HMAC 서명을 붙여 저장용 증빙 해시를 만든다. */
+export function signProofHash(contentHash: string): string {
+  const secret = env.proofHmacSecret;
+  if (!secret) return contentHash;
+  const mac = createHmac("sha256", secret).update(contentHash, "utf8").digest("hex");
+  return `${PROOF_SIGNATURE_PREFIX}${mac}`;
+}
+
+/**
+ * 저장된 증빙 해시 검증.
+ * - `v2:` 서명이면 현재 내용 해시로 HMAC 을 다시 계산해 일치 여부를 본다(true/false).
+ * - 서명 없는 구버전 SHA-256 이면 현재 내용 해시와 직접 비교한다(true/false).
+ * - 저장값이 없으면 null.
+ */
+export function verifyProofHash(stored: string | null | undefined, contentHash: string): boolean | null {
+  if (!stored) return null;
+  if (stored.startsWith(PROOF_SIGNATURE_PREFIX)) {
+    const secret = env.proofHmacSecret;
+    if (!secret) return null;
+    const expected = createHmac("sha256", secret).update(contentHash, "utf8").digest("hex");
+    const got = stored.slice(PROOF_SIGNATURE_PREFIX.length);
+    if (got.length !== expected.length) return false;
+    try {
+      return timingSafeEqual(Buffer.from(got, "utf8"), Buffer.from(expected, "utf8"));
+    } catch {
+      return false;
+    }
+  }
+  return stored === contentHash;
+}
+
+export function isSignedProofHash(stored: string | null | undefined): boolean {
+  return Boolean(stored && stored.startsWith(PROOF_SIGNATURE_PREFIX));
+}
+
 export interface LyricsNoteHashInput {
   id: string;
   user_id: string;
@@ -42,7 +82,7 @@ export interface LyricsNoteHashInput {
   created_at: string;
 }
 
-/** 내 가사 · 프롬프트 보관함 기록의 증빙 해시 */
+/** 내 가사 · 프롬프트 보관함 기록의 내용 해시 (K-AI MUSIC canonical) */
 export function lyricsNoteProofHash(row: LyricsNoteHashInput): string {
   return sha256Hex(
     stableStringify({
@@ -62,6 +102,14 @@ export function lyricsNoteProofHash(row: LyricsNoteHashInput): string {
   );
 }
 
+/** AI MIXMASTER 가 공용 lyrics_notes 에 남긴 구버전 지문 형식(단위 구분자 0x1F) — 검증 호환용 */
+export function aimLegacyLyricsNoteHash(row: { lyrics: string; edit_ratio: number | null; created_at: string }): string {
+  const payload = [row.lyrics ?? "", row.edit_ratio ?? 0, canonTs(row.created_at)]
+    .map((p) => (p === null || p === undefined ? "" : String(p)))
+    .join("\u001f");
+  return createHash("sha256").update(payload, "utf8").digest("hex");
+}
+
 export interface AimmoRunHashInput {
   id: string;
   user_id: string;
@@ -73,7 +121,7 @@ export interface AimmoRunHashInput {
   contrib_detail: unknown;
 }
 
-/** 사운드 디렉팅(믹싱·마스터링 기여) 기록의 증빙 해시 */
+/** 사운드 디렉팅(믹싱·마스터링 기여) 기록의 내용 해시 */
 export function mixRunProofHash(row: AimmoRunHashInput): string {
   return sha256Hex(
     stableStringify({
@@ -102,7 +150,7 @@ export interface SongContribHashInput {
   contrib_detail: unknown;
 }
 
-/** 심사 업로드 곡의 마스터링 설정 이력 증빙 해시 */
+/** 심사 업로드 곡의 마스터링 설정 이력 내용 해시 */
 export function songContribProofHash(row: SongContribHashInput): string {
   return sha256Hex(
     stableStringify({

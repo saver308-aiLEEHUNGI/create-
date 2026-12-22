@@ -135,7 +135,7 @@ npm run dev                        # http://localhost:3000
 ```
 
 4. (선택) `R2_PUBLIC_BASE_URL` 에 커스텀 도메인을 붙이면 매장 BGM 재생이 서명 URL 없이 가능합니다.
-5. 오브젝트 키 규칙: `songs/{userId}/{yyyyMM}/{uuid}-{name}.wav`, `studio/{userId}/{mode}/{uuid}.wav`, `masters/{userId}/{jobId}-24bit-48k.wav`
+5. 오브젝트 키 규칙: `uploads/{uuid}.wav`(업로드 임시 키) → 검사·복사 후 `songs/{uuid}.wav`(최종 심사 키, 사용자 ID·파일명 없음), `studio/{userId}/{mode}/{uuid}-{name}.wav`(스튜디오 입력), `masters/{userId}/{jobId}-24bit-48k.wav`(스튜디오 결과)
 
 ---
 
@@ -204,11 +204,11 @@ POST {AUDIO_ENGINE_URL}/process
 |---|---|
 | `simple` | 장르 프리셋 EQ(저역·존재감·디에서·에어) → 출력모드 틸트 → 컴프 → 키 조절 → LUFS 정규화 → 트루피크 리미팅 |
 | `quick_pro` | 보컬(디에서·게이트·볼륨) + 반주(3kHz 카브·폭·저역/에어) → 보컬 제거(MR) 옵션(중앙 상쇄) → 컴프 → 리버브 |
-| `master_pro` | Demucs 6스템(또는 밴드 스플릿) → 스템 볼륨·패닝·제거 → AI 악기 레이어 → 6밴드 EQ → 3밴드 컴프 → 키 조절 → 위상 모드 → LUFS → 트루피크 리미터 → 24/48 또는 32f/96 |
+| `master_pro` | Demucs 6스템(`demucs.pretrained.get_model` + `demucs.apply.apply_model`, 분리 실패 시 작업 실패) → 스템 볼륨·패닝·제거 → AI 악기 레이어 → 6밴드 EQ → 3밴드 컴프 → 키 조절 → 위상 모드 → LUFS → 트루피크 리미터 → 24/48 또는 32f/96 |
 
 공통 후처리 순서: 모드 체인 → 키 조절 → **레퍼런스 매칭(선택)** → 위상 모드 → 리샘플 → LUFS 정규화 → 트루피크 리미팅 → 페이드.
 
-리포트에는 입력/출력의 LUFS·트루피크·크레스트, 적용된 파라미터, 분리 방식(`demucs-htdemucs-6s` / `band-split`), `pitch_engine`(`rubberband` / `fallback`), `reference_match` 상세(밴드별 게인·톤 차이 before/after·RMS·크레스트), 검증 결과가 남습니다.
+리포트에는 입력/출력의 LUFS·트루피크·크레스트, 적용된 파라미터, 분리 방식(`demucs` — 실패 시 작업 실패, 테스트 전용 `band-split`), `pitch_engine`(`rubberband` / `fallback`), `reference_match` 상세(밴드별 게인·톤 차이 before/after·RMS·크레스트), 검증 결과가 남습니다.
 
 ### 5-6. 레퍼런스 곡 매칭 · 정밀 피치시프트
 
@@ -237,7 +237,7 @@ python -m pytest tests -q        # 레퍼런스 매칭 품질·피치 엔진 분
 
 
 > **한계(의도적으로 표시함)**
-> - `demucs` 는 torch 가 필요합니다. torch 없는 환경에서는 밴드 스플릿 대체 모드로 동작하며 리포트 `separation` 에 `band-split` 으로 남습니다(악기 분리 아님).
+> - `demucs` 는 torch 가 필요합니다. 운영(`STEM_SEPARATOR=auto`)에서는 Demucs 6스템 분리가 실패하면 조용히 다른 방식으로 대체하지 않고 작업을 실패 처리합니다(리포트 `separation`=`demucs`). 로컬 테스트에서만 `STEM_SEPARATOR=bandsplit` 으로 밴드 스플릿을 명시해 씁니다.
 > - 4단계 엔진 v2.8의 CLAP/MERT 레퍼런스 유사도·전문가 역학습 모델은 아직 미포함입니다. `/analyze` 는 음향 지표 기반 점수(0~100)와 5단계 라벨을 반환하며, 같은 계약으로 모델을 추가할 수 있게 분리했습니다.
 > - 레퍼런스 매칭은 Matchering 패키지 대신 자체 32밴드 엔진을 씁니다. Matchering 은 자체 리미터·정규화로 우리 LUFS 체인과 충돌해, 기준곡은 톤·밀도·구동 레벨만 가져오고 최종 음압은 `target_lufs` 가 지키도록 했습니다.
 > - `rubberband-cli` 가 없는 환경(로컬 pip 설치 등)에서는 자동으로 `pedalboard` 로 폴백하며 리포트에 표시됩니다.
@@ -288,7 +288,7 @@ python -m pytest tests -q        # 레퍼런스 매칭 품질·피치 엔진 분
 
 - **1단계** 1차 AI 청음: 70점 미만이면 `NEEDS_REWORK` 로 종결(재생성 권장), 70점 이상이면 2단계.
 - **2단계** 블라인드 5인 × 90초 × 4항목 → `blind_score = 평균(1~10) × 10`.
-- **3단계** 블라인드 점수 상위 10% 이내만 4단계, 아니면 `OPEN` 확정.
+- **3단계** 블라인드 점수가 집계된 곡이 30곡 미만이면 블라인드 75점 이상, 30곡 이상이면 상위 10% 이내만 4단계, 아니면 `OPEN` 확정(OPEN 은 차트·매장 BGM에 노출되지 않음).
 - **4단계** 전문가 3인 가중 점수(0~100) → 5단계. 제출 전 **최소 청취** 검증: 기본 곡 길이 80%, 2분 미만 100% 완곡, 5분 이상은 50% 또는 최소 180초 중 큰 값(음소거·구간 점프·탭 이탈 제외). 계산은 `src/lib/expert-listen.ts` `calcExpertMinListenSeconds()` 한 곳에서 API와 콘솔이 함께 씁니다.
 - **5단계** 최종 = `0.2×AI + 0.3×블라인드 + 0.5×전문가` → 88점 이상 & 상위 3% 이내 = `PREMIUM`, 75점 이상 = `SELECTED`.
 - **차트 점수** = `0.20×AI + 0.35×블라인드 + 0.15×상위% + 0.30×전문가 + 재생 보너스(최대 5점)` (`supabase/schema.sql`·`src/lib/scoring.ts` 동일 가중치).
@@ -330,7 +330,7 @@ python -m pytest tests -q        # 레퍼런스 매칭 품질·피치 엔진 분
 
 1. **실제 곡으로 튜닝** — 사용자의 Suno 곡 2~3개를 GPU 워커에 통과시켜 LUFS·EQ 프리셋을 귀에 맞게 조정 (지금 값은 장르 표준 기반)
 2. **결제 연동** — 토스페이먼츠/포트원 + 이지코리아 법인 계좌, 회비·매장 요금 정기결제, 원클릭 해지
-3. **법무 문서 게시** — 이용약관·개인정보처리방침·전문가 업무위탁계약서, 사업자 정보 푸터(통신판매업 신고)
+3. **법무 문서 게시** — 이용약관·개인정보처리방침 초안 게시됨(/terms, /privacy). 전문가 업무위탁계약서·통신판매업 신고·법률 최종 검토는 남음
 4. **4단계 엔진 v2.8 완성** — CLAP/MERT 레퍼런스 유사도, 구조 분석, 전문가 역학습 점수 결합
 5. **전문가·매장 콘솔 권한 흐름** — 전문가 3단계 채용 테스트, 주간 3진 아웃, 매장 확인서 발급(PDF)
 6. **도메인·DNS 연결** — 현재 두 도메인 모두 서버 미연결 상태

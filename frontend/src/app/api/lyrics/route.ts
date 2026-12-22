@@ -400,6 +400,34 @@ export async function POST(req: Request) {
     );
   }
 
+  // ①-2 원자적 슬롯 선점 — 동시 요청이 와도 월 한도를 넘지 않도록 DB 잠금 안에서 집계와 기록(insert)을 한 번에 한다.
+  //      AI 생성이 실패하면 이 행을 지우고, 성공하면 실제 모델명으로 갱신한다.
+  let claimId: string | null = null;
+  try {
+    const { data: claimed, error: claimErr } = await db.rpc("kaim_claim_lyrics_quota", {
+      p_user_id: active.user.id,
+      p_month: before.month,
+      p_limit: before.unlimited ? null : before.limit,
+      p_genre: body.genre || "",
+      p_mood: moodText || "",
+      p_lang: body.lang,
+      p_theme: body.story.slice(0, 200),
+    });
+    if (claimErr) return fail(500, "lyrics_usage_failed", `AI 작사 한도 확인 실패: ${claimErr.message}`);
+    claimId = claimed ? String(claimed) : null;
+  } catch (err) {
+    return fail(500, "lyrics_usage_failed", (err as Error).message);
+  }
+  if (!claimId) {
+    const planLabel = before.plan === "pro" ? "Pro" : before.plan === "starter" ? "Starter" : "Free";
+    return fail(
+      429,
+      "lyrics_limit_reached",
+      `이번 달 AI 맞춤 작사 한도(${planLabel} 월 ${before.limit}회)를 모두 사용했어요. 다음 달에 다시 충전됩니다.`,
+      { usage: before },
+    );
+  }
+
   // ② 선택한 공급자 호출 → 실패(HTTP 오류·429·5xx·네트워크·시간초과·빈 응답) 시 다른 공급자로 자동 백업
   const userPrompt = buildUserPrompt({
     genre: body.genre,
@@ -440,6 +468,13 @@ export async function POST(req: Request) {
     break;
   }
   if (!providerUsed || !result) {
+    // 선점해 둔 한도 슬롯을 돌려준다 (실패한 요청은 한도를 차감하지 않는다).
+    await db
+      .from(TABLE)
+      .delete()
+      .eq("id", claimId)
+      .eq("user_id", active.user.id)
+      .then(() => undefined, () => undefined);
     // 공급자 오류 메시지에 키 조각이 섞여 나올 수 있으므로 마스킹한 뒤 반환한다.
     const safeDetail = lastError.replace(/sk[-_][A-Za-z0-9_\-*]+/g, "sk-***").slice(0, 200);
     return fail(
@@ -452,19 +487,14 @@ export async function POST(req: Request) {
   const fallback = providerUsed !== requested;
   const modelUsed = PROVIDER_MODEL[providerUsed];
 
-  // ③ 성공 시 aimm_lyrics_runs 에 1건 기록 (월 한도 차감)
+  // ③ 성공 시 선점해 둔 기록에 실제 사용한 모델명을 기록한다 (한도는 이미 차감됨).
   try {
-    const { error: insertErr } = await db.from(TABLE).insert({
-      user_id: active.user.id,
-      month: before.month,
-      genre: body.genre || null,
-      mood: moodText || null,
-      lang: body.lang,
-      theme: body.story.slice(0, 200),
-      model: modelUsed,
-      charged: true,
-    });
-    if (insertErr) return fail(500, "lyrics_record_failed", `AI 작사 기록 저장 실패: ${insertErr.message}`);
+    const { error: updateErr } = await db
+      .from(TABLE)
+      .update({ model: modelUsed })
+      .eq("id", claimId)
+      .eq("user_id", active.user.id);
+    if (updateErr) return fail(500, "lyrics_record_failed", `AI 작사 기록 저장 실패: ${updateErr.message}`);
   } catch (err) {
     return fail(500, "lyrics_record_failed", `AI 작사 기록 저장 실패: ${(err as Error).message}`);
   }

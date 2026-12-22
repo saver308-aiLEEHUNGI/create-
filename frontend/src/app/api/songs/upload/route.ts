@@ -4,8 +4,9 @@ import { fail, json, readJson } from "@/lib/http";
 import { planOf } from "@/lib/plans";
 import { isDemoMode, isR2Configured } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
-import { buildSongKey, presignPut, readObjectPrefix } from "@/lib/r2";
-import { parseWavHeader, validateWavAgainstPolicy, WAV_POLICY } from "@/lib/wav";
+import { buildFinalSongKey, buildUploadKey, copyObject, deleteObject, headObjectSize, presignPut, readObjectPrefix } from "@/lib/r2";
+import { parseWavHeader, validateWavAgainstPolicy, WAV_POLICY, type WavHeader } from "@/lib/wav";
+import { mapSongRow } from "@/lib/mappers";
 import { runFirstPassAnalysis } from "@/lib/song-service";
 import { GENRES, type Song } from "@/lib/types";
 import { DEMO_MY_SONGS } from "@/lib/demo-data";
@@ -145,10 +146,11 @@ export async function POST(req: Request) {
       .single();
     if (declError) return fail(500, "rights_insert_failed", declError.message);
 
-    // 스튜디오 완성본을 그대로 접수하는 경우: R2 마스터 키를 곡 WAV 로 연결한다.
+    // 스튜디오 완성본을 그대로 접수하는 경우: R2 마스터를 검증한 뒤 불투명 키의 새 사본으로 복사해 연결한다.
     let key: string;
     let fileSize: number | null;
     let studioJobId: string | null = null;
+    let studioHeader: WavHeader | null = null;
     // 🎛️ 사운드 디렉팅(인간 기여) 이력 — 원본 업로드 / 스튜디오 마스터 설정을 그대로 기록
     let directing: SoundDirecting = originalUploadContribution(body.title);
 
@@ -163,8 +165,32 @@ export async function POST(req: Request) {
       if (!job || job.status !== "succeeded" || !job.result_key) {
         return fail(409, "studio_job_not_ready", "완료된 스튜디오 작업만 심사 접수할 수 있습니다.");
       }
-      key = String(job.result_key);
-      fileSize = job.result_bytes === null ? null : Number(job.result_bytes);
+      const resultKey = String(job.result_key);
+      const actualSize = await headObjectSize(resultKey);
+      if (actualSize === null || actualSize <= 0) {
+        return fail(422, "studio_result_missing", "스튜디오 결과 파일을 찾을 수 없습니다. 다시 마스터링해 주세요.");
+      }
+      const headerBytes = await readObjectPrefix(resultKey, 8192).catch(() => null);
+      const parsedHeader = headerBytes ? parseWavHeader(headerBytes) : null;
+      // 심사 접수 검증 정책: 16/24-bit PCM · 44.1/48kHz · 길이 · 150MB.
+      // 32-bit float/96kHz 하이레조 WAV 는 심사 접수용이 아니므로 24/48 로 다시 내보내게 한다.
+      const studioCheck = parsedHeader
+        ? validateWavAgainstPolicy(parsedHeader, { fileSizeBytes: actualSize, genre: body.genre })
+        : { ok: false, errors: ["마스터 WAV 헤더를 읽지 못했습니다."], durationSec: null };
+      if (!studioCheck.ok) {
+        return fail(
+          422,
+          "invalid_studio_master",
+          "심사 접수는 16/24-bit PCM · 44.1/48kHz · 150MB 이하 WAV 만 가능합니다. 32-bit/96kHz 로 내보냈다면 스튜디오에서 24-bit/48kHz 로 다시 마스터한 뒤 접수해 주세요.",
+          { errors: studioCheck.errors },
+        );
+      }
+      // masters/{userId}/... 경로(사용자 ID 노출) 대신 불투명 키로 서버가 복사한다.
+      const finalKey = buildFinalSongKey();
+      await copyObject(resultKey, finalKey);
+      key = finalKey;
+      fileSize = actualSize;
+      studioHeader = parsedHeader;
       studioJobId = String(job.id);
       directing = collectSoundDirectingFromJob(
         (job.params as Record<string, unknown> | null) ?? null,
@@ -172,7 +198,8 @@ export async function POST(req: Request) {
         body.title,
       );
     } else {
-      key = buildSongKey(session.user.id, body.filename!);
+      // 업로드 임시 키 — 사용자 ID·파일명이 들어가지 않는 불투명 경로 (uploads/{uuid}.wav)
+      key = buildUploadKey();
       fileSize = body.fileSizeBytes ?? null;
     }
 
@@ -185,6 +212,9 @@ export async function POST(req: Request) {
         genre: body.genre,
         wav_key: key,
         file_size_bytes: fileSize,
+        duration_sec: studioHeader?.durationSec ?? null,
+        sample_rate: studioHeader?.sampleRate ?? null,
+        bit_depth: studioHeader?.bitDepth ?? null,
         youtube_url: body.youtubeUrl ?? null,
         status: studioJobId ? "uploaded" : "draft",
         stage: 1,
@@ -203,11 +233,7 @@ export async function POST(req: Request) {
     if (studioJobId) {
       const { data: row } = await db.from("songs").select("*").eq("id", song.id).single();
       if (!row) return fail(500, "song_query_failed", "곡을 불러오지 못했습니다.");
-      const header = await readObjectPrefix(key, 8192).catch(() => null);
-      const parsed = header ? parseWavHeader(header) : null;
-      if (parsed?.durationSec) {
-        await db.from("songs").update({ duration_sec: parsed.durationSec, sample_rate: parsed.sampleRate, bit_depth: parsed.bitDepth }).eq("id", song.id);
-      }
+      const parsed = studioHeader;
       const songRow: Song = {
         id: String(row.id),
         title: String(row.title),
@@ -325,26 +351,47 @@ export async function PUT(req: Request) {
     if (!row) return fail(404, "song_not_found", "곡을 찾을 수 없습니다.");
     if (row.status !== "draft") return fail(409, "already_completed", "이미 업로드가 완료된 곡입니다.");
 
-    const fileSize = Number(row.file_size_bytes ?? 0);
-    if (fileSize > WAV_POLICY.maxBytes) return fail(422, "file_too_large", "150MB 이하 WAV만 업로드할 수 있습니다.");
+    const uploadKey = String(row.wav_key);
+    const declaredSize = Number(row.file_size_bytes ?? 0);
+    // 저장소의 실제 오브젝트 크기를 확인한다 — presigned PUT 만료(15분) 전에 파일을 바꿔치기해도
+    // 완료 시점에 크기가 다르면 거절하고, 검사를 마친 사본만 심사 경로로 복사한다.
+    const actualSize = await headObjectSize(uploadKey);
+    if (actualSize === null || actualSize <= 0) {
+      return fail(422, "object_missing", "R2 에서 업로드된 파일을 찾지 못했습니다. 업로드를 다시 시도해 주세요.");
+    }
+    if (actualSize > WAV_POLICY.maxBytes) return fail(422, "file_too_large", "150MB 이하 WAV만 업로드할 수 있습니다.");
+    if (declaredSize > 0 && Math.abs(actualSize - declaredSize) > 1024) {
+      await db
+        .from("songs")
+        .update({ status: "rejected", rejection_reason: "업로드 후 파일 크기가 신고값과 달라 접수하지 않았습니다." })
+        .eq("id", songId);
+      return fail(422, "file_changed", "업로드 중 파일이 바뀐 것으로 확인됩니다. 다시 업로드해 주세요.");
+    }
 
     let header;
     try {
-      const prefix = await readObjectPrefix(String(row.wav_key), 8192);
+      const prefix = await readObjectPrefix(uploadKey, 8192);
       header = parseWavHeader(prefix);
     } catch {
       return fail(422, "object_missing", "R2 에서 업로드된 파일을 찾지 못했습니다. 업로드를 다시 시도해 주세요.");
     }
 
-    const check = validateWavAgainstPolicy(header, { fileSizeBytes: fileSize, genre: String(row.genre) });
+    const check = validateWavAgainstPolicy(header, { fileSizeBytes: actualSize, genre: String(row.genre) });
     if (!check.ok) {
       await db.from("songs").update({ status: "rejected", rejection_reason: check.errors.join(" / ") }).eq("id", songId);
       return fail(422, "invalid_wav", "업로드 규격을 확인해 주세요.", { errors: check.errors });
     }
 
+    // 검사를 통과한 파일을 불투명 최종 키(songs/{uuid}.wav)로 복사한 뒤 곡의 wav_key 를 바꾼다.
+    const finalKey = buildFinalSongKey();
+    await copyObject(uploadKey, finalKey);
+    await deleteObject(uploadKey).catch(() => undefined);
+
     const { data: updated, error: updateError } = await db
       .from("songs")
       .update({
+        wav_key: finalKey,
+        file_size_bytes: actualSize,
         status: "ai_processing",
         duration_sec: check.durationSec,
         sample_rate: header.sampleRate,
@@ -394,7 +441,7 @@ export async function PUT(req: Request) {
 
     const { data: finalRow } = await db.from("songs").select("*").eq("id", songId).single();
     return json({
-      song: finalRow ? finalRow : song,
+      song: finalRow ? mapSongRow(finalRow as Record<string, unknown>) : song,
       analysis: { score: analysis.score, stageLabel: analysis.stageLabel, detail: analysis.detail, demo: analysis.demo },
       demo: false,
     });

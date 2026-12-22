@@ -437,6 +437,9 @@ export function MasterPanel({
             </select>
           </Field>
         </div>
+        <p className="text-[0.68rem] leading-relaxed text-muted">
+          ※ 32-bit/96kHz 하이레조는 보관·감상용입니다. 심사 접수는 24-bit/48kHz WAV만 가능하니 심사에 올릴 곡은 24-bit/48kHz를 선택하세요.
+        </p>
       </div>
     </div>
   );

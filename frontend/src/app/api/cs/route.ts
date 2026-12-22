@@ -168,8 +168,24 @@ export async function POST(req: Request) {
       generated: false,
     };
 
+    // 회원별 시간당 AI 자동응답 호출 제한 — 문의 접수는 항상 받되, 짧은 시간에 같은 회원이
+    // 반복 접수해 AI 비용이 무제한으로 나가지 않게 한다 (초과 시 AI 답변만 생략).
+    const CS_AI_HOURLY_LIMIT = 5;
+    const hourAgo = new Date(Date.now() - 3600_000).toISOString();
+    const { count: aiRepliesLastHour } = await db
+      .from("cs_tickets")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", session.user.id)
+      .gte("created_at", hourAgo)
+      .like("admin_reply", "🤖%");
+    const aiAllowed = (aiRepliesLastHour ?? 0) < CS_AI_HOURLY_LIMIT;
+
     // 5개국어 AI 자동응답 — 실패해도 접수는 항상 201 로 성공 반환한다.
     try {
+      if (!aiAllowed) {
+        console.warn("[cs-ai] hourly limit reached, auto reply skipped");
+        return json({ ticket, ai: aiInfo }, { status: 201 });
+      }
       const ai = await generateCsAiReply({ mode, category, title, content });
       if (ai.ok && ai.adminReply) {
         const nowIso = new Date().toISOString();

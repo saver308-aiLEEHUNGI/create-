@@ -26,6 +26,7 @@ interface StudioJobItem {
   status: string;
   targetLufs: number;
   resultBytes: number | null;
+  resultKey: string | null;
   createdAt: string;
 }
 
@@ -459,6 +460,7 @@ export function RoomView() {
   const [agreePenalty, setAgreePenalty] = useState(false);
   const [jobs, setJobs] = useState<StudioJobItem[]>([]);
   const [pickedJob, setPickedJob] = useState<StudioJobItem | null>(null);
+  const [skippedHiRes, setSkippedHiRes] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   const [busySong, setBusySong] = useState<string | null>(null);
@@ -589,9 +591,14 @@ export function RoomView() {
   const loadJobs = useCallback(async () => {
     try {
       const res = await apiFetch<{ jobs: StudioJobItem[] }>("/api/studio/process");
-      setJobs((res.jobs ?? []).filter((j) => j.status === "succeeded").slice(0, 3));
+      const done = (res.jobs ?? []).filter((j) => j.status === "succeeded");
+      // 32-bit/96kHz 하이레조 마스터는 심사 접수용(24-bit/48kHz)이 아니므로 목록에서 제외한다.
+      const reviewable = done.filter((j) => !(j.resultKey ?? "").includes("-32bit-96k"));
+      setSkippedHiRes(done.length - reviewable.length);
+      setJobs(reviewable.slice(0, 3));
     } catch {
       setJobs([]);
+      setSkippedHiRes(0);
     }
   }, []);
 
@@ -772,7 +779,10 @@ export function RoomView() {
 
       {open ? (
         <Card>
-          <SectionTitle title="📤 심사 업로드" right="무손실 WAV · 150MB 이하" />
+          <SectionTitle title="📤 심사 업로드" right="24-bit/48kHz WAV · 150MB 이하" />
+          <p className="mt-1 text-[0.7rem] leading-relaxed text-muted">
+            심사 접수는 16/24-bit PCM · 44.1/48kHz WAV만 가능합니다. 스튜디오에서 32-bit/96kHz로 내보낸 마스터는 심사에 올릴 수 없으니 24-bit/48kHz로 다시 마스터해 주세요.
+          </p>
           <div className="mt-2 flex flex-col gap-2">
             {jobs.length > 0 ? (
               <div className="step-box flex flex-col gap-1.5">
@@ -798,6 +808,11 @@ export function RoomView() {
                 <span className="text-[0.68rem] text-muted">
                   선택하면 파일 업로드 없이 그 마스터를 그대로 심사에 올립니다. (선택하지 않으면 아래 파일 선택 사용)
                 </span>
+                {skippedHiRes > 0 ? (
+                  <span className="text-[0.68rem] font-semibold text-amber-700 dark:text-amber-300">
+                    ※ 32-bit/96kHz 하이레조로 내보낸 완료곡 {skippedHiRes}건은 심사 접수용(24-bit/48kHz)이 아니어서 목록에서 빠졌습니다. 스튜디오에서 24-bit/48kHz로 다시 마스터한 뒤 접수해 주세요.
+                  </span>
+                ) : null}
               </div>
             ) : null}
 

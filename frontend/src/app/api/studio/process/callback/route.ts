@@ -44,6 +44,19 @@ export async function POST(req: Request) {
   if (!parsed.success) return fail(422, "validation_error", "콜백 형식 오류", parsed.error.flatten());
 
   const db = getServiceClient();
+
+  // 상태 역행·재전송 방지: 이미 끝난 작업(succeeded/failed/canceled)은 늦게 도착한 콜백이 덮어쓰지 않는다.
+  const { data: existing, error: queryError } = await db
+    .from("studio_jobs")
+    .select("id,status")
+    .eq("id", parsed.data.job_id)
+    .maybeSingle();
+  if (queryError) return fail(500, "callback_update_failed", queryError.message);
+  if (!existing) return fail(404, "job_not_found", "작업을 찾을 수 없습니다.");
+  if (["succeeded", "failed", "canceled"].includes(String(existing.status))) {
+    return json({ ok: true, ignored: true, status: existing.status });
+  }
+
   const now = new Date().toISOString();
   const patch: Record<string, unknown> = {
     status: parsed.data.status,
@@ -58,8 +71,16 @@ export async function POST(req: Request) {
 
   Object.keys(patch).forEach((k) => patch[k] === undefined && delete patch[k]);
 
-  const { error } = await db.from("studio_jobs").update(patch).eq("id", parsed.data.job_id);
+  const { data: updatedRows, error } = await db
+    .from("studio_jobs")
+    .update(patch)
+    .eq("id", parsed.data.job_id)
+    .in("status", ["queued", "dispatched", "running"])
+    .select("id");
   if (error) return fail(500, "callback_update_failed", error.message);
+  if (!updatedRows || updatedRows.length === 0) {
+    return json({ ok: true, ignored: true });
+  }
 
   return json({ ok: true });
 }

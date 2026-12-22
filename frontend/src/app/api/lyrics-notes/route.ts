@@ -2,7 +2,7 @@ import { z } from "zod";
 import { resolveSession } from "@/lib/auth";
 import { fail, json, readJson } from "@/lib/http";
 import { getServiceClient } from "@/lib/supabase";
-import { lyricsNoteProofHash } from "@/lib/proof-hash";
+import { aimLegacyLyricsNoteHash, isSignedProofHash, lyricsNoteProofHash, signProofHash, verifyProofHash } from "@/lib/proof-hash";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const runtime = "nodejs";
@@ -46,13 +46,44 @@ interface LyricsNote {
   mood: string | null;
   source: "ai" | "template";
   editRatio: number;
-  /** 🔐 공인용 위변조 방지 증빙 해시 (SHA-256) */
+  /** 🔐 공인용 위변조 방지 증빙 해시 (SHA-256 + 서버 비밀키 HMAC 서명) */
   proofHash: string;
+  /** 저장된 해시와 현재 내용을 대조한 결과 — true 일치 · false 변조 의심 · null 확인 불가 */
+  proofVerified: boolean | null;
   createdAt: string;
+}
+
+function contentHashOf(row: NoteRow): string {
+  return lyricsNoteProofHash({
+    id: row.id,
+    user_id: row.user_id,
+    title: row.title,
+    lyrics: row.lyrics ?? "",
+    style_prompt: row.style_prompt ?? "",
+    exclude_styles: row.exclude_styles ?? "",
+    genre: row.genre,
+    mood: row.mood,
+    source: row.source === "ai" ? "ai" : "template",
+    edit_ratio: clampEditRatio(row.edit_ratio),
+    created_at: row.created_at,
+  });
 }
 
 function mapNote(row: NoteRow): LyricsNote {
   const editRatio = clampEditRatio(row.edit_ratio);
+  const contentHash = contentHashOf(row);
+  const stored = row.proof_hash?.trim() || null;
+  // 저장된 해시와 현재 내용 해시를 대조한다 — 내용이 바뀌면 불일치로 드러난다.
+  // · v2: 서버 비밀키 서명 → HMAC 재계산으로 검증
+  // · 구버전 K-AI SHA-256 → 내용 해시와 직접 비교
+  // · AI MIXMASTER 가 공용 테이블에 남긴 구버전 지문 → 그 형식과도 비교해 호환
+  let proofVerified: boolean | null;
+  if (!stored) proofVerified = null;
+  else if (isSignedProofHash(stored)) proofVerified = verifyProofHash(stored, contentHash);
+  else if (stored === contentHash) proofVerified = true;
+  else if (stored === aimLegacyLyricsNoteHash({ lyrics: row.lyrics ?? "", edit_ratio: editRatio, created_at: row.created_at })) proofVerified = true;
+  else proofVerified = false;
+
   return {
     id: row.id,
     title: row.title,
@@ -63,20 +94,14 @@ function mapNote(row: NoteRow): LyricsNote {
     mood: row.mood,
     source: row.source === "ai" ? "ai" : "template",
     editRatio,
-    // 항상 현재 저장 내용으로 해시를 다시 계산한다 — 내용이 바뀌면 해시도 바뀌어 위변조를 드러낸다.
-    proofHash: lyricsNoteProofHash({
-      id: row.id,
-      user_id: row.user_id,
-      title: row.title,
-      lyrics: row.lyrics ?? "",
-      style_prompt: row.style_prompt ?? "",
-      exclude_styles: row.exclude_styles ?? "",
-      genre: row.genre,
-      mood: row.mood,
-      source: row.source === "ai" ? "ai" : "template",
-      edit_ratio: editRatio,
-      created_at: row.created_at,
-    }),
+    proofHash: !stored
+      ? signProofHash(contentHash)
+      : isSignedProofHash(stored)
+        ? stored
+        : proofVerified === true
+          ? signProofHash(contentHash)
+          : stored,
+    proofVerified,
     createdAt: row.created_at,
   };
 }
@@ -127,13 +152,13 @@ export async function GET(req: Request) {
       .limit(100);
     if (error) return fail(500, "notes_query_failed", error.message);
     const rows = (data ?? []) as NoteRow[];
-    // 기존 기록 중 증빙 해시가 비어 있으면 계산해 넣는다(최선 노력 — 실패해도 조회는 계속)
+    // 기존 기록 중 증빙 해시가 비어 있거나 구버전(서명 없음)인 행은 서명된 해시로 저장해 둔다(최선 노력 — 실패해도 조회는 계속)
     const notes: LyricsNote[] = [];
     for (const row of rows) {
       const mapped = mapNote(row);
       notes.push(mapped);
-      if (!row.proof_hash) {
-        await db.from(TABLE).update({ proof_hash: mapped.proofHash }).eq("id", row.id).then(() => undefined, () => undefined);
+      if (!row.proof_hash || (!isSignedProofHash(row.proof_hash) && mapped.proofVerified === true)) {
+        await db.from(TABLE).update({ proof_hash: signProofHash(contentHashOf(row)) }).eq("id", row.id).then(() => undefined, () => undefined);
       }
     }
     return json({ ok: true, notes, demo: false });
@@ -157,19 +182,21 @@ export async function POST(req: Request) {
     const userId = (session as NonNullable<typeof session>).user.id;
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
-    const proofHash = lyricsNoteProofHash({
-      id,
-      user_id: userId,
-      title: body.title,
-      lyrics: body.lyrics,
-      style_prompt: body.stylePrompt,
-      exclude_styles: body.excludeStyles,
-      genre: body.genre || null,
-      mood: body.mood || null,
-      source: body.source,
-      edit_ratio: body.editRatio,
-      created_at: createdAt,
-    });
+    const proofHash = signProofHash(
+      lyricsNoteProofHash({
+        id,
+        user_id: userId,
+        title: body.title,
+        lyrics: body.lyrics,
+        style_prompt: body.stylePrompt,
+        exclude_styles: body.excludeStyles,
+        genre: body.genre || null,
+        mood: body.mood || null,
+        source: body.source,
+        edit_ratio: body.editRatio,
+        created_at: createdAt,
+      }),
+    );
     const { data, error } = await db
       .from(TABLE)
       .insert({

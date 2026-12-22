@@ -272,13 +272,25 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <footer className="border-t border-line px-4 py-8 text-center text-[0.68rem] leading-relaxed text-muted">
         <div className="mb-1 text-[0.74rem] font-extrabold text-ink">이지코리아 주식회사 · K-AI MUSIC · 한국AI음악협회</div>
+        상호 이지코리아 주식회사 · 대표 이홍기 · 사업자등록번호 163-88-03418 · 경기도 평택시 세교산단로 37, 10층 1044호
+        <br />
         4개 저작권 신탁단체 미신탁 AI 곡만 유통 · 개인 정산 3.3% 원천징수
         <br />
-        문의: help@k-aimusic.com ·{" "}
-        <Link href="/cs" className="font-bold text-primary underline-offset-2 hover:underline">
-          💬 문의 · 의견 접수
-        </Link>{" "}
-        · 이용약관·개인정보처리방침·전문가 위탁계약서는 정식 오픈 전 게시됩니다.
+        <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+          <Link href="/terms" className="font-bold text-primary underline-offset-2 hover:underline" data-footer-link="terms">
+            이용약관
+          </Link>
+          <span aria-hidden="true">·</span>
+          <Link href="/privacy" className="font-bold text-primary underline-offset-2 hover:underline" data-footer-link="privacy">
+            개인정보처리방침
+          </Link>
+          <span aria-hidden="true">·</span>
+          <span>문의: help@k-aimusic.com</span>
+          <span aria-hidden="true">·</span>
+          <Link href="/cs" className="font-bold text-primary underline-offset-2 hover:underline">
+            💬 문의 · 의견 접수
+          </Link>
+        </div>
       </footer>
     </div>
   );

@@ -57,6 +57,14 @@ export const env = {
   get anthropicApiKey() {
     return read("ANTHROPIC_API_KEY");
   },
+  /** 증빙 해시 HMAC 서명 키 — 전용 키가 없으면 워커 콜백 비밀키를 서버 비밀키로 재사용한다. */
+  get proofHmacSecret() {
+    return read("PROOF_HMAC_SECRET") || read("WORKER_CALLBACK_SECRET");
+  },
+  /** Vercel Cron 인증 헤더(Authorization: Bearer) 확인용 비밀값 */
+  get cronSecret() {
+    return read("CRON_SECRET");
+  },
   get adminEmails() {
     return read("ADMIN_EMAILS")
       .split(",")

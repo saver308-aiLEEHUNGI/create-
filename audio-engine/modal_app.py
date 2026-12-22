@@ -47,6 +47,10 @@ volume = modal.Volume.from_name("kaim-models", create_if_missing=True)
     gpu="A10G",
     timeout=1800,
     memory=16384,
+    # GPU 비용 상한: 컨테이너는 아무리 바빠도 2개까지만 동시에 띄운다.
+    # 작업당 1건(modal.concurrent max_inputs=1)이므로 동시 처리도 최대 2건이다.
+    # (워크스페이스 지출 한도는 Modal 콘솔 Settings > Billing > Spending limit 에서 설정한다)
+    max_containers=2,
     volumes={"/models": volume},
     secrets=[
         modal.Secret.from_name("kaim-audio"),

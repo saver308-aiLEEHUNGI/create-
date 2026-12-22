@@ -151,12 +151,14 @@ create table if not exists public.songs (
   ai_stage_label text,
 
   blind_score numeric(5, 2) check (blind_score is null or blind_score between 0 and 100),
-  blind_count smallint not null default 0 check (blind_count between 0 and 20),
+  -- 2026-12-22: 21번째 평가부터 점수 계산이 멈추던 상한(20)을 제거 (0 이상만)
+  blind_count smallint not null default 0 check (blind_count >= 0),
 
   top_pct numeric(5, 2) check (top_pct is null or top_pct between 0 and 100),
 
   expert_score numeric(5, 2) check (expert_score is null or expert_score between 0 and 100),
-  expert_count smallint not null default 0 check (expert_count between 0 and 10),
+  -- 2026-12-22: 11번째 전문가 평가부터 계산이 멈추던 상한(10)을 제거 (0 이상만)
+  expert_count smallint not null default 0 check (expert_count >= 0),
 
   final_grade public.song_grade default 'PENDING',
   chart_score numeric(6, 2) not null default 0 check (chart_score >= 0),
@@ -405,6 +407,11 @@ create table if not exists public.point_ledger (
 
 create index if not exists point_ledger_user_idx on public.point_ledger (user_id, created_at desc);
 create index if not exists point_ledger_pending_idx on public.point_ledger (status, matures_at) where status = 'pending';
+-- 2026-12-22: 블라인드 평가 보상은 같은 곡에 한 번만, 3차 진출·PREMIUM 보상도 같은 곡에 한 번만
+create unique index if not exists point_ledger_blind_once
+  on public.point_ledger (user_id, ref_id) where reason = 'blind_review';
+create unique index if not exists point_ledger_reward_once
+  on public.point_ledger (user_id, ref_id) where reason in ('expert_entry', 'premium_bonus');
 
 create or replace function public.apply_point_ledger()
 returns trigger language plpgsql security definer set search_path = public as $$
@@ -456,6 +463,30 @@ begin
   select count(*) into moved from matured;
   return moved;
 end $$;
+
+/**
+ * AI 작사 월 한도 원자 차감 (2026-12-22)
+ * advisory lock 안에서 이번 달 charged 행 수를 세고, 한도 미만이면 charged 행을 선점(insert)한다.
+ * 반환: 선점 행 id / 한도 초과면 null. 호출자는 AI 실패 시 이 행을 지우고, 성공 시 model 을 갱신한다.
+ */
+create or replace function public.kaim_claim_lyrics_quota(
+  p_user_id uuid, p_month text, p_limit integer, p_genre text, p_mood text, p_lang text, p_theme text
+) returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  v_used integer;
+  v_id uuid;
+begin
+  perform pg_advisory_xact_lock(hashtext('kaim_lyrics:' || p_user_id::text || ':' || p_month));
+  select count(*) into v_used from public.aimm_lyrics_runs
+   where user_id = p_user_id and month = p_month and charged = true;
+  if p_limit is not null and p_limit >= 0 and v_used >= p_limit then
+    return null;
+  end if;
+  insert into public.aimm_lyrics_runs (user_id, month, genre, mood, lang, theme, model, charged)
+  values (p_user_id, p_month, nullif(p_genre, ''), nullif(p_mood, ''), p_lang, left(coalesce(p_theme, ''), 200), 'pending', true)
+  returning id into v_id;
+  return v_id;
+end $$; -- (aimm_lyrics_runs 테이블은 migrations/2026-12-20_aimm_lyrics_runs.sql 에서 생성)
 
 -- ----------------------------------------------------- settlement_ledger ----
 create table if not exists public.settlement_ledger (
@@ -682,7 +713,8 @@ select
   date_trunc('month', created_at)::date as month,
   count(*)::integer as upload_count
 from public.songs
-where status <> 'draft'
+-- 2026-12-22: 거절(rejected)된 업로드는 월 한도에서 제외 (서버 auth.ts 와 같은 기준)
+where status not in ('draft', 'rejected')
 group by user_id, date_trunc('month', created_at);
 
 /** 관리자 정산 요약 */
@@ -879,10 +911,45 @@ grant update (title, artist_name, genre, youtube_url) on public.songs to authent
 
 revoke update on public.studio_jobs from authenticated;
 
--- 뷰는 읽기 전용으로 노출
+-- 뷰는 읽기 전용으로 노출 (공개 차트만 anon·authenticated, 관리자용 집계 뷰는 service_role 전용)
 grant select on public.v_chart_public, public.v_chart_expert to anon, authenticated;
-grant select on public.v_monthly_uploads, public.v_admin_settlement_summary to authenticated;
-grant select on public.v_beta_survey_summary to authenticated, service_role;
+grant select on public.v_monthly_uploads, public.v_admin_settlement_summary to service_role;
+grant select on public.v_beta_survey_summary to service_role;
+
+-- ============================================================================
+-- 2026-12-22 보안 핫픽스 (migrations/2026-12-22_security_hotfix_and_fixes.sql 과 동일)
+--   ⚠ 위의 "grant ... on all tables/functions ... to authenticated" 가 브라우저 권한을
+--     다시 열지 않도록 아래에서 반드시 회수한다. 순서를 바꾸지 말 것.
+-- ============================================================================
+-- 1) 브라우저(anon·로그인 회원)의 직접 쓰기 차단 — 쓰기는 서버 API(service_role)만
+revoke insert, update, delete, truncate on
+  public.songs, public.studio_jobs, public.blind_reviews, public.expert_reviews,
+  public.rights_declarations, public.review_events, public.point_ledger,
+  public.settlement_ledger, public.store_subscriptions, public.store_play_logs,
+  public.beta_surveys, public.chart_play_logs
+from anon, authenticated;
+revoke update (title, artist_name, genre, youtube_url) on public.songs from anon, authenticated;
+-- 2) 곡 원본 경로(wav_key)·회원 ID 직접 조회 차단 (차트는 서버 API 가 내려줌)
+revoke select on public.songs from anon, authenticated;
+-- 3) 관리자용 뷰 차단 (뷰는 RLS 를 우회함)
+revoke all on public.v_monthly_uploads, public.v_admin_settlement_summary,
+  public.v_beta_survey_summary from anon, authenticated;
+-- 4) 서버 전용 함수 execute 회수 (정의된 함수만 — migrations 로 추가된 함수도 포함)
+do $$
+declare fn text;
+begin
+  foreach fn in array array[
+    'public.record_chart_play(uuid, uuid, integer)',
+    'public.recompute_song_scores(uuid)',
+    'public.release_matured_points()',
+    'public.kaim_claim_lyrics_quota(uuid, text, integer, text, text, text, text)'
+  ] loop
+    if to_regprocedure(fn) is not null then
+      execute format('revoke execute on function %s from public, anon, authenticated', fn);
+      execute format('grant execute on function %s to service_role', fn);
+    end if;
+  end loop;
+end $$;
 
 comment on table public.songs is 'K-AI MUSIC 심사 곡. stage 1~5 / final_grade PREMIUM·SELECTED·OPEN·BGM';
 comment on table public.studio_jobs is 'GPU 음향 워커 작업. params 에 EQ·LUFS·스템·악기 추가 설정 전체를 JSONB 로 보관';

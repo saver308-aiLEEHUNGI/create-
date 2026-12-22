@@ -1,7 +1,7 @@
 import { resolveSession } from "@/lib/auth";
 import { fail, json } from "@/lib/http";
 import { getServiceClient } from "@/lib/supabase";
-import { mixRunProofHash, songContribProofHash } from "@/lib/proof-hash";
+import { mixRunProofHash, signProofHash, songContribProofHash, verifyProofHash, isSignedProofHash } from "@/lib/proof-hash";
 import { collectSoundDirectingFromJob, type DirectingItem } from "@/lib/sound-directing";
 import type { StudioMode } from "@/lib/types";
 
@@ -69,8 +69,10 @@ export interface MixHistoryRun {
   contribDetail: Record<string, unknown>;
   charged: boolean;
   month: string;
-  /** 🔐 SHA-256 증빙 해시 */
+  /** 🔐 SHA-256 증빙 해시 (서버 비밀키 HMAC 서명 v2: 포함) */
   proofHash: string;
+  /** 저장된 해시와 현재 내용을 대조한 결과 — true 일치 · false 변조 의심 · null 확인 불가(타 서비스 기록) */
+  proofVerified: boolean | null;
 }
 
 export interface MixHistorySong {
@@ -85,8 +87,9 @@ export interface MixHistorySong {
   manualCount: number;
   contribSummary: string;
   contribDetail: Record<string, unknown>;
-  /** 🔐 SHA-256 증빙 해시 */
+  /** 🔐 SHA-256 증빙 해시 (서버 비밀키 HMAC 서명 v2: 포함) */
   proofHash: string;
+  proofVerified: boolean | null;
 }
 
 const RUN_COLUMNS =
@@ -121,8 +124,8 @@ function mapRun(row: RunRow): MixHistoryRun {
     row.contrib_summary ??
     (typeof detail.summary === "string" ? detail.summary : summarizeFallback(detail, manualCount));
   const bypass = Boolean(detail.bypass);
-  // 항상 현재 저장 내용으로 해시를 다시 계산한다 — 내용이 바뀌면 해시도 바뀌어 위변조를 드러낸다.
-  const proofHash = mixRunProofHash({
+  // 저장된 해시와 “현재 내용으로 다시 계산한 해시”를 대조한다 — 내용이 바뀌면 불일치로 드러난다.
+  const contentHash = mixRunProofHash({
     id: row.id,
     user_id: row.user_id,
     created_at: row.created_at,
@@ -132,6 +135,13 @@ function mapRun(row: RunRow): MixHistoryRun {
     contrib_summary: summary,
     contrib_detail: detail,
   });
+  const stored = row.proof_hash?.trim() || null;
+  const kaiSource = source === "kaim_studio" || source === "kaim_upload";
+  // AI MIXMASTER 가 남긴 행은 그 서비스의 자체 지문 형식이라 K-AI 해시로 재검증하지 않는다.
+  const proofVerified = kaiSource ? verifyProofHash(stored, contentHash) : null;
+  const signed = signProofHash(contentHash);
+  const needsUpgrade = kaiSource && (!stored || (!isSignedProofHash(stored) && proofVerified === true));
+  const proofHash = kaiSource ? (needsUpgrade ? signed : (stored ?? signed)) : (stored ?? contentHash);
   return {
     id: row.id,
     createdAt: row.created_at,
@@ -147,6 +157,7 @@ function mapRun(row: RunRow): MixHistoryRun {
     charged: row.charged !== false,
     month: row.month,
     proofHash,
+    proofVerified,
   };
 }
 
@@ -179,11 +190,12 @@ export async function GET(req: Request) {
     const runRows = (runsRes.data ?? []) as RunRow[];
     const runs = runRows.map(mapRun);
 
-    // 증빙 해시가 비어 있던 기존 aimm_runs 행은 계산값을 저장해 둔다(최선 노력)
+    // K-AI 가 기록한 기존 행 중 해시가 없거나 구버전(서명 없음)인 행은 서명된 해시로 저장해 둔다(최선 노력)
     for (let i = 0; i < runRows.length; i += 1) {
-      if (!runRows[i].proof_hash) {
-        const hash = runs[i].proofHash;
-        await db.from("aimm_runs").update({ proof_hash: hash }).eq("id", runRows[i].id).then(
+      const run = runs[i];
+      if (run.source !== "kaim_studio" && run.source !== "kaim_upload") continue;
+      if (!runRows[i].proof_hash || (!isSignedProofHash(runRows[i].proof_hash) && run.proofVerified === true)) {
+        await db.from("aimm_runs").update({ proof_hash: run.proofHash }).eq("id", runRows[i].id).then(
           () => undefined,
           () => undefined,
         );
@@ -228,7 +240,7 @@ export async function GET(req: Request) {
       const mode = detailMode ?? job?.mode ?? null;
       const targetLufs =
         num(detail.targetLufs) ?? (job && job.target_lufs !== null ? num(job.target_lufs) : null);
-      const proofHash = songContribProofHash({
+      const contentHash = songContribProofHash({
         id: s.id,
         user_id: s.user_id,
         created_at: s.created_at,
@@ -239,6 +251,7 @@ export async function GET(req: Request) {
         contrib_summary: summary,
         contrib_detail: detail,
       });
+      const proofHash = signProofHash(contentHash);
       return {
         id: s.id,
         title: s.title,
@@ -252,6 +265,7 @@ export async function GET(req: Request) {
         contribSummary: summary,
         contribDetail: detail,
         proofHash,
+        proofVerified: verifyProofHash(proofHash, contentHash),
       };
     });
 

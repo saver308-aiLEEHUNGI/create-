@@ -236,7 +236,7 @@ def test_process_endpoint_accepts_reference_url_and_key_shift(audio_files, monke
     monkeypatch.setattr(main, "post_callback", lambda url, payload: sent.append(payload))
     monkeypatch.setattr(main, "RUN_SYNC", True)
     monkeypatch.setattr(main, "ALLOW_FILE_URLS", True)
-    monkeypatch.setattr(main, "ENGINE_API_KEY", "")
+    monkeypatch.setattr(main, "ENGINE_API_KEY", "test-engine-key")
 
     client = TestClient(main.app)
     body = {
@@ -254,7 +254,7 @@ def test_process_endpoint_accepts_reference_url_and_key_shift(audio_files, monke
         "output": {"sample_rate": SR, "bit_depth": 24},
         "callback_url": None,
     }
-    res = client.post("/process", json=body)
+    res = client.post("/process", json=body, headers={"authorization": "Bearer test-engine-key"})
     assert res.status_code == 202
 
     done = [p for p in sent if p.get("status") in ("succeeded", "failed")]
@@ -266,6 +266,163 @@ def test_process_endpoint_accepts_reference_url_and_key_shift(audio_files, monke
     assert report["applied"]["key_shift"] == pytest.approx(-1.5)
     assert report["request"]["match_strength"] == pytest.approx(0.8)
     assert report["verify"]["true_peak_ok"] is True
+
+
+def test_engine_api_key_must_be_configured_and_sent(monkeypatch):
+    """API 키가 비어 있으면 거부(503), 틀린 키는 401 — 누구나 열리던 문제를 막는다."""
+    from fastapi.testclient import TestClient
+
+    body = {
+        "job_id": "11111111-2222-3333-4444-666666666666",
+        "mode": "simple",
+        "inputs": [{"url": "https://example.r2.cloudflarestorage.com/x.wav", "kind": "master"}],
+        "params": {"genre": "발라드"},
+        "output": {"sample_rate": SR, "bit_depth": 24},
+        "callback_url": None,
+    }
+    client = TestClient(main.app)
+
+    monkeypatch.setattr(main, "ENGINE_API_KEY", "")
+    assert client.post("/process", json=body).status_code == 503
+    assert client.post("/analyze", json={"song_id": "s", "url": "https://example.r2.cloudflarestorage.com/x.wav"}).status_code == 503
+
+    monkeypatch.setattr(main, "ENGINE_API_KEY", "secret-key")
+    assert client.post("/process", json=body).status_code == 401
+    assert client.post("/process", json=body, headers={"authorization": "Bearer wrong"}).status_code == 401
+
+
+def test_download_rejects_non_r2_and_private_hosts(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "ALLOW_FILE_URLS", False)
+    for bad in (
+        "http://169.254.169.254/latest/meta-data",
+        "https://127.0.0.1/x.wav",
+        "https://evil.example.com/x.wav",
+        "file:///etc/passwd",
+    ):
+        with pytest.raises(main.HTTPException):
+            main.download(bad, str(tmp_path / "x.wav"))
+
+
+def test_separate_six_stems_uses_demucs_model_api(monkeypatch):
+    """demucs 4.0.1 에 없는 demucs.api 대신 get_model + apply_model 로 6스템을 매핑한다."""
+    import sys
+    import types
+
+    import separator
+
+    n = 44100
+    t = np.arange(n) / SR
+    x = np.stack([np.sin(2 * np.pi * 220 * t), np.sin(2 * np.pi * 330 * t)]).astype(np.float32) * 0.1
+
+    class FakeTensor:
+        def __init__(self, arr):
+            self.arr = np.asarray(arr, dtype=np.float32)
+
+        def __getattr__(self, name):
+            return getattr(self.arr, name)
+
+        def float(self):
+            return FakeTensor(self.arr)
+
+        def to(self, device):
+            return self
+
+        def mean(self, axis=None):
+            return FakeTensor(self.arr.mean(axis=axis))
+
+        def std(self):
+            return FakeTensor(np.array(self.arr.std(), dtype=np.float32))
+
+        def __sub__(self, other):
+            o = other.arr if isinstance(other, FakeTensor) else other
+            return FakeTensor(self.arr - o)
+
+        def __add__(self, other):
+            o = other.arr if isinstance(other, FakeTensor) else other
+            return FakeTensor(self.arr + o)
+
+        def __truediv__(self, other):
+            o = other.arr if isinstance(other, FakeTensor) else other
+            return FakeTensor(self.arr / o)
+
+        def __mul__(self, other):
+            o = other.arr if isinstance(other, FakeTensor) else other
+            return FakeTensor(self.arr * o)
+
+        def __getitem__(self, idx):
+            if idx is None:
+                return FakeTensor(self.arr[None])
+            return FakeTensor(self.arr[idx])
+
+        def detach(self):
+            return self
+
+        def cpu(self):
+            return self
+
+        def numpy(self):
+            return self.arr
+
+    fake_torch = types.SimpleNamespace(
+        from_numpy=lambda arr: FakeTensor(arr),
+        no_grad=lambda: __import__("contextlib").nullcontext(),
+    )
+    sources = ["drums", "bass", "other", "vocals", "guitar", "piano"]
+    calls = {}
+
+    def fake_apply_model(model, mix, **kwargs):
+        calls["model"] = model
+        calls["shape"] = mix.shape
+        calls["kwargs"] = kwargs
+        arr = np.asarray(mix.arr[0] if isinstance(mix, FakeTensor) else mix, dtype=np.float32)
+        # (sources, ch, n) — 각 스템을 서로 다른 상수 배율로
+        out = np.stack([arr * (0.1 * (i + 1)) for i in range(len(sources))])
+        return FakeTensor(out[None])
+
+    fake_apply = types.ModuleType("demucs.apply")
+    fake_apply.apply_model = fake_apply_model
+    fake_demucs = types.ModuleType("demucs")
+    fake_demucs.apply = fake_apply
+    fake_model = types.SimpleNamespace(
+        sources=sources, samplerate=SR, audio_channels=2, eval=lambda: None, to=lambda device: None
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "demucs", fake_demucs)
+    monkeypatch.setitem(sys.modules, "demucs.apply", fake_apply)
+    monkeypatch.setattr(separator, "_get_model", lambda: (fake_model, "cpu"))
+
+    stems, label = separator.separate_six_stems(x, SR, prefer="auto")
+    assert label == "demucs"
+    assert set(stems.keys()) == set(separator.STEM_ORDER)
+    assert all(stems[k].shape == x.shape for k in separator.STEM_ORDER)
+    # piano → keys, other → chorus 매핑 확인 (piano=배율 6 → 0.6, other=배율 3 → 0.3)
+    mean_val = float(x.mean())
+    np.testing.assert_allclose(stems["keys"], 0.6 * x + 0.4 * mean_val, atol=1e-4)
+    np.testing.assert_allclose(stems["chorus"], 0.3 * x + 0.7 * mean_val, atol=1e-4)
+    assert calls["shape"][0] == 1 and calls["shape"][1] == 2
+
+
+def test_separate_six_stems_fails_loudly_instead_of_band_split(monkeypatch):
+    """분리 실패를 조용히 밴드 스플릿으로 숨기지 않고 예외를 올린다."""
+    import sys
+    import types
+
+    import separator
+
+    x = np.zeros((2, 4800), dtype=np.float32)
+
+    def boom():
+        raise RuntimeError("demucs loading failed")
+
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "demucs", types.SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "demucs.apply", types.SimpleNamespace(apply_model=lambda *a, **k: None))
+    monkeypatch.setattr(separator, "_get_model", boom)
+    with pytest.raises(RuntimeError):
+        separator.separate_six_stems(x, SR, prefer="auto")
+    # 테스트 전용 밴드 스플릿은 prefer="bandsplit" 일 때만
+    stems, label = separator.separate_six_stems(x, SR, prefer="bandsplit")
+    assert label == "band-split" and len(stems) == 6
 
 
 def test_match_strength_bounds_rejected():
@@ -306,8 +463,11 @@ def test_limiter_limits_peaks_without_dropping_loudness():
     assert lufs_out > lufs_in - 2.0
 
 
-def test_pipeline_reaches_low_target_lufs_with_true_peak_ceiling(tmp_path):
+def test_pipeline_reaches_low_target_lufs_with_true_peak_ceiling(tmp_path, monkeypatch):
     """고다이내믹 신호를 -11 LUFS 로 — 목표 근접 + 트루피크 -1 dBTP 준수."""
+    # 테스트 실행 환경에는 torch/demucs 가 없으므로 테스트 전용 밴드 스플릿을 명시한다.
+    # (운영 기본 STEM_SEPARATOR=auto 는 Demucs 가 없으면 조용히 대체하지 않고 작업을 실패시킨다)
+    monkeypatch.setenv("STEM_SEPARATOR", "bandsplit")
     x = _synth(seed=5, seconds=6.0, rms_db=-22.0)
     path = _write(str(tmp_path / "quiet.wav"), x)
     result = pipeline.render(
