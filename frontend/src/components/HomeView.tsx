@@ -216,11 +216,11 @@ export function HomeView() {
         </div>
       </section>
 
-      {/* ============ 🔗 연동 앱 (발음·음절 교정기 · 15초 숏폼 MV) ============ */}
+      {/* ============ 🔗 연동 앱 (15초 숏폼 MV) ============ */}
       <section className="linked-apps" data-linked-apps="home" aria-labelledby="linked-apps-title">
         <div className="linked-apps-head">
           <span className="linked-apps-badge">🔗 연동 앱 · 바로 사용</span>
-          <h2 id="linked-apps-title">Suno 작업을 돕는 연동 앱 2종</h2>
+          <h2 id="linked-apps-title">Suno 작업을 돕는 연동 앱</h2>
           <p>
             가사를 만든 다음 단계까지 버튼 하나로 이어집니다. 새 탭에서 열리고, 가사는 주소에만 담겨 전달돼요.
           </p>
@@ -232,7 +232,7 @@ export function HomeView() {
               href={app.href}
               target="_blank"
               rel="noopener noreferrer"
-              className={`linked-app-card ${app.id === "pronounce-fixer" ? "is-pronounce" : "is-mv"}`}
+              className="linked-app-card is-mv"
               data-linked-app={app.id}
             >
               <span className="linked-app-ico" aria-hidden="true">

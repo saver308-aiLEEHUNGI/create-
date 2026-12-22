@@ -503,7 +503,7 @@ export function StudioView() {
         </div>
       </div>
 
-      {/* ============ 🔗 연동 앱 바로가기 (발음·음절 교정기 · 15초 숏폼 MV) ============ */}
+      {/* ============ 🔗 연동 앱 바로가기 (15초 숏폼 MV) ============ */}
       <div className="studio-linked" data-linked-apps="studio">
         <span className="studio-linked-label">🔗 가사를 만든 뒤 연동 앱으로:</span>
         {LINKED_APPS.map((app) => (
