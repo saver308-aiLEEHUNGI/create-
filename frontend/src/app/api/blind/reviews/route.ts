@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { resolveSession } from "@/lib/auth";
-import { fail, json, readJson } from "@/lib/http";
+import { fail, json, readJson, serverFail } from "@/lib/http";
 import { isDemoMode } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
 import { presignGet } from "@/lib/r2";
@@ -47,6 +47,13 @@ export async function GET(req: Request) {
       .eq("reviewer_id", session.user.id)
       .eq("status", "submitted")
       .gte("created_at", monthStart.toISOString());
+
+    // 24시간 넘게 평가하지 않은 배정은 만료시켜, 곡이 5인 정원에 묶이지 않게 한다
+    await db
+      .from("blind_reviews")
+      .update({ status: "expired" })
+      .eq("status", "assigned")
+      .lt("created_at", new Date(Date.now() - 864e5).toISOString());
 
     // 1) 내게 배정된 건
     const { data: assigned } = await db
@@ -154,7 +161,7 @@ export async function GET(req: Request) {
       demo: false,
     });
   } catch (err) {
-    return fail(500, "blind_queue_failed", (err as Error).message);
+    return serverFail("blind_queue_failed", (err as Error));
   }
 }
 
@@ -255,12 +262,13 @@ export async function POST(req: Request) {
       .eq("reviewer_id", session.user.id)
       .in("status", ["assigned", "in_progress"])
       .select("id");
-    if (updateError) return fail(500, "review_save_failed", updateError.message);
+    if (updateError) return serverFail("review_save_failed", updateError);
     if (!updatedRows || updatedRows.length !== 1) {
       return fail(409, "already_processed", "이미 처리된 평가입니다. 화면을 새로고침해 주세요.");
     }
 
     let awarded = 0;
+    let scoreRecomputeFailed = false;
     if (!body.skipped) {
       const maturesAt = new Date(Date.now() + 7 * 864e5).toISOString();
       // point_ledger_blind_once 유니크 인덱스(사용자·곡·blind_review)가 같은 곡의 중복 지급을 막는다.
@@ -282,7 +290,12 @@ export async function POST(req: Request) {
       else if (ledgerError.code !== "23505") console.warn("[blind] point_ledger insert failed:", ledgerError.message);
 
       // 곡의 블라인드 집계 갱신 (DB 함수: 5인 평균 → blind_score)
-      await db.rpc("recompute_song_scores", { p_song_id: body.songId });
+      // 실패해도 이미 저장된 평가·포인트는 되돌리지 않고, 원인을 로그·응답에 남긴다.
+      const { error: recomputeError } = await db.rpc("recompute_song_scores", { p_song_id: body.songId });
+      if (recomputeError) {
+        scoreRecomputeFailed = true;
+        console.error("[blind] recompute_song_scores failed:", recomputeError.message);
+      }
 
       // 5인이 모두 제출하면 곡을 자동으로 3단계(3차 진출 판정)로 승급한다.
       const { count: submittedCount } = await db
@@ -317,10 +330,15 @@ export async function POST(req: Request) {
       status: body.skipped ? "skipped" : "submitted",
       awardedPoints: awarded,
       maturesAt: awarded ? new Date(Date.now() + 7 * 864e5).toISOString() : null,
-      message: body.skipped ? "건너뛰었습니다. 감점은 없습니다." : `평가 완료! +${awarded}P 가 7일 검증 후 확정됩니다.`,
+      message: body.skipped
+        ? "건너뛰었습니다. 감점은 없습니다."
+        : scoreRecomputeFailed
+          ? `평가 완료! +${awarded}P 가 7일 검증 후 확정됩니다. (곡 점수 집계 갱신은 지연되었습니다)`
+          : `평가 완료! +${awarded}P 가 7일 검증 후 확정됩니다.`,
+      ...(scoreRecomputeFailed ? { warning: "score_recompute_failed" } : {}),
       demo: false,
     });
   } catch (err) {
-    return fail(500, "blind_submit_failed", (err as Error).message);
+    return serverFail("blind_submit_failed", (err as Error));
   }
 }

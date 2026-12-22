@@ -1,5 +1,5 @@
 import { resolveSession } from "@/lib/auth";
-import { fail, json } from "@/lib/http";
+import { fail, json, serverFail } from "@/lib/http";
 import { isDemoMode } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
 import { mapSongRow } from "@/lib/mappers";
@@ -61,7 +61,7 @@ export async function GET(req: Request) {
       .eq("user_id", session.user.id)
       .order("created_at", { ascending: false })
       .limit(60);
-    if (error) return fail(500, "song_list_failed", error.message);
+    if (error) return serverFail("song_list_failed", error);
 
     // 일반 공정차트(v_chart_public) 기준 장르별 순위 — 실패해도 내 방 목록은 그대로 내려준다.
     let rankMap = new Map<string, ChartRankInfo>();
@@ -77,6 +77,6 @@ export async function GET(req: Request) {
     });
     return json({ songs: songs.map((song: Song) => ({ song, stages: stageStatuses(song) })), demo: false });
   } catch (err) {
-    return fail(500, "song_list_failed", (err as Error).message);
+    return serverFail("song_list_failed", (err as Error));
   }
 }

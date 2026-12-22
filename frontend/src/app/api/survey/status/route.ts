@@ -1,5 +1,5 @@
 import { resolveSession } from "@/lib/auth";
-import { fail, json } from "@/lib/http";
+import { fail, json, serverFail } from "@/lib/http";
 import { getServiceClient } from "@/lib/supabase";
 import {
   SURVEY_PLANS,
@@ -45,6 +45,6 @@ export async function GET(req: Request) {
     const state = await getSurveyState(getServiceClient(), session.user.id);
     return json({ ...state, demo: false });
   } catch (err) {
-    return fail(500, "survey_status_failed", (err as Error).message);
+    return serverFail("survey_status_failed", (err as Error));
   }
 }

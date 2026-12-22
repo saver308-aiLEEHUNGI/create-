@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { resolveSession } from "@/lib/auth";
-import { fail, json } from "@/lib/http";
+import { fail, json, serverFail } from "@/lib/http";
 import { getServiceClient } from "@/lib/supabase";
 import {
   SURVEY_COMMENT_MAX,
@@ -97,7 +97,7 @@ export async function POST(req: Request) {
       if (error.code === "23505") {
         return fail(409, "survey_already_answered", "이미 응답을 마쳤습니다. 한 번만 응답할 수 있습니다.");
       }
-      return fail(500, "survey_insert_failed", error.message);
+      return serverFail("survey_insert_failed", error);
     }
 
     return json(
@@ -111,6 +111,6 @@ export async function POST(req: Request) {
       { status: 201 },
     );
   } catch (err) {
-    return fail(500, "survey_failed", (err as Error).message);
+    return serverFail("survey_failed", (err as Error));
   }
 }

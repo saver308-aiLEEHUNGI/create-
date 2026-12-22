@@ -1,4 +1,4 @@
-import { fail, json } from "@/lib/http";
+import { fail, json, serverFail } from "@/lib/http";
 import { isDemoMode, isR2Configured, isSupabaseConfigured } from "@/lib/env";
 import { getServiceClient, getUserFromRequest } from "@/lib/supabase";
 import { presignGet } from "@/lib/r2";
@@ -49,7 +49,7 @@ export async function GET(req: Request) {
     const db = getServiceClient();
     const view = scope === "expert" ? "v_chart_expert" : "v_chart_public";
     const { data, error } = await db.from(view).select("*").order("rank", { ascending: true }).limit(1000);
-    if (error) return fail(500, "chart_query_failed", error.message);
+    if (error) return serverFail("chart_query_failed", error);
 
     const rows = (data ?? []) as Record<string, unknown>[];
     const rankMap = buildChartRankMap(
@@ -132,7 +132,7 @@ export async function GET(req: Request) {
       const { items, total } = demoChart(scope, genre, limit);
       return json<ChartResponse>({ scope, period, genre, total, updatedAt, items, demo: true });
     }
-    return fail(500, "chart_failed", (err as Error).message);
+    return serverFail("chart_failed", (err as Error));
   }
 }
 

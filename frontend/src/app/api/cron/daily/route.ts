@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { env, isDemoMode, isSupabaseConfigured } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
+import { serverFail } from "@/lib/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,7 +43,7 @@ export async function GET(req: Request) {
     const { data: moved, error: releaseErr } = await db.rpc("release_matured_points");
     if (releaseErr) {
       console.error("[cron/daily] release_matured_points failed:", releaseErr.message);
-      return NextResponse.json({ error: { code: "release_failed", message: releaseErr.message } }, { status: 500 });
+      return serverFail("release_failed", releaseErr);
     }
 
     // 2) 콜백이 끊긴 스튜디오 작업 실패 처리
@@ -51,12 +52,12 @@ export async function GET(req: Request) {
     const { data: staleRows, error: sweepErr } = await db
       .from("studio_jobs")
       .update({ status: "failed", error: STALE_JOB_ERROR, finished_at: now })
-      .in("status", ["dispatched", "running"])
+      .in("status", ["queued", "dispatched", "running"])
       .lt("updated_at", cutoff)
       .select("id");
     if (sweepErr) {
       console.error("[cron/daily] stale job sweep failed:", sweepErr.message);
-      return NextResponse.json({ error: { code: "sweep_failed", message: sweepErr.message } }, { status: 500 });
+      return serverFail("sweep_failed", sweepErr);
     }
 
     return NextResponse.json({
@@ -67,6 +68,6 @@ export async function GET(req: Request) {
     });
   } catch (err) {
     console.error("[cron/daily] failed:", (err as Error).message);
-    return NextResponse.json({ error: { code: "cron_failed", message: (err as Error).message } }, { status: 500 });
+    return serverFail("cron_failed", err);
   }
 }

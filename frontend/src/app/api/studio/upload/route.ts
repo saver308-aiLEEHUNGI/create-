@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { resolveSession } from "@/lib/auth";
-import { fail, json, readJson } from "@/lib/http";
+import { fail, json, readJson, serverFail } from "@/lib/http";
 import { isDemoMode, isR2Configured } from "@/lib/env";
 import { buildStudioInputKey, presignPut } from "@/lib/r2";
 import { WAV_POLICY } from "@/lib/wav";
@@ -48,6 +48,6 @@ export async function POST(req: Request) {
     const uploadUrl = await presignPut(key, "audio/wav", 900);
     return json({ key, uploadUrl, expiresIn: 900, demo: false }, { status: 201 });
   } catch (err) {
-    return fail(500, "studio_upload_failed", (err as Error).message);
+    return serverFail("studio_upload_failed", (err as Error));
   }
 }

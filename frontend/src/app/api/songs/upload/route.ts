@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { resolveSession } from "@/lib/auth";
-import { fail, json, readJson } from "@/lib/http";
+import { fail, json, readJson, serverFail } from "@/lib/http";
 import { planOf } from "@/lib/plans";
 import { isDemoMode, isR2Configured } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
@@ -144,7 +144,7 @@ export async function POST(req: Request) {
       })
       .select("id")
       .single();
-    if (declError) return fail(500, "rights_insert_failed", declError.message);
+    if (declError) return serverFail("rights_insert_failed", declError);
 
     // 스튜디오 완성본을 그대로 접수하는 경우: R2 마스터를 검증한 뒤 불투명 키의 새 사본으로 복사해 연결한다.
     let key: string;
@@ -161,7 +161,7 @@ export async function POST(req: Request) {
         .eq("id", body.studioJobId)
         .eq("user_id", session.user.id)
         .maybeSingle();
-      if (jobError) return fail(500, "studio_job_query_failed", jobError.message);
+      if (jobError) return serverFail("studio_job_query_failed", jobError);
       if (!job || job.status !== "succeeded" || !job.result_key) {
         return fail(409, "studio_job_not_ready", "완료된 스튜디오 작업만 심사 접수할 수 있습니다.");
       }
@@ -226,7 +226,7 @@ export async function POST(req: Request) {
       })
       .select("id")
       .single();
-    if (songError) return fail(500, "song_insert_failed", songError.message);
+    if (songError) return serverFail("song_insert_failed", songError);
     if (!song) return fail(500, "song_insert_failed", "곡 생성에 실패했습니다.");
 
     // 스튜디오 완성본은 업로드 단계가 없으므로 곧바로 1차 AI 청음을 실행한다.
@@ -292,7 +292,7 @@ export async function POST(req: Request) {
       { status: 201 },
     );
   } catch (err) {
-    return fail(500, "upload_init_failed", (err as Error).message);
+    return serverFail("upload_init_failed", (err as Error));
   }
 }
 
@@ -347,7 +347,7 @@ export async function PUT(req: Request) {
   try {
     const db = getServiceClient();
     const { data: row, error } = await db.from("songs").select("*").eq("id", songId).eq("user_id", session.user.id).maybeSingle();
-    if (error) return fail(500, "song_query_failed", error.message);
+    if (error) return serverFail("song_query_failed", error);
     if (!row) return fail(404, "song_not_found", "곡을 찾을 수 없습니다.");
     if (row.status !== "draft") return fail(409, "already_completed", "이미 업로드가 완료된 곡입니다.");
 
@@ -383,6 +383,15 @@ export async function PUT(req: Request) {
     }
 
     // 검사를 통과한 파일을 불투명 최종 키(songs/{uuid}.wav)로 복사한 뒤 곡의 wav_key 를 바꾼다.
+    // 월 한도를 완료 시점에 원자적으로 확인한다 (draft 를 미리 쌓아 두는 우회 차단)
+    const { data: claimed, error: claimError } = await db.rpc("kaim_claim_upload_slot", {
+      p_user_id: session.user.id,
+      p_song_id: songId,
+      p_limit: isAdminSession(session) ? null : planOf(session.user.plan).monthlyUploads,
+    });
+    if (claimError) return serverFail("upload_claim_failed", claimError);
+    if (!claimed) return fail(429, "upload_quota_exceeded", "이번 달 업로드 한도를 모두 사용했습니다.");
+
     const finalKey = buildFinalSongKey();
     await copyObject(uploadKey, finalKey);
     await deleteObject(uploadKey).catch(() => undefined);
@@ -401,7 +410,7 @@ export async function PUT(req: Request) {
       .eq("id", songId)
       .select("*")
       .single();
-    if (updateError) return fail(500, "song_update_failed", updateError.message);
+    if (updateError) return serverFail("song_update_failed", updateError);
 
     const song: Song = {
       id: String(updated.id),
@@ -446,7 +455,7 @@ export async function PUT(req: Request) {
       demo: false,
     });
   } catch (err) {
-    return fail(500, "upload_complete_failed", (err as Error).message);
+    return serverFail("upload_complete_failed", (err as Error));
   }
 }
 

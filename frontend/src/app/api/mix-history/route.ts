@@ -1,5 +1,5 @@
 import { resolveSession } from "@/lib/auth";
-import { fail, json } from "@/lib/http";
+import { fail, json, serverFail } from "@/lib/http";
 import { getServiceClient } from "@/lib/supabase";
 import { mixRunProofHash, signProofHash, songContribProofHash, verifyProofHash, isSignedProofHash } from "@/lib/proof-hash";
 import { collectSoundDirectingFromJob, type DirectingItem } from "@/lib/sound-directing";
@@ -184,8 +184,8 @@ export async function GET(req: Request) {
         .order("created_at", { ascending: false })
         .limit(100),
     ]);
-    if (runsRes.error) return fail(500, "mix_history_query_failed", runsRes.error.message);
-    if (songsRes.error) return fail(500, "mix_history_query_failed", songsRes.error.message);
+    if (runsRes.error) return serverFail("mix_history_query_failed", runsRes.error);
+    if (songsRes.error) return serverFail("mix_history_query_failed", songsRes.error);
 
     const runRows = (runsRes.data ?? []) as RunRow[];
     const runs = runRows.map(mapRun);
@@ -271,6 +271,6 @@ export async function GET(req: Request) {
 
     return json({ ok: true, runs, songs, demo: false });
   } catch (err) {
-    return fail(500, "mix_history_query_failed", (err as Error).message);
+    return serverFail("mix_history_query_failed", (err as Error));
   }
 }

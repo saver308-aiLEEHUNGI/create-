@@ -954,3 +954,39 @@ end $$;
 comment on table public.songs is 'K-AI MUSIC 심사 곡. stage 1~5 / final_grade PREMIUM·SELECTED·OPEN·BGM';
 comment on table public.studio_jobs is 'GPU 음향 워커 작업. params 에 EQ·LUFS·스템·악기 추가 설정 전체를 JSONB 로 보관';
 comment on table public.settlement_ledger is '수익 정산 원장. 개인 3.3% 원천징수(Generated Column) · 최소 정산액 미달 시 이월';
+
+-- ============================================================================
+-- 2026-12-22 공개 조건 보강 (migrations/2026-12-22_conditions.sql 과 동일)
+--   · studio_jobs_one_active : 회원당 진행 중(queued/dispatched/running) 작업 1건을 DB 가 보장
+--   · kaim_claim_upload_slot : 업로드 완료 시점에 월 한도를 원자적으로 확인(advisory lock)
+--   ⚠ 위의 "grant ... on all functions ... to authenticated" 가 함수 execute 를 다시 열지 않도록
+--     kaim_claim_upload_slot 은 정의 직후 public·anon·authenticated 에서 회수하고 service_role 만 허용한다.
+-- ============================================================================
+update public.studio_jobs set status = 'failed', error = '처리 시간 초과', finished_at = now()
+ where status in ('queued','dispatched','running') and updated_at < now() - interval '45 minutes';
+
+update public.studio_jobs j set status = 'failed', error = '중복 작업 정리', finished_at = now()
+ where status in ('queued','dispatched','running')
+   and exists (select 1 from public.studio_jobs k
+                where k.user_id = j.user_id and k.status in ('queued','dispatched','running')
+                  and (k.created_at, k.id) > (j.created_at, j.id));
+
+create unique index if not exists studio_jobs_one_active
+  on public.studio_jobs (user_id) where status in ('queued','dispatched','running');
+
+create or replace function public.kaim_claim_upload_slot(p_user_id uuid, p_song_id uuid, p_limit integer)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare v_used integer;
+begin
+  perform pg_advisory_xact_lock(hashtext('kaim_upload:' || p_user_id::text));
+  select count(*) into v_used from public.songs
+   where user_id = p_user_id and status not in ('draft','rejected')
+     and created_at >= (date_trunc('month', now() at time zone 'utc') at time zone 'utc');
+  if p_limit is not null and v_used >= p_limit then return false; end if;
+  update public.songs set status = 'uploaded'
+   where id = p_song_id and user_id = p_user_id and status = 'draft';
+  return found;
+end $$;
+
+revoke all on function public.kaim_claim_upload_slot(uuid, uuid, integer) from public, anon, authenticated;
+grant execute on function public.kaim_claim_upload_slot(uuid, uuid, integer) to service_role;

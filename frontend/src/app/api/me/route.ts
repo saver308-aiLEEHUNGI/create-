@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { resolveSession } from "@/lib/auth";
-import { fail, json, readJson } from "@/lib/http";
+import { fail, json, readJson, serverFail } from "@/lib/http";
 import { getServiceClient } from "@/lib/supabase";
 import { isDemoMode } from "@/lib/env";
 
@@ -15,7 +15,7 @@ export async function GET(req: Request) {
     }
     return json({ user: session.user, demo: session.demo });
   } catch (err) {
-    return fail(500, "session_error", `세션 조회 실패: ${(err as Error).message}`, { demoAvailable: isDemoMode() });
+    return serverFail("session_error", err, { demoAvailable: isDemoMode() });
   }
 }
 
@@ -44,7 +44,7 @@ export async function PATCH(req: Request) {
 
   const db = getServiceClient();
   const { error } = await db.from("users").update(update).eq("id", session.user.id);
-  if (error) return fail(500, "update_failed", error.message);
+  if (error) return serverFail("update_failed", error);
 
   return json({ ok: true, user: { ...session.user, ...(parsed.data.name ? { name: parsed.data.name } : {}) } });
 }

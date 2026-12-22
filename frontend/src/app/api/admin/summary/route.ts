@@ -1,5 +1,5 @@
 import { resolveSession } from "@/lib/auth";
-import { fail, json } from "@/lib/http";
+import { fail, json, serverFail } from "@/lib/http";
 import { isDemoMode } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
 import { DEMO_ADMIN_SUMMARY } from "@/lib/demo-data";
@@ -64,6 +64,6 @@ export async function GET(req: Request) {
       demo: false,
     });
   } catch (err) {
-    return fail(500, "admin_summary_failed", (err as Error).message);
+    return serverFail("admin_summary_failed", (err as Error));
   }
 }

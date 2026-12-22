@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { resolveSession } from "@/lib/auth";
-import { fail, json, readJson } from "@/lib/http";
+import { fail, json, readJson, serverFail, INTERNAL_ERROR_MESSAGE } from "@/lib/http";
 import { getServiceClient } from "@/lib/supabase";
 import { aimLegacyLyricsNoteHash, isSignedProofHash, lyricsNoteProofHash, signProofHash, verifyProofHash } from "@/lib/proof-hash";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -150,7 +150,7 @@ export async function GET(req: Request) {
       .eq("user_id", session.user.id)
       .order("created_at", { ascending: false })
       .limit(100);
-    if (error) return fail(500, "notes_query_failed", error.message);
+    if (error) return serverFail("notes_query_failed", error);
     const rows = (data ?? []) as NoteRow[];
     // 기존 기록 중 증빙 해시가 비어 있거나 구버전(서명 없음)인 행은 서명된 해시로 저장해 둔다(최선 노력 — 실패해도 조회는 계속)
     const notes: LyricsNote[] = [];
@@ -163,7 +163,7 @@ export async function GET(req: Request) {
     }
     return json({ ok: true, notes, demo: false });
   } catch (err) {
-    return fail(500, "notes_query_failed", (err as Error).message);
+    return serverFail("notes_query_failed", (err as Error));
   }
 }
 
@@ -215,10 +215,10 @@ export async function POST(req: Request) {
       })
       .select(NOTE_COLUMNS)
       .single();
-    if (error) return fail(500, "notes_insert_failed", error.message);
+    if (error) return serverFail("notes_insert_failed", error);
     return json({ ok: true, note: mapNote(data as NoteRow) }, { status: 201 });
   } catch (err) {
-    return fail(500, "notes_insert_failed", (err as Error).message);
+    return serverFail("notes_insert_failed", (err as Error));
   }
 }
 
@@ -230,7 +230,10 @@ async function deleteNote(db: SupabaseClient, userId: string, id: string) {
     .eq("user_id", userId)
     .select("id")
     .maybeSingle();
-  if (error) return { ok: false as const, status: 500, code: "notes_delete_failed", message: error.message };
+  if (error) {
+    console.error("[api] notes_delete_failed:", error.message);
+    return { ok: false as const, status: 500, code: "notes_delete_failed", message: INTERNAL_ERROR_MESSAGE };
+  }
   if (!data) return { ok: false as const, status: 404, code: "notes_not_found", message: "보관함에서 해당 항목을 찾을 수 없습니다." };
   return { ok: true as const, id: (data as { id: string }).id };
 }
@@ -257,6 +260,6 @@ export async function DELETE(req: Request) {
     if (!result.ok) return fail(result.status, result.code, result.message);
     return json({ ok: true, deletedId: result.id });
   } catch (err) {
-    return fail(500, "notes_delete_failed", (err as Error).message);
+    return serverFail("notes_delete_failed", (err as Error));
   }
 }

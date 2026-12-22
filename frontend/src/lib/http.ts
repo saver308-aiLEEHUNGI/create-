@@ -14,6 +14,16 @@ export function fail(status: number, code: string, message: string, details?: un
   return NextResponse.json(body, { status });
 }
 
+/** 내부 오류 시 클라이언트에 보내는 공통 메시지 (DB·스택 등 내부 문자열은 노출하지 않는다) */
+export const INTERNAL_ERROR_MESSAGE = "일시적인 서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.";
+
+/** 500 응답 — 실제 원인은 서버 로그에만 남기고 응답 본문에는 일반 메시지를 담는다. */
+export function serverFail(code: string, error: unknown, details?: unknown): NextResponse {
+  const detail = error instanceof Error ? error.message : typeof error === "string" ? error : JSON.stringify(error);
+  console.error(`[api] ${code}: ${detail}`);
+  return fail(500, code, INTERNAL_ERROR_MESSAGE, details);
+}
+
 export async function readJson<S extends ZodTypeAny>(
   req: Request,
   schema: S,

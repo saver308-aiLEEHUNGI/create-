@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { resolveSession } from "@/lib/auth";
-import { fail, json, readJson } from "@/lib/http";
+import { fail, json, readJson, serverFail } from "@/lib/http";
 import { isDemoMode } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
 import { presignGet } from "@/lib/r2";
@@ -38,7 +38,7 @@ export async function GET(req: Request) {
       .eq("stage", 4)
       .order("top_pct", { ascending: true })
       .limit(40);
-    if (error) return fail(500, "expert_queue_failed", error.message);
+    if (error) return serverFail("expert_queue_failed", error);
 
     const queue = [];
     for (const row of rows ?? []) {
@@ -65,7 +65,7 @@ export async function GET(req: Request) {
 
     return json({ queue, role: session.user.role, monthlyCap: 300, demo: false });
   } catch (err) {
-    return fail(500, "expert_queue_failed", (err as Error).message);
+    return serverFail("expert_queue_failed", (err as Error));
   }
 }
 
@@ -126,6 +126,7 @@ export async function POST(req: Request) {
     const db = getServiceClient();
     const { data: song } = await db.from("songs").select("id,user_id,stage,duration_sec").eq("id", body.songId).maybeSingle();
     if (!song) return fail(404, "song_not_found", "곡을 찾을 수 없습니다.");
+    if (String(song.user_id) === session.user.id) return fail(403, "own_song", "본인 곡은 심사할 수 없습니다.");
     if (song.stage !== 4) return fail(409, "not_in_expert_stage", "3차 전문가 심사 단계의 곡이 아닙니다.");
 
     // 곡 길이: DB 값 우선, 없으면 콘솔이 보낸 값. 둘 다 없으면 검증 불가 → 제출 차단.
@@ -167,17 +168,19 @@ export async function POST(req: Request) {
       },
       { onConflict: "song_id,expert_id" },
     );
-    if (error) return fail(500, "expert_review_failed", error.message);
+    if (error) return serverFail("expert_review_failed", error);
 
-    await db.rpc("recompute_song_scores", { p_song_id: body.songId });
+    const { error: recomputeError } = await db.rpc("recompute_song_scores", { p_song_id: body.songId });
+    if (recomputeError) console.error("[expert] recompute_song_scores failed:", recomputeError.message);
     return json({
       ok: true,
       listenedSeconds,
       minListenSeconds,
       listenRule: expertListenRuleLabel(durationSec),
+      ...(recomputeError ? { warning: "score_recompute_failed" } : {}),
       demo: false,
     });
   } catch (err) {
-    return fail(500, "expert_review_failed", (err as Error).message);
+    return serverFail("expert_review_failed", (err as Error));
   }
 }

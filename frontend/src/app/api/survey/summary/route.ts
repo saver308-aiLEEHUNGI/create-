@@ -1,5 +1,5 @@
 import { resolveSession } from "@/lib/auth";
-import { fail, json } from "@/lib/http";
+import { fail, json, serverFail } from "@/lib/http";
 import { env } from "@/lib/env";
 import { isAdmin } from "@/lib/plans";
 import { getServiceClient } from "@/lib/supabase";
@@ -42,6 +42,6 @@ export async function GET(req: Request) {
     const summary = await summarizeSurveys(getServiceClient());
     return json({ ...summary, demo: false });
   } catch (err) {
-    return fail(500, "survey_summary_failed", (err as Error).message);
+    return serverFail("survey_summary_failed", (err as Error));
   }
 }

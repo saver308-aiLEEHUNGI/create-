@@ -1,4 +1,4 @@
-import { fail } from "@/lib/http";
+import { fail, serverFail } from "@/lib/http";
 import { isDemoMode, isR2Configured, isSupabaseConfigured } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
 import { getObjectStream, readObjectPrefix } from "@/lib/r2";
@@ -30,7 +30,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       .select("id,wav_key,status,published_at,final_grade")
       .eq("id", id)
       .maybeSingle();
-    if (error) return fail(500, "preview_query_failed", error.message);
+    if (error) return serverFail("preview_query_failed", error);
     if (!row || !row.wav_key || !isChartVisibleSong(row as Record<string, unknown>)) {
       return fail(404, "not_found", "차트에 공개된 곡이 아닙니다.");
     }

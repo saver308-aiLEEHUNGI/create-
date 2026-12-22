@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { resolveSession } from "@/lib/auth";
-import { fail, json, readJson } from "@/lib/http";
+import { fail, json, readJson, serverFail } from "@/lib/http";
 import { studioRequestSchema, outputModeInfo } from "@/lib/studio-params";
 import { planOf, studioEntitlement } from "@/lib/plans";
 import { isDemoMode, isEngineConfigured, isR2Configured, env } from "@/lib/env";
@@ -207,7 +207,10 @@ export async function POST(req: Request) {
       })
       .select("id")
       .single();
-    if (insertError) return fail(500, "job_insert_failed", insertError.message);
+    if (insertError?.code === "23505") {
+      return fail(429, "studio_busy", "이미 처리 중인 스튜디오 작업이 있습니다. 완료된 뒤 다시 시작해 주세요.");
+    }
+    if (insertError) return serverFail("job_insert_failed", insertError);
     if (!jobRow) return fail(500, "job_insert_failed", "studio_jobs 생성에 실패했습니다.");
 
     const dispatch = await dispatchRender({
@@ -261,8 +264,9 @@ export async function POST(req: Request) {
       if (runError && runError.code !== "23505") {
         console.error("[sound-directing] aimm_runs insert failed:", runError.message);
       }
-    } catch {
-      /* 기여 이력 기록 실패가 마스터링 자체를 막지는 않는다 */
+    } catch (runErr) {
+      /* 기여 이력 기록 실패가 마스터링 자체를 막지는 않지만, 원인은 로그에 남긴다 */
+      console.error("[sound-directing] aimm_runs record failed:", (runErr as Error).message);
     }
 
     return json(
@@ -278,7 +282,7 @@ export async function POST(req: Request) {
       { status: 202 },
     );
   } catch (err) {
-    return fail(500, "studio_failed", (err as Error).message);
+    return serverFail("studio_failed", (err as Error));
   }
 }
 
@@ -358,7 +362,7 @@ export async function GET(req: Request) {
         .eq("user_id", session.user.id)
         .order("created_at", { ascending: false })
         .limit(10);
-      if (error) return fail(500, "job_list_failed", error.message);
+      if (error) return serverFail("job_list_failed", error);
       const rows = await Promise.all((data ?? []).map((row) => settleStaleJob(db, row as Record<string, unknown>)));
       return json({ jobs: rows.map((row) => mapJobRow(row, null)), demo: false });
     }
@@ -369,14 +373,14 @@ export async function GET(req: Request) {
       .eq("id", jobId)
       .eq("user_id", session.user.id)
       .maybeSingle();
-    if (error) return fail(500, "job_query_failed", error.message);
+    if (error) return serverFail("job_query_failed", error);
     if (!data) return fail(404, "job_not_found", "작업을 찾을 수 없습니다.");
 
     const settled = await settleStaleJob(db, data as Record<string, unknown>);
     const resultUrl = settled.result_key && settled.status === "succeeded" ? await presignGet(String(settled.result_key), 3600) : null;
     return json({ job: mapJobRow(settled, resultUrl), demo: false });
   } catch (err) {
-    return fail(500, "job_status_failed", (err as Error).message);
+    return serverFail("job_status_failed", (err as Error));
   }
 }
 
@@ -423,7 +427,7 @@ const STALE_ERROR_MESSAGE = "GPU 워커 응답이 없어 처리 시간 초과로
 
 async function settleStaleJob(db: ReturnType<typeof getServiceClient>, row: Record<string, unknown>): Promise<Record<string, unknown>> {
   const status = String(row.status ?? "");
-  if (status !== "dispatched" && status !== "running") return row;
+  if (status !== "queued" && status !== "dispatched" && status !== "running") return row;
   const ts = Date.parse(String(row.updated_at ?? row.created_at ?? ""));
   if (!Number.isFinite(ts) || Date.now() - ts < STALE_JOB_MINUTES * 60_000) return row;
   const now = new Date().toISOString();
@@ -431,7 +435,7 @@ async function settleStaleJob(db: ReturnType<typeof getServiceClient>, row: Reco
     .from("studio_jobs")
     .update({ status: "failed", error: STALE_ERROR_MESSAGE, finished_at: now })
     .eq("id", String(row.id))
-    .in("status", ["dispatched", "running"]);
+    .in("status", ["queued", "dispatched", "running"]);
   if (error) return row;
   return { ...row, status: "failed", error: STALE_ERROR_MESSAGE, finished_at: now };
 }

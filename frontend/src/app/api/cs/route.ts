@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { resolveSession } from "@/lib/auth";
-import { fail, json } from "@/lib/http";
+import { fail, json, serverFail } from "@/lib/http";
 import { getServiceClient } from "@/lib/supabase";
 import { csAiModeFor, generateCsAiReply } from "@/lib/cs-ai";
 
@@ -82,7 +82,7 @@ export async function GET(req: Request) {
         .eq("app_name", APP_NAME)
         .order("created_at", { ascending: false })
         .limit(200);
-      if (error) return fail(500, "cs_query_failed", error.message);
+      if (error) return serverFail("cs_query_failed", error);
       return json({ tickets: (data ?? []) as TicketRow[], isAdmin: false });
     }
 
@@ -92,10 +92,10 @@ export async function GET(req: Request) {
     if (statusParam && (STATUSES as readonly string[]).includes(statusParam)) query = query.eq("status", statusParam);
     if (onlyUnanswered) query = query.eq("status", "open");
     const { data, error } = await query;
-    if (error) return fail(500, "cs_query_failed", error.message);
+    if (error) return serverFail("cs_query_failed", error);
 
     const { data: allRows, error: countErr } = await db.from("cs_tickets").select("status,category,app_name").limit(2000);
-    if (countErr) return fail(500, "cs_query_failed", countErr.message);
+    if (countErr) return serverFail("cs_query_failed", countErr);
     const counts: Record<string, number> = {
       total: 0,
       open: 0,
@@ -116,7 +116,7 @@ export async function GET(req: Request) {
 
     return json({ tickets: (data ?? []) as TicketRow[], isAdmin: true, counts });
   } catch (err) {
-    return fail(500, "cs_query_failed", (err as Error).message);
+    return serverFail("cs_query_failed", (err as Error));
   }
 }
 
@@ -159,7 +159,7 @@ export async function POST(req: Request) {
       })
       .select("*")
       .single();
-    if (error) return fail(500, "cs_insert_failed", error.message);
+    if (error) return serverFail("cs_insert_failed", error);
 
     let ticket = data as TicketRow;
     const mode = csAiModeFor(category, title, content);
@@ -210,7 +210,7 @@ export async function POST(req: Request) {
 
     return json({ ticket, ai: aiInfo }, { status: 201 });
   } catch (err) {
-    return fail(500, "cs_insert_failed", (err as Error).message);
+    return serverFail("cs_insert_failed", (err as Error));
   }
 }
 
@@ -266,7 +266,7 @@ export async function PATCH(req: Request) {
           .select("admin_reply")
           .eq("id", body.id)
           .maybeSingle();
-        if (re) return fail(500, "cs_update_failed", re.message);
+        if (re) return serverFail("cs_update_failed", re);
         reply = ((existing as { admin_reply?: string | null } | null)?.admin_reply ?? "").trim() || null;
       }
       if (!reply) return fail(400, "cs_reply_required", "답변 내용을 입력해 주세요.");
@@ -279,10 +279,10 @@ export async function PATCH(req: Request) {
       .eq("id", body.id)
       .select("*")
       .maybeSingle();
-    if (error) return fail(500, "cs_update_failed", error.message);
+    if (error) return serverFail("cs_update_failed", error);
     if (!data) return fail(404, "cs_not_found", "티켓을 찾을 수 없습니다.");
     return json({ ticket: data as TicketRow });
   } catch (err) {
-    return fail(500, "cs_update_failed", (err as Error).message);
+    return serverFail("cs_update_failed", (err as Error));
   }
 }

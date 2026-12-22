@@ -1,5 +1,5 @@
 import { resolveSession } from "@/lib/auth";
-import { fail, json } from "@/lib/http";
+import { fail, json, serverFail } from "@/lib/http";
 import { getServiceClient } from "@/lib/supabase";
 import { mapSongRow } from "@/lib/mappers";
 import { evaluateAdvance, stageStatuses, type TransitionContext } from "@/lib/review-pipeline";
@@ -31,7 +31,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   try {
     const db = getServiceClient();
     const { data: row, error } = await db.from("songs").select("*").eq("id", id).eq("user_id", session.user.id).maybeSingle();
-    if (error) return fail(500, "song_query_failed", error.message);
+    if (error) return serverFail("song_query_failed", error);
     if (!row) return fail(404, "song_not_found", "곡을 찾을 수 없습니다.");
 
     let song = mapSongRow(row as Record<string, unknown>);
@@ -116,7 +116,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       .eq("stage", song.stage)
       .select("*")
       .maybeSingle();
-    if (updateError) return fail(500, "song_update_failed", updateError.message);
+    if (updateError) return serverFail("song_update_failed", updateError);
     if (!updated) {
       const { data: latest } = await db.from("songs").select("*").eq("id", id).maybeSingle();
       const latestSong = latest ? mapSongRow(latest as Record<string, unknown>) : song;
@@ -179,7 +179,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       stages: stageStatuses(finalSong),
     });
   } catch (err) {
-    return fail(500, "advance_failed", (err as Error).message);
+    return serverFail("advance_failed", (err as Error));
   }
 }
 

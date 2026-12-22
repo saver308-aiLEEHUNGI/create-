@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { resolveSession, type Session } from "@/lib/auth";
-import { fail, json } from "@/lib/http";
+import { fail, json, serverFail } from "@/lib/http";
 import { getServiceClient } from "@/lib/supabase";
 import { env } from "@/lib/env";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -127,7 +127,7 @@ export async function GET(req: Request) {
     const usage = await loadUsage(db, session as Session);
     return json({ ok: true, usage });
   } catch (err) {
-    return fail(500, "lyrics_usage_failed", (err as Error).message);
+    return serverFail("lyrics_usage_failed", (err as Error));
   }
 }
 
@@ -380,7 +380,7 @@ export async function POST(req: Request) {
   try {
     db = getServiceClient();
   } catch (err) {
-    return fail(500, "lyrics_server_error", (err as Error).message);
+    return serverFail("lyrics_server_error", (err as Error));
   }
 
   // ① 월 한도 확인
@@ -388,7 +388,7 @@ export async function POST(req: Request) {
   try {
     before = await loadUsage(db, active);
   } catch (err) {
-    return fail(500, "lyrics_usage_failed", (err as Error).message);
+    return serverFail("lyrics_usage_failed", (err as Error));
   }
   if (!before.unlimited && before.limit !== null && before.used >= before.limit) {
     const planLabel = before.plan === "pro" ? "Pro" : before.plan === "starter" ? "Starter" : "Free";
@@ -413,10 +413,10 @@ export async function POST(req: Request) {
       p_lang: body.lang,
       p_theme: body.story.slice(0, 200),
     });
-    if (claimErr) return fail(500, "lyrics_usage_failed", `AI 작사 한도 확인 실패: ${claimErr.message}`);
+    if (claimErr) return serverFail("lyrics_usage_failed", claimErr);
     claimId = claimed ? String(claimed) : null;
   } catch (err) {
-    return fail(500, "lyrics_usage_failed", (err as Error).message);
+    return serverFail("lyrics_usage_failed", (err as Error));
   }
   if (!claimId) {
     const planLabel = before.plan === "pro" ? "Pro" : before.plan === "starter" ? "Starter" : "Free";
@@ -475,14 +475,10 @@ export async function POST(req: Request) {
       .eq("id", claimId)
       .eq("user_id", active.user.id)
       .then(() => undefined, () => undefined);
-    // 공급자 오류 메시지에 키 조각이 섞여 나올 수 있으므로 마스킹한 뒤 반환한다.
+    // 공급자 오류 원문은 서버 로그에만 남기고(키 조각 마스킹), 응답에는 일반 메시지만 보낸다.
     const safeDetail = lastError.replace(/sk[-_][A-Za-z0-9_\-*]+/g, "sk-***").slice(0, 200);
-    return fail(
-      502,
-      "lyrics_provider_error",
-      `AI 작사 요청이 실패했습니다. 잠시 후 다시 시도해 주세요.${safeDetail ? ` (${safeDetail})` : ""}`,
-      { failures },
-    );
+    if (safeDetail) console.error("[api] lyrics_provider_error:", safeDetail);
+    return fail(502, "lyrics_provider_error", "AI 작사 요청이 실패했습니다. 잠시 후 다시 시도해 주세요.", { failures });
   }
   const fallback = providerUsed !== requested;
   const modelUsed = PROVIDER_MODEL[providerUsed];
@@ -494,9 +490,9 @@ export async function POST(req: Request) {
       .update({ model: modelUsed })
       .eq("id", claimId)
       .eq("user_id", active.user.id);
-    if (updateErr) return fail(500, "lyrics_record_failed", `AI 작사 기록 저장 실패: ${updateErr.message}`);
+    if (updateErr) return serverFail("lyrics_record_failed", updateErr);
   } catch (err) {
-    return fail(500, "lyrics_record_failed", `AI 작사 기록 저장 실패: ${(err as Error).message}`);
+    return serverFail("lyrics_record_failed", err);
   }
 
   let usage: LyricsUsage;

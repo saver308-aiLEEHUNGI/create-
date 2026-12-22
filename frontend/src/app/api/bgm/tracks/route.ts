@@ -1,4 +1,4 @@
-import { fail, json } from "@/lib/http";
+import { fail, json, serverFail } from "@/lib/http";
 import { isDemoMode, isR2Configured } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
 import { presignGet } from "@/lib/r2";
@@ -81,7 +81,7 @@ export async function GET(req: Request) {
       .limit(60);
     if (genre !== "all") query = query.eq("genre", genre);
     const { data, error } = await query;
-    if (error) return fail(500, "bgm_query_failed", error.message);
+    if (error) return serverFail("bgm_query_failed", error);
 
     const tracks = [];
     for (const row of data ?? []) {
@@ -116,6 +116,6 @@ export async function GET(req: Request) {
       demo: false,
     });
   } catch (err) {
-    return fail(500, "bgm_failed", (err as Error).message);
+    return serverFail("bgm_failed", (err as Error));
   }
 }

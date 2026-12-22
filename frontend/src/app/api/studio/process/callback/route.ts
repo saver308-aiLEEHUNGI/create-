@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { fail, json } from "@/lib/http";
+import { fail, json, serverFail } from "@/lib/http";
 import { env } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
 import { verifyBodySignature } from "@/lib/crypto";
@@ -51,7 +51,7 @@ export async function POST(req: Request) {
     .select("id,status")
     .eq("id", parsed.data.job_id)
     .maybeSingle();
-  if (queryError) return fail(500, "callback_update_failed", queryError.message);
+  if (queryError) return serverFail("callback_update_failed", queryError);
   if (!existing) return fail(404, "job_not_found", "작업을 찾을 수 없습니다.");
   if (["succeeded", "failed", "canceled"].includes(String(existing.status))) {
     return json({ ok: true, ignored: true, status: existing.status });
@@ -77,7 +77,7 @@ export async function POST(req: Request) {
     .eq("id", parsed.data.job_id)
     .in("status", ["queued", "dispatched", "running"])
     .select("id");
-  if (error) return fail(500, "callback_update_failed", error.message);
+  if (error) return serverFail("callback_update_failed", error);
   if (!updatedRows || updatedRows.length === 0) {
     return json({ ok: true, ignored: true });
   }
