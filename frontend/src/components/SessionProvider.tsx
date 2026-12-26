@@ -1,8 +1,9 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import type { SessionUser } from "@/lib/types";
-import { apiFetch } from "@/lib/client-api";
+import { ApiClientError, apiFetch } from "@/lib/client-api";
 import { browserSupabase } from "@/lib/browser-supabase";
 import { LoginDialog } from "./LoginDialog";
 
@@ -28,13 +29,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [demo, setDemo] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loginOpen, setLoginOpen] = useState(false);
+  const [demoAvailable, setDemoAvailable] = useState(false);
+  const router = useRouter();
+  const pathname = usePathname();
+  const [recovering, setRecovering] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       const data = await apiFetch<{ user: SessionUser; demo: boolean }>("/api/me");
-      setUser(data.user);
+      /* 내용이 같으면 같은 객체를 유지한다 — 탭 복귀 때마다 화면이 다시 불러와져 입력이 지워지는 것을 막는다 */
+      setUser((prev) => (prev && JSON.stringify(prev) === JSON.stringify(data.user) ? prev : data.user));
       setDemo(Boolean(data.demo));
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        setDemoAvailable(Boolean((err.details as { demoAvailable?: boolean } | undefined)?.demoAvailable));
+      }
       setUser(null);
       setDemo(false);
     } finally {
@@ -46,11 +55,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     void refresh();
     const sb = browserSupabase();
     if (!sb) return;
-    const { data } = sb.auth.onAuthStateChange(() => {
+    const { data } = sb.auth.onAuthStateChange((event) => {
+      if (event === "PASSWORD_RECOVERY") setRecovering(true);
       void refresh();
     });
     return () => data.subscription.unsubscribe();
   }, [refresh]);
+
+  /* 재설정 메일이 홈 등 다른 주소로 떨어져도(Redirect URLs 미등록 시) 새 비밀번호 화면으로 보낸다 */
+  useEffect(() => {
+    if (!recovering) return;
+    setRecovering(false);
+    if (pathname !== "/reset-password") router.replace("/reset-password");
+  }, [recovering, pathname, router]);
 
   const signOut = useCallback(async () => {
     const sb = browserSupabase();
@@ -61,15 +78,28 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await refresh();
   }, [refresh]);
 
+  /* 닫으면 열기 전에 있던 버튼으로 포커스를 돌려준다 */
+  const openerRef = useRef<HTMLElement | null>(null);
+  const openLogin = useCallback(() => {
+    openerRef.current = document.activeElement as HTMLElement | null;
+    setLoginOpen(true);
+  }, []);
+  const closeLogin = useCallback(() => {
+    setLoginOpen(false);
+    window.setTimeout(() => {
+      if (openerRef.current?.isConnected) openerRef.current.focus({ preventScroll: true });
+    }, 0);
+  }, []);
+
   const value = useMemo(
-    () => ({ user, demo, loading, refresh, openLogin: () => setLoginOpen(true), signOut }),
-    [user, demo, loading, refresh, signOut],
+    () => ({ user, demo, loading, refresh, openLogin, signOut }),
+    [user, demo, loading, refresh, openLogin, signOut],
   );
 
   return (
     <SessionContext.Provider value={value}>
       {children}
-      <LoginDialog open={loginOpen} onClose={() => setLoginOpen(false)} onSuccess={() => void refresh()} />
+      <LoginDialog open={loginOpen} demoAvailable={demoAvailable} onClose={closeLogin} onSuccess={() => void refresh()} />
     </SessionContext.Provider>
   );
 }

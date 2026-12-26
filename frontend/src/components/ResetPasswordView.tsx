@@ -3,13 +3,13 @@
 /**
  * 🔑 비밀번호 재설정 페이지 (/reset-password)
  * 로그인 다이얼로그의 "비밀번호를 잊으셨나요?" → Supabase resetPasswordForEmail 메일 링크로 들어온다.
- * 메일 링크의 recovery 세션(supabase-js detectSessionInUrl)이 있으면 새 비밀번호를 정하고,
- * 없거나 만료됐으면 다시 요청하라고 안내한다.
+ * 메일 링크로 만들어진 recovery 세션일 때만 새 비밀번호를 정한다.
+ * 그냥 로그인된 상태(만료 링크 포함)에서는 열지 않는다 — 다른 계정의 비밀번호가 바뀌는 일을 막는다.
  */
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { browserSupabase } from "@/lib/browser-supabase";
-import { errorMessage } from "@/lib/client-api";
+import { browserSupabase, clearPasswordRecovery, isPasswordRecovery } from "@/lib/browser-supabase";
+import { authErrorMessage } from "@/lib/auth-errors";
 import { Alert, Card, SectionTitle, Spinner } from "@/components/ui";
 
 type Phase = "checking" | "ready" | "none" | "done";
@@ -20,6 +20,7 @@ export function ResetPasswordView() {
   const [password2, setPassword2] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [account, setAccount] = useState("");
 
   useEffect(() => {
     const sb = browserSupabase();
@@ -28,18 +29,31 @@ export function ResetPasswordView() {
       return;
     }
     let alive = true;
-    sb.auth
-      .getSession()
-      .then(({ data }) => {
-        if (!alive) return;
-        setPhase(data.session ? "ready" : "none");
-      })
-      .catch(() => alive && setPhase("none"));
+    let timer: number | undefined;
+    const check = async (last: boolean) => {
+      const { data } = await sb.auth.getSession();
+      if (!alive) return;
+      const current = data.session?.user;
+      if (current && isPasswordRecovery(current.id)) {
+        setAccount(current.email ?? "");
+        setPhase("ready");
+      } else if (last || !current) {
+        setPhase((p) => (p === "checking" ? "none" : p));
+      } else {
+        /* PASSWORD_RECOVERY 이벤트는 세션 저장 직후에 온다 — 잠깐 기다렸다 한 번 더 본다 */
+        timer = window.setTimeout(() => void check(true).catch(() => alive && setPhase("none")), 600);
+      }
+    };
+    void check(false).catch(() => alive && setPhase("none"));
     const { data: sub } = sb.auth.onAuthStateChange((event, session) => {
-      if ((event === "PASSWORD_RECOVERY" || event === "SIGNED_IN") && session) setPhase("ready");
+      if (event === "PASSWORD_RECOVERY" && session) {
+        setAccount(session.user.email ?? "");
+        setPhase("ready");
+      }
     });
     return () => {
       alive = false;
+      window.clearTimeout(timer);
       sub.subscription.unsubscribe();
     };
   }, []);
@@ -54,14 +68,21 @@ export function ResetPasswordView() {
     if (!sb) return setError("이 배포에는 Supabase 로그인이 연결되지 않았습니다.");
     setBusy(true);
     try {
+      /* 다른 탭에서 계정이 바뀌었으면 멈춘다 */
+      const { data: now } = await sb.auth.getSession();
+      if (!now.session || !isPasswordRecovery(now.session.user.id)) {
+        setPhase("none");
+        return;
+      }
       const { error: updateError } = await sb.auth.updateUser({ password });
       if (updateError) throw updateError;
+      clearPasswordRecovery();
       await sb.auth.signOut().catch(() => null);
       setPassword("");
       setPassword2("");
       setPhase("done");
     } catch (err) {
-      setError(errorMessage(err));
+      setError(authErrorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -93,7 +114,9 @@ export function ResetPasswordView() {
           </div>
         ) : (
           <form className="mt-2 flex flex-col gap-2.5" onSubmit={submit} noValidate data-reset="form">
-            <p className="text-[0.8rem] leading-relaxed text-muted">새로 쓸 비밀번호를 두 번 입력해 주세요. 8자 이상이어야 합니다.</p>
+            <p className="text-[0.8rem] leading-relaxed text-muted">
+              {account ? <b className="text-ink" data-reset-account>{account}</b> : "내"} 계정에서 새로 쓸 비밀번호를 두 번 입력해 주세요. 8자 이상이어야 합니다.
+            </p>
             <div className="flex flex-col gap-1">
               <label className="auth-label" htmlFor="reset-new-password">
                 새 비밀번호 <small>8자 이상 · 영문·숫자·특수문자를 섞으면 더 안전해요</small>

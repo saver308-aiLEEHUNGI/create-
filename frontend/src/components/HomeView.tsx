@@ -19,6 +19,8 @@ const SERVICE_CATEGORIES: {
   id: string;
   emoji: string;
   title: string;
+  /** 맨 위 바로가기 줄에 쓰는 짧은 이름 */
+  short: string;
   desc: string;
   badge: string;
   badgeTone: "free" | "info" | "gold";
@@ -31,6 +33,7 @@ const SERVICE_CATEGORIES: {
     id: "score",
     emoji: "🎼",
     title: "무료 악보 생성",
+    short: "악보 만들기",
     desc: "내 곡을 악보 PDF·MusicXML로 만들고 사이트에서 직접 고쳐요",
     badge: "월 5곡 무료",
     badgeTone: "free",
@@ -42,6 +45,7 @@ const SERVICE_CATEGORIES: {
     id: "mix",
     emoji: "🎚️",
     title: "무료 믹싱·마스터링",
+    short: "믹싱·마스터링",
     desc: "Suno WAV를 올리면 AI가 EQ·음압을 스트리밍 표준으로 맞춰요",
     badge: "무료",
     badgeTone: "free",
@@ -53,6 +57,7 @@ const SERVICE_CATEGORIES: {
     id: "lyrics",
     emoji: "✍️",
     title: "무료 가사·Suno 프롬프트",
+    short: "가사·프롬프트",
     desc: "시적 한국어 가사와 Suno 스타일 프롬프트를 만들어요",
     badge: "무료 · 로그인 없이",
     badgeTone: "free",
@@ -64,6 +69,7 @@ const SERVICE_CATEGORIES: {
     id: "chart",
     emoji: "📊",
     title: "공정차트",
+    short: "공정차트",
     desc: "AI 청음 → 블라인드 → 전문가 심사를 거친 곡 순위",
     badge: "무료 보기",
     badgeTone: "info",
@@ -75,6 +81,7 @@ const SERVICE_CATEGORIES: {
     id: "blind",
     emoji: "🎧",
     title: "블라인드 심사",
+    short: "블라인드",
     desc: "90초 듣고 4항목(1~10점)으로 회원이 직접 채점해요",
     badge: "회원 참여",
     badgeTone: "info",
@@ -86,6 +93,7 @@ const SERVICE_CATEGORIES: {
     id: "bgm",
     emoji: "🏪",
     title: "매장 BGM",
+    short: "매장 BGM",
     desc: "협회 미신탁 AI 곡으로 업종·시간대별 매장 음악 편성",
     badge: "미리듣기 무료",
     badgeTone: "info",
@@ -97,6 +105,7 @@ const SERVICE_CATEGORIES: {
     id: "expert",
     emoji: "🎓",
     title: "전문가 콘솔",
+    short: "전문가",
     desc: "블라인드 75점↑·상위 10% 곡을 3인이 정밀 심사해요",
     badge: "전문가",
     badgeTone: "info",
@@ -108,6 +117,7 @@ const SERVICE_CATEGORIES: {
     id: "mv",
     emoji: "🎬",
     title: "쇼츠·숏폼 영상 제작",
+    short: "쇼츠 영상",
     desc: "음원·가사로 9:16 쇼츠 MV 만들기",
     badge: "무료 체험",
     badgeTone: "gold",
@@ -250,6 +260,31 @@ export function HomeView() {
 
   return (
     <div className="flex flex-col gap-4 sm:gap-5">
+      {/* ============ 🧭 첫 화면 바로가기 — 스크롤 없이 바로 누른다 ============ */}
+      <nav className="svc-quick" aria-label="서비스 바로가기" data-svc-quick>
+        {SERVICE_CATEGORIES.map((c) => {
+          const inner = (
+            <>
+              <span aria-hidden="true">{c.emoji}</span>
+              {c.short}
+            </>
+          );
+          return c.external ? (
+            <a key={c.id} href={c.href} target="_blank" rel="noopener noreferrer" aria-label={`${c.short} (새 탭)`}>
+              {inner}
+            </a>
+          ) : (
+            <Link key={c.id} href={c.href}>
+              {inner}
+            </Link>
+          );
+        })}
+        <a href="#guide">
+          <span aria-hidden="true">📘</span>
+          앱 안내서
+        </a>
+      </nav>
+
       {/* ============ HERO ============ */}
       <section className="hero">
         <span className="hero-glow g1" aria-hidden="true" />
@@ -284,7 +319,7 @@ export function HomeView() {
               </Link>
               {!user ? (
                 <button type="button" className="hero-ghost" onClick={openLogin}>
-                  체험 로그인
+                  로그인 · 무료 가입
                 </button>
               ) : null}
             </div>

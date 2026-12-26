@@ -525,6 +525,13 @@ export function RoomView() {
     return () => window.clearTimeout(t);
   }, [scoreDeep, user, data]);
 
+  /* 악보는 6분 이하 · 접수가 끝난 곡만 만들 수 있다 — 그중 가장 최근 곡을 연다(없으면 첫 곡) */
+  const scoreSongId = (() => {
+    if (!scoreDeep || !data || data.demo) return null;
+    const ok = data.songs.find(({ song }) => song.status !== "draft" && song.durationSec !== null && song.durationSec <= 360);
+    return (ok ?? data.songs[0])?.song.id ?? null;
+  })();
+
   const loadNotes = useCallback(async () => {
     setNotesLoading(true);
     setNotesError(null);
@@ -750,7 +757,7 @@ export function RoomView() {
           시작됩니다. 로그인하면 이번 달 업로드 한도와 진행 상황을 볼 수 있습니다.
         </p>
         <button type="button" className="btn mt-2" onClick={openLogin}>
-          로그인 / 체험 시작
+          로그인 · 무료 가입
         </button>
       </Card>
     );
@@ -758,6 +765,16 @@ export function RoomView() {
 
   return (
     <div className="flex flex-col gap-3">
+      {scoreDeep && data && !data.demo && data.songs.length === 0 && !open ? (
+        <Card className="score-target">
+          <p role="status" className="text-[0.86rem] font-bold leading-relaxed" data-score-need-song>
+            🎼 악보는 내 방에 올린 곡으로 만들어요. 먼저 완성 WAV를 올려 주세요.
+          </p>
+          <button type="button" className="btn mt-2 w-full sm:w-auto" onClick={openForm}>
+            📤 완성곡 업로드
+          </button>
+        </Card>
+      ) : null}
       <Card>
         <SectionTitle title="👤 내 방 · 곡 심사" right={demo ? "체험 모드" : plan?.label ?? ""} />
         <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
@@ -1238,22 +1255,11 @@ export function RoomView() {
         </Card>
       ) : !data || data.songs.length === 0 ? (
         <Card>
-          {scoreDeep ? (
-            <div className="step-box text-center text-[0.8rem] text-muted">
-              🎼 악보는 내 방에 올린 곡으로 만들어요. 먼저 완성 WAV를 올려 주세요.
-              <div className="mt-2">
-                <button type="button" className="btn" onClick={openForm}>
-                  📤 완성곡 업로드
-                </button>
-              </div>
-            </div>
-          ) : (
-            <Empty>아직 업로드한 곡이 없습니다. 완성 WAV를 올려 5단계 심사를 시작해 보세요.</Empty>
-          )}
+          <Empty>아직 업로드한 곡이 없습니다. 완성 WAV를 올려 5단계 심사를 시작해 보세요.</Empty>
         </Card>
       ) : (
-        data.songs.map(({ song, stages }, idx) => (
-          <Card key={song.id} className={scoreDeep && idx === 0 ? "score-target" : ""}>
+        data.songs.map(({ song, stages }) => (
+          <Card key={song.id} className={song.id === scoreSongId ? "score-target" : ""}>
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1329,8 +1335,8 @@ export function RoomView() {
             </div>
 
             {!data.demo ? (
-              <div id={scoreDeep && idx === 0 ? "score-deeplink" : undefined} className="scroll-mt-[118px]">
-                <ScorePanel trackId={song.id} title={song.title} autoOpen={scoreDeep && idx === 0} />
+              <div id={song.id === scoreSongId ? "score-deeplink" : undefined} className="scroll-mt-[118px]">
+                <ScorePanel trackId={song.id} title={song.title} autoOpen={song.id === scoreSongId} />
               </div>
             ) : null}
           </Card>

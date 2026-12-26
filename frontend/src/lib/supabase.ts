@@ -43,6 +43,17 @@ export interface AuthedSupabaseUser {
   displayName?: string | null;
 }
 
+/** 회원이 직접 정하는 값이라 줄바꿈·제어문자·보이지 않는 글자를 빼고 30자로 맞춘다 (차트 창작자 이름으로도 쓰인다) */
+export function cleanDisplayName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const text = raw
+    .normalize("NFC")
+    .replace(/[\p{Cc}\p{Cs}\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff\u3164\uffa0\u115f\u1160]/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return Array.from(text).slice(0, 30).join("").trim() || null;
+}
+
 /** Authorization: Bearer <access_token> 검증 */
 export async function getUserFromRequest(req: Request): Promise<AuthedSupabaseUser | null> {
   const header = req.headers.get("authorization") ?? "";
@@ -53,7 +64,6 @@ export async function getUserFromRequest(req: Request): Promise<AuthedSupabaseUs
   const { data, error } = await getAnonClient().auth.getUser(token);
   if (error || !data.user?.email) return null;
   const meta = (data.user.user_metadata ?? {}) as Record<string, unknown>;
-  const rawName = meta.display_name ?? meta.name ?? null;
-  const displayName = typeof rawName === "string" && rawName.trim() ? rawName.trim().slice(0, 30) : null;
+  const displayName = cleanDisplayName(meta.display_name) ?? cleanDisplayName(meta.name);
   return { id: data.user.id, email: data.user.email, accessToken: token, displayName };
 }

@@ -1183,7 +1183,7 @@ export function StudioView() {
               스튜디오는 로그인 후 사용할 수 있어요. 지금은 파일을 골라 화면을 미리 둘러볼 수 있습니다.
             </p>
             <button type="button" className="btn shrink-0" onClick={openLogin}>
-              🔑 로그인 / 체험 시작
+              🔑 로그인 · 무료 가입
             </button>
           </div>
         </Card>

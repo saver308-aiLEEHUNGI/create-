@@ -2956,6 +2956,47 @@ a.sph-copy {
 }
 
 /* ---------- 🧭 홈 전면 서비스 카테고리 (지금 바로 하기) ---------- */
+.svc-quick {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+@media (min-width: 900px) {
+  .svc-quick {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+  }
+}
+.svc-quick > a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 60px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  padding: 7px 4px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  line-height: 1.25;
+  text-align: center;
+  text-decoration: none;
+  word-break: keep-all;
+  color: var(--text);
+}
+.svc-quick > a:hover {
+  border-color: var(--primary);
+}
+.svc-quick > a:focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+.svc-quick span {
+  font-size: 1.3rem;
+  line-height: 1;
+}
 .svc-cats {
   border: 1px solid var(--border-strong);
   border-radius: 20px;
@@ -3015,7 +3056,7 @@ a.sph-copy {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
+  min-height: 44px;
   border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent);
   border-radius: 999px;
   background: var(--surface);
@@ -3089,14 +3130,14 @@ a.sph-copy {
   align-items: center;
   border-radius: 999px;
   padding: 2px 7px;
-  font-size: 0.58rem;
+  font-size: 0.68rem;
   font-weight: 800;
   line-height: 1.3;
   white-space: nowrap;
 }
 .svc-badge.tone-free {
   background: color-mix(in srgb, var(--green) 14%, transparent);
-  color: var(--green);
+  color: color-mix(in srgb, var(--green) 62%, var(--text));
   border: 1px solid color-mix(in srgb, var(--green) 35%, transparent);
 }
 .svc-badge.tone-info {
@@ -3106,7 +3147,7 @@ a.sph-copy {
 }
 .svc-badge.tone-gold {
   background: color-mix(in srgb, var(--gold) 14%, transparent);
-  color: var(--gold);
+  color: color-mix(in srgb, var(--gold) 55%, var(--text));
   border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent);
 }
 .svc-title {
@@ -3117,7 +3158,7 @@ a.sph-copy {
   word-break: keep-all;
 }
 .svc-desc {
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   line-height: 1.45;
   color: var(--muted);
   word-break: keep-all;
@@ -3127,14 +3168,14 @@ a.sph-copy {
   border-radius: 8px;
   background: var(--surface-2);
   padding: 5px 6px;
-  font-size: 0.66rem;
+  font-size: 0.74rem;
   line-height: 1.4;
   color: var(--text);
   word-break: keep-all;
 }
 .svc-how b {
   display: block;
-  font-size: 0.56rem;
+  font-size: 0.68rem;
   font-weight: 800;
   letter-spacing: 0.03em;
   color: var(--primary);
@@ -3198,6 +3239,12 @@ a.sph-copy {
   .auth-card {
     padding: 20px;
   }
+}
+/* 16px 미만 입력칸은 아이폰에서 누를 때 화면이 확대된다 */
+.auth-card .field,
+[data-reset="form"] .field {
+  font-size: 16px;
+  min-height: 48px;
 }
 .auth-start {
   display: flex;
@@ -3294,17 +3341,18 @@ a.sph-copy {
 .auth-check {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 7px 0;
-  font-size: 0.78rem;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 0;
+  font-size: 0.86rem;
   line-height: 1.45;
   cursor: pointer;
 }
 .auth-check input {
   flex-shrink: 0;
-  width: 18px;
-  height: 18px;
-  margin-top: 2px;
+  width: 22px;
+  height: 22px;
+  margin-top: 0;
   accent-color: var(--primary);
 }
 .auth-inline-link {
@@ -3316,8 +3364,9 @@ a.sph-copy {
 .auth-link-btn {
   border: 0;
   background: none;
-  padding: 4px 0;
-  font-size: 0.76rem;
+  min-height: 44px;
+  padding: 4px 2px;
+  font-size: 0.84rem;
   font-weight: 800;
   color: var(--primary);
   text-decoration: underline;

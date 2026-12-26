@@ -10,10 +10,11 @@
  *   ④ "체험 모드로 둘러보기"는 작게 유지
  * 어느 화면에서 열어도 이 다이얼로그 하나(SessionProvider.openLogin)를 쓴다.
  */
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { browserSupabase } from "@/lib/browser-supabase";
 import { errorMessage } from "@/lib/client-api";
+import { authErrorMessage, isAuthNetworkError } from "@/lib/auth-errors";
 import { Alert } from "./ui";
 import { ModalNav } from "./ModalNav";
 
@@ -22,10 +23,10 @@ type AuthStep = "start" | "signup" | "login" | "reset";
 const DEMO_NOTE =
   "체험 모드는 곡 업로드·GPU 렌더를 시뮬레이션합니다. 실제 파일 처리와 정산은 Supabase·R2·GPU 워커 연결 후 동작합니다.";
 const SIGNUP_MAIL_MESSAGE =
-  "가입 확인 메일을 보냈습니다. 메일의 링크를 누른 뒤 다시 로그인해 주세요. (Supabase에서 이메일 확인을 끈 경우 바로 로그인됩니다.)";
+  "처음 가입하는 이메일이라면 확인 메일을 보냈어요. 메일의 링크를 누르면 가입이 끝납니다. 몇 분이 지나도 메일이 없으면 스팸함을 확인하시고, 전에 가입한 적이 있다면 로그인하거나 비밀번호 찾기를 이용해 주세요.";
 /** 이메일 존재 여부를 드러내지 않도록 성공·실패 모두 같은 문구로 안내한다 */
 const RESET_SENT_MESSAGE =
-  "입력하신 이메일로 가입된 계정이 있다면 비밀번호 재설정 메일을 보냈습니다. 메일함(스팸함 포함)을 확인해 주세요.";
+  "입력하신 이메일로 가입된 계정이 있다면 비밀번호 재설정 메일을 보냈습니다. 메일함(스팸함 포함)을 확인해 주세요. 메일이 없으면 1~2분 뒤 다시 요청해 주세요.";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -36,7 +37,19 @@ const STEP_TITLE: Record<AuthStep, string> = {
   reset: "🔑 비밀번호 찾기",
 };
 
-export function LoginDialog({ open, onClose, onSuccess }: { open: boolean; onClose: () => void; onSuccess: () => void }) {
+export function LoginDialog({
+  open,
+  demoAvailable = false,
+  onClose,
+  onSuccess,
+}: {
+  open: boolean;
+  /** 체험 모드가 켜진 배포에서만 체험 버튼을 보여 준다 */
+  demoAvailable?: boolean;
+  onClose: () => void;
+  onSuccess: () => void;
+}) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const [step, setStep] = useState<AuthStep>("start");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -61,15 +74,26 @@ export function LoginDialog({ open, onClose, onSuccess }: { open: boolean; onClo
     }
   }, [open]);
 
-  /* Esc 로 닫기 */
+  /* Esc 로 닫기 · Tab 은 창 안에서만 돈다 */
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
+      if (e.key !== "Tab" || !rootRef.current) return;
+      const items = Array.from(rootRef.current.querySelectorAll<HTMLElement>("a[href],button:not(:disabled),input:not(:disabled)"));
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const inside = rootRef.current.contains(document.activeElement);
+      if (e.shiftKey ? !inside || document.activeElement === first : !inside || document.activeElement === last) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
+
 
   if (!open) return null;
 
@@ -103,7 +127,11 @@ export function LoginDialog({ open, onClose, onSuccess }: { open: boolean; onClo
       const { data, error: signUpError } = await sb.auth.signUp({
         email: mail,
         password,
-        options: { data: { display_name: nick, name: nick } },
+        options: {
+          data: { display_name: nick, name: nick },
+          /* 보고 있던 화면으로 돌아온다. 허용 목록에 없으면 Supabase 가 Site URL 로 보낸다 */
+          emailRedirectTo: `${window.location.origin}${window.location.pathname}${window.location.search}`,
+        },
       });
       if (signUpError) throw signUpError;
       if (data.session) {
@@ -114,7 +142,7 @@ export function LoginDialog({ open, onClose, onSuccess }: { open: boolean; onClo
       }
       setMessage(SIGNUP_MAIL_MESSAGE);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(authErrorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -140,7 +168,7 @@ export function LoginDialog({ open, onClose, onSuccess }: { open: boolean; onClo
       onSuccess();
       onClose();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(authErrorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -159,9 +187,14 @@ export function LoginDialog({ open, onClose, onSuccess }: { open: boolean; onClo
       if (sb) {
         const origin = typeof window !== "undefined" ? window.location.origin : "";
         /* 성공·실패와 무관하게 같은 안내를 보여 계정 존재 여부를 드러내지 않는다 */
-        await sb.auth
+        const result = await sb.auth
           .resetPasswordForEmail(mail, origin ? { redirectTo: `${origin}/reset-password` } : undefined)
-          .catch(() => null);
+          .catch((err: unknown) => ({ error: err }));
+        /* 인터넷 연결 실패는 이메일과 무관하므로 알린다. 그 밖의 오류(요청 제한 포함)는 계속 숨긴다 */
+        if (isAuthNetworkError(result.error)) {
+          setError(authErrorMessage(result.error));
+          return;
+        }
       }
       setMessage(RESET_SENT_MESSAGE);
     } finally {
@@ -194,7 +227,9 @@ export function LoginDialog({ open, onClose, onSuccess }: { open: boolean; onClo
       aria-modal="true"
       aria-labelledby="auth-dialog-title"
       data-auth-dialog={step}
-      onClick={(e) => {
+      ref={rootRef}
+      onMouseDown={(e) => {
+        /* click 이 아니라 누르기 시작한 곳을 본다 — 입력 글자를 끌어 선택하다 창이 닫히지 않게 */
         if (e.target === e.currentTarget) onClose();
       }}
     >
@@ -250,11 +285,15 @@ export function LoginDialog({ open, onClose, onSuccess }: { open: boolean; onClo
               </div>
             ) : null}
 
-            <div className="my-3 border-t border-line" />
-            <button type="button" className="btn-sub w-full" onClick={demoLogin} disabled={busy} data-auth-demo>
-              체험 모드로 둘러보기 (샘플 데이터 · 실제 결제 없음)
-            </button>
-            <p className="mt-2 text-[0.7rem] leading-relaxed text-muted">{DEMO_NOTE}</p>
+            {demoAvailable ? (
+              <>
+                <div className="my-3 border-t border-line" />
+                <button type="button" className="btn-sub w-full" onClick={demoLogin} disabled={busy} data-auth-demo>
+                  체험 모드로 둘러보기 (샘플 데이터 · 실제 결제 없음)
+                </button>
+                <p className="mt-2 text-[0.7rem] leading-relaxed text-muted">{DEMO_NOTE}</p>
+              </>
+            ) : null}
           </>
         ) : null}
 
@@ -455,11 +494,15 @@ export function LoginDialog({ open, onClose, onSuccess }: { open: boolean; onClo
                 처음이에요 · 무료로 시작하기
               </button>
             </div>
-            <div className="my-3 border-t border-line" />
-            <button type="button" className="btn-sub w-full" onClick={demoLogin} disabled={busy} data-auth-demo>
-              체험 모드로 둘러보기 (샘플 데이터 · 실제 결제 없음)
-            </button>
-            <p className="mt-2 text-[0.7rem] leading-relaxed text-muted">{DEMO_NOTE}</p>
+            {demoAvailable ? (
+              <>
+                <div className="my-3 border-t border-line" />
+                <button type="button" className="btn-sub w-full" onClick={demoLogin} disabled={busy} data-auth-demo>
+                  체험 모드로 둘러보기 (샘플 데이터 · 실제 결제 없음)
+                </button>
+                <p className="mt-2 text-[0.7rem] leading-relaxed text-muted">{DEMO_NOTE}</p>
+              </>
+            ) : null}
           </>
         ) : null}
 

@@ -11,7 +11,7 @@ export async function GET(req: Request) {
   try {
     const session = await resolveSession(req);
     if (!session) {
-      return fail(401, "unauthorized", "로그인이 필요합니다.", { loginAvailable: true });
+      return fail(401, "unauthorized", "로그인이 필요합니다.", { loginAvailable: true, demoAvailable: isDemoMode() });
     }
     return json({ user: session.user, demo: session.demo });
   } catch (err) {
