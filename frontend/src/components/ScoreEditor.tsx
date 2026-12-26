@@ -349,7 +349,7 @@ export default function ScoreEditor({
                   <span key={ci} className="inline-flex items-center gap-0.5">
                     <select
                       aria-label="코드 위치(박)"
-                      className="field w-auto px-1 py-0.5 text-[0.7rem]"
+                      className="score-ctl text-[0.7rem]"
                       value={c.beat}
                       onChange={(e) => setChord(bi, ci, { beat: Number(e.target.value) }, true)}
                     >
@@ -361,7 +361,7 @@ export default function ScoreEditor({
                     </select>
                     <input
                       aria-label="코드 이름"
-                      className="field w-[52px] px-1.5 py-0.5 text-center text-[0.74rem] font-bold"
+                      className="score-ctl text-center text-[0.74rem] font-bold" style={{ width: 56 }}
                       value={c.symbol}
                       maxLength={8}
                       onChange={(e) => setChord(bi, ci, { symbol: e.target.value.toUpperCase() }, false)}
@@ -389,7 +389,7 @@ export default function ScoreEditor({
                       <>
                         <select
                           aria-label="음이름"
-                          className="field w-auto px-1 py-0.5 text-[0.74rem] font-bold"
+                          className="score-ctl text-[0.74rem] font-bold"
                           value={ev.step}
                           onChange={(e) => patchEvent(bi, ei, (x) => ({ ...x, step: e.target.value as NoteStep }))}
                         >
@@ -401,7 +401,7 @@ export default function ScoreEditor({
                         </select>
                         <select
                           aria-label="임시표"
-                          className="field w-auto px-1 py-0.5 text-[0.74rem]"
+                          className="score-ctl text-[0.74rem]"
                           value={ev.alter ?? 0}
                           onChange={(e) => patchEvent(bi, ei, (x) => ({ ...x, alter: Number(e.target.value) as -1 | 0 | 1 }))}
                         >
@@ -411,7 +411,7 @@ export default function ScoreEditor({
                         </select>
                         <select
                           aria-label="옥타브"
-                          className="field w-auto px-1 py-0.5 text-[0.74rem]"
+                          className="score-ctl text-[0.74rem]"
                           value={ev.octave ?? 4}
                           onChange={(e) => patchEvent(bi, ei, (x) => ({ ...x, octave: Number(e.target.value) }))}
                         >
@@ -434,7 +434,7 @@ export default function ScoreEditor({
                     )}
                     <select
                       aria-label="길이"
-                      className="field w-auto px-1 py-0.5 text-[0.7rem]"
+                      className="score-ctl text-[0.7rem]"
                       value={ev.dur}
                       onChange={(e) => patchEvent(bi, ei, (x) => ({ ...x, dur: Number(e.target.value) }))}
                     >
@@ -447,7 +447,7 @@ export default function ScoreEditor({
                     {!ev.rest ? (
                       <input
                         aria-label="가사"
-                        className="field w-[62px] px-1.5 py-0.5 text-[0.74rem]"
+                        className="score-ctl text-[0.74rem]" style={{ width: 68 }}
                         placeholder="가사"
                         maxLength={16}
                         value={ev.lyric ?? ""}

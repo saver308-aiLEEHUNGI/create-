@@ -175,7 +175,7 @@ export default function ScorePanel({ trackId, title, lyrics: initialLyrics = "" 
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1.5 text-[0.78rem] font-semibold">
           곡의 빠르기
-          <select className="field w-auto px-2 py-1 text-[0.76rem]" value={feel} onChange={(e) => setFeel(e.target.value)}>
+          <select className="score-ctl text-[0.76rem]" value={feel} onChange={(e) => setFeel(e.target.value)}>
             <option value="">자동</option>
             <option value="slow">느린 곡 (발라드)</option>
             <option value="fast">보통·빠른 곡</option>

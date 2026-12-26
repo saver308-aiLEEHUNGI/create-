@@ -257,6 +257,24 @@ textarea {
   box-shadow: 0 0 0 3px var(--primary-soft);
 }
 
+/* 악보 편집기·패널의 콤팡트 입력 (기본 .field 는 너비 100%라 한 줄 배치용 작은 입력을 따로 둔다) */
+.score-ctl {
+  width: auto;
+  max-width: 100%;
+  padding: 3px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.74rem;
+  line-height: 1.35;
+  outline: none;
+}
+.score-ctl:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-soft);
+}
+
 .tag {
   display: inline-flex;
   align-items: center;
