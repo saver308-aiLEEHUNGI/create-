@@ -70,33 +70,23 @@ export async function GET(req: Request) {
       videoSwept = Number(vs.data ?? 0);
     }
 
-    // 4) R2 videos/ 30일 보관 만료분 정리 — expires_at 이 지난 완곡 영상 파일(MP4·썸네일) 삭제
+    // 4) 만료된 영상의 주소를 비우고, 파일 장부(video_files)에서 지울 때가 된 것을 오래된 순서로 지운다
     let videoFilesExpired = 0;
     try {
-      const { data: expiredRows } = await db
-        .from("video_jobs")
-        .select("id,result")
-        .eq("status", "done")
-        .lt("expires_at", now)
-        .not("result", "is", null)
-        .limit(200);
-      for (const row of (expiredRows ?? []) as Array<{ id: string; result: { mp4_key?: string; thumb_key?: string } | null }>) {
-        const r = row.result ?? {};
-        let touched = false;
-        for (const key of [r.mp4_key, r.thumb_key]) {
-          if (key && key.startsWith("videos/")) {
-            try {
-              await deleteVideoObject(key);
-              touched = true;
-            } catch (e) {
-              console.error("[cron/daily] delete video object", (e as Error).name);
-            }
-          }
-        }
-        if (touched) {
-          const nextResult = { ...r, mp4_key: null, thumb_key: null, expired: true };
-          await db.from("video_jobs").update({ result: nextResult }).eq("id", row.id);
-          videoFilesExpired += 1;
+      const ex = await db.rpc("video_expire_jobs");
+      if (ex.error) console.error("[cron/daily] video_expire_jobs failed:", ex.error.message);
+      const stopAt = Date.now() + 35_000;
+      while (Date.now() < stopAt) {
+        const due = await db.from("video_files").select("key").lt("delete_after", now).order("delete_after").limit(50);
+        const keys = ((due.data ?? []) as Array<{ key: string }>).map((r) => r.key).filter((k) => k.startsWith("videos/"));
+        if (due.error || !keys.length) break;
+        const results = await Promise.allSettled(keys.map((k) => deleteVideoObject(k)));
+        const gone = keys.filter((_, i) => results[i].status === "fulfilled");
+        if (gone.length) await db.from("video_files").delete().in("key", gone); // 삭제에 성공한 것만 장부에서 뺀다
+        videoFilesExpired += gone.length;
+        if (gone.length < keys.length) {
+          console.error("[cron/daily] delete video object failed:", keys.length - gone.length);
+          break;
         }
       }
     } catch (e) {

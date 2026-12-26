@@ -39,12 +39,12 @@ export async function GET(req: Request) {
   const s = db();
   const { data: row, error } = await s
     .from("youtube_oauth_states")
-    .select("state,user_id,code_verifier,song_id,expires_at")
+    // 1회용 — 지우면서 읽는다(같은 state 로 동시에 두 번 들어와도 한 번만 통과)
+    .delete()
     .eq("state", state)
+    .select("state,user_id,code_verifier,song_id,expires_at")
     .maybeSingle();
   if (error || !row) return NextResponse.json({ code: "bad_state" }, { status: 400 });
-  // 1회용 — 이 시점에 지운다(재사용 차단)
-  await s.from("youtube_oauth_states").delete().eq("state", state);
   const songId = (row.song_id as string | null) ?? null;
 
   const cookieState = readCookie(req, STATE_COOKIE);
@@ -78,9 +78,16 @@ export async function GET(req: Request) {
   const now = new Date().toISOString();
   const refresh = ex.data.refresh_token;
   let saved = false;
+  // 동의 화면에서 업로드 권한을 빼고 승인했으면 '연결됨'으로 표시하지 않는다
+  const scopeOk = !ex.data.scope || ex.data.scope.split(" ").includes(YOUTUBE_SCOPE);
+  if (!scopeOk) {
+    const res = NextResponse.redirect(backUrl(songId, { yt_error: "scope_missing" }));
+    res.cookies.set(STATE_COOKIE, "", { path: "/api/youtube", maxAge: 0 });
+    return res;
+  }
   if (refresh) {
     try {
-      const enc = encryptToken(refresh);
+      const enc = encryptToken(refresh, userId);
       const { error: upErr } = await s.from("youtube_connections").upsert(
         {
           user_id: userId,

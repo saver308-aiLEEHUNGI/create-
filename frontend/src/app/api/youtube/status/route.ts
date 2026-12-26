@@ -5,7 +5,7 @@
 import { NextResponse } from "next/server";
 import { getUserId } from "@/lib/video/video-adapter";
 import { YOUTUBE_DAILY_CAP, db } from "@/lib/video/video-server";
-import { kstDayStartIso, youtubeConfig } from "@/lib/video/youtube-server";
+import { quotaDayStartIso, youtubeConfig } from "@/lib/video/youtube-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,10 +25,9 @@ export async function GET(req: Request) {
       .order("created_at", { ascending: false })
       .limit(20),
     s
-      .from("youtube_uploads")
-      .select("id", { count: "exact", head: true })
-      .gte("created_at", kstDayStartIso())
-      .in("status", ["pending", "uploading", "done"]),
+      .from("youtube_upload_usage")
+      .select("upload_id", { count: "exact", head: true })
+      .gte("created_at", quotaDayStartIso()),
   ]);
   return NextResponse.json({
     configured: cfg.configured,

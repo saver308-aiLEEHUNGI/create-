@@ -20,6 +20,7 @@ import {
   type YoutubeInfo,
 } from "@/lib/video/client";
 import {
+  alignEnglishLines,
   defaultYoutubeDescription,
   defaultYoutubeTitle,
   evenTimes,
@@ -35,6 +36,7 @@ export const VIDEO_NOTICE = {
     "경로 ① 자동 생성(그라데이션·커버 배경) ② 내 배경 영상(최대 500MB)에 음원·가사를 입히기 ③ 완성본 MP4(최대 500MB) 그대로 — ②③은 짧으면 반복·길면 잘라 곡 길이에 맞추거나(②), 렌더 없이 가볍게 검증만 합니다(③).",
     "무료는 한 달 1곡(워터마크·유튜브 업로드 불가) · 일반(월 5곡) · 실버(월 10곡) · 골드(월 15곡). 오픈 베타에서도 하루 3곡·동시 1곡까지만 만들 수 있습니다(관리자 제외).",
     "실패하거나 30분이 넘으면 횟수는 돌려받습니다. 같은 곡을 같은 설정으로 다시 만들면 24시간 안에는 횟수 차감 없이 기존 결과를 다시 씁니다. 완성 영상은 30일 뒤 자동 삭제됩니다.",
+    "가사 시간 기본값 ‘균등 자동 배분’은 곡 길이를 가사 줄 수로 똑같이 나누기만 해서 노래(전주·간주·박자)와 안 맞을 수 있습니다. 정확히 맞추려면 LRC 파일을 불러오거나 ‘줄별 시간 직접 입력’을 이용해 주세요.",
     "유튜브 자동 업로드는 내 유튜브 채널에만, 기본 ‘비공개’로 올라갑니다. AI 생성 음악 고지(containsSyntheticMedia)를 함께 보냅니다.",
   ],
   credit: "한글 글꼴: Pretendard · 나눔명조(OFL) · 자막은 libass(ASS)로 영상에 직접 새깁니다.",
@@ -71,6 +73,7 @@ const ERR: Record<string, string> = {
   ffmpeg: "영상 만드는 중 문제가 생겼습니다. 횟수는 차감되지 않았습니다.",
   render_failed: "영상 만드는 중 문제가 생겼습니다. 횟수는 차감되지 않았습니다.",
   timeout: "시간이 너무 오래 걸려 멈췄습니다. 다시 시도해 주세요.",
+  upload_limit: "하루에 올릴 수 있는 파일 수(20개·합계 5GB)를 넘었습니다. 내일 다시 시도해 주세요.",
   server: "영상 서버에 문제가 생겼습니다. 횟수는 차감되지 않았습니다.",
 };
 
@@ -85,7 +88,11 @@ const YT_ERR: Record<string, string> = {
   already_uploaded: "이 영상은 이미 업로드했거나 업로드 중입니다.",
   too_soon: "업로드는 1분에 1번만 할 수 있습니다. 잠시 뒤 다시 시도해 주세요.",
   too_many: "하루 유튜브 업로드는 3곡까지입니다. 내일 다시 시도해 주세요.",
-  youtube_quota: "오늘 유튜브 업로드 한도(하루 80곡)를 모두 사용했습니다. 한국 시간 0시에 다시 채워집니다.",
+  youtube_quota: "오늘 유튜브 업로드 한도(서비스 전체 하루 80곡)를 모두 사용했습니다. 한국 시간 오후 4~5시쯤 다시 채워집니다.",
+  timeout: "업로드 결과를 확인하지 못했습니다. 이미 올라갔을 수 있으니 YouTube Studio 에서 먼저 확인한 뒤 다시 올려 주세요.",
+  no_channel: "이 구글 계정에는 유튜브 채널이 없습니다. 유튜브에서 채널을 먼저 만든 뒤 다시 시도해 주세요.",
+  upload_limit: "내 유튜브 채널의 하루 업로드 한도를 넘었습니다. 내일 다시 시도해 주세요.",
+  forbidden: "유튜브가 업로드를 거절했습니다. YouTube Studio 에서 채널 상태를 확인해 주세요.",
   not_ready: "완성된 영상만 유튜브에 올릴 수 있습니다.",
   auth: "YouTube 인증에 실패했습니다. 다시 연결해 주세요.",
   bad_request: "잘못된 요청입니다. 제목·공개 범위를 확인해 주세요.",
@@ -164,6 +171,7 @@ export default function VideoPanel({
   const [ytTags, setYtTags] = useState(DEFAULT_TAGS);
   const [ytConsent, setYtConsent] = useState(false);
   const [ytSynthetic, setYtSynthetic] = useState(true);
+  const [ytKids, setYtKids] = useState(false);
   const [ytBusy, setYtBusy] = useState(false);
   const [ytErr, setYtErr] = useState("");
   const [ytMsg, setYtMsg] = useState("");
@@ -242,12 +250,12 @@ export default function VideoPanel({
     } else if (syncMode === "lrc" && isLrcText(lyrics)) {
       setTimes(parseLrc(lyrics).map((p) => p.t));
     } else if (times.length !== n) {
-      setTimes((prev) => Array.from({ length: n }, (_, i) => prev[i] ?? 0));
+      setTimes((prev) => Array.from({ length: n }, (_, i) => prev[i] ?? NaN)); // 비운 줄은 서버가 앞뒤 시간 사이로 채운다
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [koLines.length, syncMode, durationSec]);
 
-  const enLines = useMemo(() => splitLyricLines(lyricsEn), [lyricsEn]);
+  const enLines = useMemo(() => (lyricsEn.trim() ? alignEnglishLines(lyricsEn, koLines.length) : []), [lyricsEn, koLines.length]);
 
   // 완성된 작업 선택(기본: 가장 최근 완성)
   const doneJobs = useMemo(() => jobs.filter((j) => j.status === "done" && j.download_url), [jobs]);
@@ -268,6 +276,7 @@ export default function VideoPanel({
     setYtPrivacy("private");
     setYtConsent(false);
     setYtSynthetic(true);
+    setYtKids(false);
     setYtErr("");
     setYtMsg("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -379,8 +388,14 @@ export default function VideoPanel({
   async function disconnectYoutube() {
     if (!window.confirm("유튜브 연결을 해제할까요? Google 권한을 철회하고 저장된 연결 정보·업로드 기록을 삭제합니다.")) return;
     setYtListMsg("");
-    const r = await videoFetch<{ ok?: boolean }>("/api/youtube/disconnect", { method: "DELETE" });
-    setYtListMsg(r.ok ? "유튜브 연결을 해제했습니다." : "연결 해제에 실패했습니다. 잠시 뒤 다시 시도해 주세요.");
+    const r = await videoFetch<{ ok?: boolean; revoked?: boolean; had_connection?: boolean }>("/api/youtube/disconnect", { method: "DELETE" });
+    setYtListMsg(
+      r.ok
+        ? r.data?.had_connection && !r.data.revoked
+          ? "저장된 연결 정보는 지웠지만 Google 쪽 권한 철회는 확인하지 못했습니다. https://security.google.com/settings/security/permissions 에서 K-AI MUSIC 권한을 직접 삭제해 주세요."
+          : "유튜브 연결을 해제했습니다."
+        : "연결 해제에 실패했습니다. 잠시 뒤 다시 시도해 주세요.",
+    );
     await load();
   }
 
@@ -403,6 +418,7 @@ export default function VideoPanel({
         tags: ytTags,
         consent: ytConsent,
         synthetic: ytSynthetic,
+        madeForKids: ytKids,
       }),
     });
     if (r.ok && r.data?.ok) {
@@ -547,6 +563,16 @@ export default function VideoPanel({
               data-video-cover-input
             />
           </label>
+          {upBusy ? (
+            <div className="text-[0.72rem] text-muted" role="status">
+              ⬆ 올리는 중… {upPct}%
+            </div>
+          ) : null}
+          {upErr ? (
+            <p role="alert" className="text-[0.74rem] font-semibold text-danger">
+              {upErr}
+            </p>
+          ) : null}
           <label className="flex flex-wrap items-center gap-2 text-[0.74rem] font-semibold">
             글꼴
             <select className="score-ctl text-[0.74rem]" value={font} onChange={(e) => setFont(e.target.value)} data-video-font>
@@ -599,7 +625,7 @@ export default function VideoPanel({
           </span>
           <span className="text-[0.68rem] text-muted" data-video-lyric-meta>
             가사 {koLines.length}줄 ·{" "}
-            {syncMode === "lrc" ? "LRC 시간" : syncMode === "manual" ? "직접 입력" : "균등 자동 배분"}
+            {syncMode === "lrc" ? "LRC 시간" : syncMode === "manual" ? "직접 입력" : "균등 자동 배분(노래와 안 맞을 수 있음)"}
             {duration ? ` (총 ${fmtClock(duration)})` : ""} · 영어 병행 {enLines.length}줄
           </span>
         </div>
@@ -694,9 +720,15 @@ export default function VideoPanel({
             disabled={koLines.length === 0 || !duration}
             data-video-even
           >
-            ⏱ 균등 자동 배분
+            ⏱ 균등 자동 배분 (노래와 안 맞을 수 있음)
           </button>
         </div>
+        {syncMode === "even" ? (
+          <p className="text-[0.7rem] leading-snug text-muted" data-video-even-note>
+            ※ 균등 자동 배분은 곡 길이를 가사 줄 수로 똑같이 나누기만 해서 전주·간주·박자와 안 맞을 수 있습니다. 노래에 맞추려면 LRC 파일을
+            불러오거나 ‘줄별 시간 직접 입력’으로 줄마다 시작 초를 넣어 주세요.
+          </p>
+        ) : null}
         {showSync && koLines.length > 0 ? (
           <div className="grid max-h-64 gap-1 overflow-auto rounded-[10px] border border-line bg-surface p-2" data-video-sync-list>
             {koLines.map((line, i) => (
@@ -710,11 +742,11 @@ export default function VideoPanel({
                   className="score-ctl w-20 shrink-0 text-[0.72rem]"
                   value={Number.isFinite(times[i]) ? times[i] : ""}
                   onChange={(e) => {
-                    const v = Number(e.target.value);
+                    const v = e.target.value === "" ? NaN : Number(e.target.value);
                     setSyncMode("manual");
                     setTimes((prev) => {
-                      const next = Array.from({ length: koLines.length }, (_, k) => (Number.isFinite(prev[k]) ? prev[k] : 0));
-                      next[i] = Number.isFinite(v) ? v : 0;
+                      const next = Array.from({ length: koLines.length }, (_, k) => prev[k] ?? NaN);
+                      next[i] = v;
                       return next;
                     });
                   }}
@@ -804,7 +836,7 @@ export default function VideoPanel({
                   ) : null}
                   {j.thumb_url ? (
                     <a href={j.thumb_url} className="btn-sub px-2 py-1 text-[0.72rem]" target="_blank" rel="noreferrer" data-video-thumb>
-                      🖼 썸네일
+                      ⬇ 썸네일
                     </a>
                   ) : null}
                   <button
@@ -888,7 +920,7 @@ export default function VideoPanel({
         {selectedJob ? (
           <div className="grid gap-1.5" data-youtube-form>
             <div className="text-[0.72rem] text-muted">
-              업로드 대상: <b>{selectedJob.title}</b> · {fmtClock(selectedJob.result?.duration_sec)} · {fmtMB(selectedJob.result?.bytes)}
+              업로드 대상: <b>{selectedJob.title}</b> · {fmtDate(selectedJob.created_at)} 제작 · {fmtClock(selectedJob.result?.duration_sec)} · {fmtMB(selectedJob.result?.bytes)}
             </div>
             <div className="flex flex-wrap items-center gap-2 text-[0.74rem] font-semibold">
               공개 범위(기본 비공개):
@@ -915,9 +947,17 @@ export default function VideoPanel({
               <input type="checkbox" className="mt-0.5" checked={ytSynthetic} onChange={(e) => setYtSynthetic(e.target.checked)} data-youtube-synthetic />
               <span>이 영상은 AI 생성 음악을 포함합니다 — YouTube AI 사용 고지(containsSyntheticMedia=true)를 함께 보냅니다. (필수)</span>
             </label>
+            <label className="flex items-start gap-1.5 text-[0.74rem]">
+              <input type="checkbox" className="mt-0.5" checked={ytKids} onChange={(e) => setYtKids(e.target.checked)} data-youtube-kids />
+              <span>아동용 콘텐츠입니다 (13세 미만 어린이를 위해 만든 영상일 때만 체크 — YouTube 필수 신고 항목)</span>
+            </label>
             <div className="rounded-[8px] border border-line bg-surface2 px-2 py-1.5 text-[0.68rem] leading-relaxed text-muted [overflow-wrap:anywhere]" data-youtube-tos>
               <p>{TOS_EN}</p>
               <p className="mt-1">{TOS_KO}</p>
+              <p className="mt-1 flex flex-wrap gap-2 font-semibold underline">
+                <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">YouTube 서비스 약관</a>
+                <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google 개인정보처리방침</a>
+              </p>
             </div>
             <label className="flex items-start gap-1.5 text-[0.74rem]">
               <input type="checkbox" className="mt-0.5" checked={ytConsent} onChange={(e) => setYtConsent(e.target.checked)} data-youtube-consent />

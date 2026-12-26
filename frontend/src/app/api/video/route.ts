@@ -27,7 +27,7 @@ import {
   verifyUploadToken,
 } from "@/lib/video/video-server";
 import { buildLyricSchedule, extOf, type LyricLine, type SyncMode } from "@/lib/video/video-lyrics";
-import { kstDayStartIso, youtubeConfig } from "@/lib/video/youtube-server";
+import { quotaDayStartIso, youtubeConfig } from "@/lib/video/youtube-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -100,10 +100,9 @@ export async function GET(req: Request) {
     s.from("video_jobs").select("id").eq("user_id", user).eq("status", "queued").limit(1),
     s.from("youtube_connections").select("status,connected_at,updated_at").eq("user_id", user).maybeSingle(),
     s
-      .from("youtube_uploads")
-      .select("id", { count: "exact", head: true })
-      .gte("created_at", kstDayStartIso())
-      .in("status", ["pending", "uploading", "done"]),
+      .from("youtube_upload_usage")
+      .select("upload_id", { count: "exact", head: true })
+      .gte("created_at", quotaDayStartIso()),
   ]);
   if (q.error || j.error || run.error) {
     console.error("[api/video] GET", q.error?.message, j.error?.message, run.error?.message);
@@ -248,7 +247,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ code: "server" }, { status: 500 });
   }
   const q = qPre.data as VideoQuota;
-  options.watermark = Boolean(q.watermark);
+  options.watermark = path !== "complete" && Boolean(q.watermark); // 완성본(③)에는 워터마크를 새기지 않으므로 표시도 하지 않는다
 
   // 경로 ②③ 원본 영상 키·토큰 검증 (내가 발급받은 업로드 자리인지)
   let sourceKey: string | null = null;

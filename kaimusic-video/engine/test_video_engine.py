@@ -52,6 +52,34 @@ class AssTests(unittest.TestCase):
         self.assertEqual(ve.normalize_lines([{"t": 0, "text": "", "text_en": ""}], 10), [])
 
 
+    def test_backslash_is_not_a_command(self):
+        ass = ve.build_ass([{"t": 0, "end": 4, "text": "앞\\N뒤", "text_en": ""}], 10)
+        self.assertIn("앞＼N뒤", ass)
+
+    def test_long_line_without_spaces_is_wrapped(self):
+        for text in ("가" * 60, "愛してる" * 15):
+            rows, size = ve.fit_text(text, 62)
+            self.assertEqual("".join(rows), text)
+            self.assertLessEqual(len(rows), 2)
+            self.assertTrue(all(ve._width(r) * size <= ve.W - 300 for r in rows))
+
+    def test_korean_moves_up_for_two_english_rows(self):
+        ass = ve.build_ass([{"t": 0, "end": 4, "text": "가사", "text_en": "word " * 32}], 10)
+        self.assertIn(",Ko,,0,0,241,,", ass)
+
+    def test_gradient_is_deterministic(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = os.path.join(d, "a.png"), os.path.join(d, "b.png")
+            ve.make_gradient_png("gradient2", a); ve.make_gradient_png("gradient2", b)
+            self.assertEqual(ve._sha256_file(a), ve._sha256_file(b))
+
+    def test_youtube_text_limits(self):
+        self.assertEqual(ve._yt_text("a<b>", max_chars=100), "a〈b〉")
+        self.assertLessEqual(len(ve._yt_text("가" * 5000, max_bytes=5000).encode()), 5000)
+        self.assertEqual(ve._yt_error(401, "youtubeSignupRequired"), "no_channel")
+        self.assertEqual(ve._yt_error(400, "uploadLimitExceeded"), "upload_limit")
+
+
 class RenderTests(unittest.TestCase):
     """짧은 30초 실곡(사인파)으로 ffmpeg 체인 전체를 실제로 돌린다."""
 

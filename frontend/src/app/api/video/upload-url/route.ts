@@ -10,8 +10,9 @@ import {
   MAX_COVER_UPLOAD_BYTES,
   MAX_VIDEO_UPLOAD_BYTES,
   UPLOAD_URL_EXPIRES,
+  db,
   makeUploadKey,
-  presignPutVideo,
+  presignBrowserUpload,
   uploadToken,
 } from "@/lib/video/video-server";
 import { mimeForCoverName, mimeForVideoName } from "@/lib/video/video-lyrics";
@@ -35,11 +36,14 @@ export async function POST(req: Request) {
   const kind = b.kind === "bg_video" || b.kind === "complete" || b.kind === "cover" ? b.kind : null;
   if (!kind) return NextResponse.json({ code: "bad_kind" }, { status: 400 });
 
+  const size = Number(b.size);
+  if (!Number.isInteger(size) || size <= 0) return NextResponse.json({ code: "bad_request" }, { status: 400 });
+
   let mime: string | null = null;
   if (kind === "cover") {
     mime = mimeForCoverName(b.filename);
     if (!mime) return NextResponse.json({ code: "bad_type", message: "커버 이미지는 JPG·PNG·WEBP 만 가능합니다." }, { status: 415 });
-    if (typeof b.size === "number" && b.size > MAX_COVER_UPLOAD_BYTES) return NextResponse.json({ code: "too_big" }, { status: 413 });
+    if (size > MAX_COVER_UPLOAD_BYTES) return NextResponse.json({ code: "too_big" }, { status: 413 });
   } else {
     mime = mimeForVideoName(b.filename);
     const ext = (b.filename.split(".").pop() ?? "").toLowerCase();
@@ -49,13 +53,17 @@ export async function POST(req: Request) {
         { status: 415 },
       );
     }
-    if (typeof b.size === "number" && b.size > MAX_VIDEO_UPLOAD_BYTES) return NextResponse.json({ code: "too_big" }, { status: 413 });
+    if (size > MAX_VIDEO_UPLOAD_BYTES) return NextResponse.json({ code: "too_big" }, { status: 413 });
   }
 
   const ext = (b.filename.split(".").pop() ?? "").toLowerCase().slice(0, 5);
   const key = makeUploadKey(ext);
   try {
-    const url = await presignPutVideo(key, mime, UPLOAD_URL_EXPIRES);
+    // 발급한 자리를 장부에 적는다(회원당 하루 20개·합계 5GB) — 안 쓰인 파일도 크론이 지울 수 있게
+    const issued = await db().rpc("video_upload_issue", { p_user: user, p_key: key, p_kind: kind, p_bytes: size });
+    if (issued.error) throw new Error(issued.error.message);
+    if (issued.data !== true) return NextResponse.json({ code: "upload_limit" }, { status: 429 });
+    const url = await presignBrowserUpload(key, mime, size, UPLOAD_URL_EXPIRES);
     const token = uploadToken(key, user);
     return NextResponse.json({
       ok: true,

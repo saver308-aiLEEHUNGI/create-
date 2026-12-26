@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   const body = await req.text();
   if (!verify(req.headers.get("x-video-ts"), req.headers.get("x-video-sig"), body)) return NextResponse.json({ ok: false }, { status: 401 });
   if (body.length > 200_000) return NextResponse.json({ ok: false }, { status: 413 });
-  let d: { upload_id?: string; ok?: boolean; video_id?: string; error?: string };
+  let d: { upload_id?: string; ok?: boolean; video_id?: string; error?: string; privacy_status?: string };
   try {
     d = JSON.parse(body) as typeof d;
   } catch {
@@ -26,6 +26,7 @@ export async function POST(req: Request) {
     p_ok: d.ok === true,
     p_video_id: typeof d.video_id === "string" ? d.video_id : null,
     p_error: d.ok === true ? null : (d.error ?? "server"),
+    p_privacy: typeof d.privacy_status === "string" ? d.privacy_status : null, // 유튜브가 실제로 적용한 공개 범위
   });
   if (error) console.error("[youtube/upload-callback]", error.message);
   return NextResponse.json({ ok: !error }, { status: error ? 500 : 200 });

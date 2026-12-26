@@ -6,6 +6,7 @@
 - upload_youtube(payload, …)  : YouTube Data API v3 videos.insert (resumable) + 썸네일(선택)
 """
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -97,7 +98,10 @@ def put_bytes(url: str, data: bytes, ctype: str, timeout: int = 120) -> None:
 
 
 def _run(args, cwd=None, timeout: int = 500) -> subprocess.CompletedProcess:
-    p = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    try:
+        p = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise VideoError("timeout", "인코딩 시간 초과")
     if p.returncode != 0:
         raise VideoError("ffmpeg", (p.stderr or b"").decode("utf-8", "replace")[-600:])
     return p
@@ -116,7 +120,48 @@ def fmt_ass_time(sec: float) -> str:
 
 def clean_text(t) -> str:
     s = re.sub(r"\s+", " ", str(t or "")).strip()
-    return s.replace("{", "｛").replace("}", "｝")
+    # 역슬래시는 ASS 에서 \\N(줄바꿈) 같은 명령이 되므로 전각으로 바꾼다
+    return s.replace("\\", "＼").replace("{", "｛").replace("}", "｝")
+
+
+def _width(s: str) -> float:
+    """글자 폭 어림값(ASS 글자 크기 1 기준, Pretendard 실측에 여유를 더한 값)"""
+    return sum(0.8 if ord(c) >= 0x1100 else 0.22 if c == " " else 0.62 if c.isupper() or c in "mw@%" else 0.46 for c in s)
+
+
+def wrap_text(text: str, size: int, max_px: int = W - 300):
+    """화면 폭에 맞춰 줄을 나눈다. libass 는 띄어쓰기 없는 긴 줄(일본어·붙여 쓴 한글)을 나누지 못해 화면 밖으로 잘린다."""
+    limit = max_px / size
+    rows, cur = [], ""
+    for word in text.split(" "):
+        while _width(word) > limit:   # 한 낱말이 한 줄보다 길면 글자 단위로 자른다
+            if cur:
+                rows.append(cur)
+                cur = ""
+            k = 1
+            while k < len(word) and _width(word[: k + 1]) <= limit:
+                k += 1
+            rows.append(word[:k])
+            word = word[k:]
+        joined = (cur + " " + word).strip()
+        if cur and _width(joined) > limit:
+            rows.append(cur)
+            cur = word
+        else:
+            cur = joined
+    if cur:
+        rows.append(cur)
+    return rows
+
+
+def fit_text(text: str, size: int, max_rows: int = 2):
+    """max_rows 줄 안에 들어갈 때까지 글자를 줄인다. (줄 목록, 글자 크기)"""
+    sz = size
+    rows = wrap_text(text, sz)
+    while len(rows) > max_rows and sz > size * 0.55:
+        sz -= 2
+        rows = wrap_text(text, sz)
+    return rows, sz
 
 
 def even_schedule(count: int, duration: float):
@@ -185,17 +230,27 @@ def build_ass(lines, duration: float, font: str = "pretendard") -> str:
         s, e = fmt_ass_time(ln["t"]), fmt_ass_time(ln["end"])
         if s == e:
             continue
+        fade = min(300, int((ln["end"] - ln["t"]) * 1000 / 4))   # 짧은 줄은 페이드도 짧게
+        en_rows, en_sz = fit_text(ln["text_en"], 38) if ln["text_en"] else ([], 38)
         if ln["text"]:
-            rows.append(f"Dialogue: 0,{s},{e},Ko,,0,0,0,,{{\\fad(300,300)}}{ln['text']}")
-        if ln["text_en"]:
-            rows.append(f"Dialogue: 1,{s},{e},En,,0,0,0,,{{\\fad(300,300)}}{ln['text_en']}")
+            ko_rows, ko_sz = fit_text(ln["text"], 62)
+            # 영어가 두 줄 이상이면 한글을 그만큼 위로 올려 겹치지 않게 한다 (0 = 스타일 기본값 195)
+            mv = 195 + (len(en_rows) - 1) * 46 if len(en_rows) > 1 else 0
+            tag = f"\\fad({fade},{fade})" + (f"\\fs{ko_sz}" if ko_sz != 62 else "")
+            rows.append(f"Dialogue: 0,{s},{e},Ko,,0,0,{mv},,{{{tag}}}" + "\\N".join(ko_rows))
+        if en_rows:
+            tag = f"\\fad({fade},{fade})" + (f"\\fs{en_sz}" if en_sz != 38 else "")
+            rows.append(f"Dialogue: 1,{s},{e},En,,0,0,0,,{{{tag}}}" + "\\N".join(en_rows))
     return head + "\n".join(rows) + ("\n" if rows else "")
 
 
 # ------------------------------------------------------------- ffmpeg 렌더 ---------
 def make_gradient_png(style: str, dest: str) -> None:
     c0, c1 = GRADIENTS.get(style or "", GRADIENTS["gradient1"])
-    src = f"gradients=s={W}x{H}:c0={c0}:c1={c1}:x0=0:y0=0:x1={W}:y1={H}:d=1"
+    # ffmpeg 의 gradients 필터는 부를 때마다 방향·범위가 무작위로 바뀐다 → 왼쪽 위에서 오른쪽 아래로 고정해 직접 계산
+    a, b = (tuple(int(c[i:i + 2], 16) for i in (2, 4, 6)) for c in (c0, c1))
+    ch = ":".join(f"{n}='{x}+({y - x})*(X/W+Y/H)/2'" for n, x, y in zip("rgb", a, b))
+    src = f"nullsrc=s={W}x{H}:d=1:r=1,format=gbrp,geq={ch}"
     _run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", src, "-frames:v", "1", dest], timeout=120)
 
 
@@ -277,7 +332,7 @@ def render_video(job: dict, workdir: str, log=print) -> dict:
         "-filter_complex", chain,
         "-map", "[v]", "-map", "1:a:0",
         "-t", f"{dur:.3f}",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-pix_fmt", "yuv420p", "-r", str(FPS), "-g", "60",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-maxrate", "12M", "-bufsize", "24M", "-pix_fmt", "yuv420p", "-r", str(FPS), "-g", "60",
         "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
         "-movflags", "+faststart", "out.mp4",
     ]
@@ -420,13 +475,76 @@ def probe_upload(src_url: str, workdir: str, thumb_url: str = None, log=print) -
 
 # ----------------------------------------------------------- YouTube 업로드 -------
 def _yt_error(code: int, body: str) -> str:
-    if code == 401:
-        return "auth"
-    if code == 403:
-        return "youtube_quota" if "quotaExceeded" in body else "forbidden"
-    if code == 400:
-        return "bad_request"
-    return "server"
+    if "youtubeSignupRequired" in body:
+        return "no_channel"          # 구글 계정에 유튜브 채널이 없음
+    if "uploadLimitExceeded" in body:
+        return "upload_limit"        # 채널 자체의 하루 업로드 한도
+    if "quotaExceeded" in body or "rateLimitExceeded" in body:
+        return "youtube_quota"
+    return {400: "bad_request", 401: "auth", 403: "forbidden"}.get(code, "server")
+
+
+def _yt_text(t, max_chars: int = 0, max_bytes: int = 0) -> str:
+    """유튜브는 제목·설명에 < > 를 받지 않고, 설명은 글자가 아니라 5,000바이트까지다(한글 1자 = 3바이트)."""
+    s = str(t or "").replace("<", "〈").replace(">", "〉")
+    if max_chars:
+        s = s[:max_chars]
+    if max_bytes:
+        s = s.encode("utf-8")[:max_bytes].decode("utf-8", "ignore")
+    return s
+
+
+def _yt_put(location: str, token: str, data: bytes, content_range: str, timeout: int):
+    """resumable PUT 1회 → (상태코드, Range 헤더, 본문). 연결이 끊기면 상태코드 0."""
+    req = urllib.request.Request(location, data=data, method="PUT", headers={
+        "Authorization": f"Bearer {token}", "Content-Type": "video/mp4",
+        "Content-Length": str(len(data)), "Content-Range": content_range,
+    })
+    try:
+        with _http.open(req, timeout=timeout) as r:
+            return r.status, r.headers.get("Range") or "", r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get("Range") or "", e.read().decode("utf-8", "replace")
+    except (OSError, http.client.HTTPException):   # URLError·시간 초과·연결 끊김
+        return 0, "", ""
+
+
+def _yt_send(location: str, token: str, path: str, size: int, log=print):
+    """8MB 씩 이어 올린다. 끊기면 '어디까지 받았는지' 먼저 물어본다. (결과 JSON 또는 None, 오류 코드)"""
+    chunk_size, offset, fails, ask = 8 * 1024 * 1024, 0, 0, False
+    with open(path, "rb") as f:
+        while fails < 8:
+            if ask:
+                code, rng, body = _yt_put(location, token, b"", f"bytes */{size}", 60)
+            else:
+                f.seek(offset)
+                data = f.read(chunk_size)
+                code, rng, body = _yt_put(location, token, data, f"bytes {offset}-{offset + len(data) - 1}/{size}", 300)
+            if code in (200, 201):
+                try:
+                    return json.loads(body), None
+                except ValueError:
+                    return None, "server"
+            if code == 308:
+                m = re.search(r"-(\d+)$", rng)
+                got = int(m.group(1)) + 1 if m else 0
+                if got > offset:
+                    fails = 0
+                elif not ask:
+                    fails += 1                 # 받았다는 표시가 없으면 무한 반복하지 않는다
+                offset, ask = min(got, size), got >= size
+                if ask:
+                    fails += 1
+                    time.sleep(2)
+                continue
+            if code in (0, 429, 500, 502, 503, 504):
+                fails += 1
+                ask = True
+                time.sleep(min(16, 2 ** fails))
+                continue
+            log("YouTube 업로드 실패", code)
+            return None, _yt_error(code, body)
+    return None, "server"
 
 
 def upload_youtube(payload: dict, workdir: str, log=print) -> dict:
@@ -450,9 +568,9 @@ def upload_youtube(payload: dict, workdir: str, log=print) -> dict:
     privacy = payload.get("privacy_status") if payload.get("privacy_status") in ("private", "unlisted", "public") else "private"
     meta = {
         "snippet": {
-            "title": str(payload.get("title") or "")[:100],
-            "description": str(payload.get("description") or "")[:5000],
-            "tags": [str(t)[:100] for t in (payload.get("tags") or [])][:30],
+            "title": _yt_text(payload.get("title"), max_chars=100),
+            "description": _yt_text(payload.get("description"), max_bytes=5000),
+            "tags": [_yt_text(t, max_chars=100) for t in (payload.get("tags") or [])][:30],
             "categoryId": str(payload.get("category_id") or "10"),
             "defaultLanguage": "ko",
         },
@@ -488,85 +606,9 @@ def upload_youtube(payload: dict, workdir: str, log=print) -> dict:
     if not location:
         return {"ok": False, "upload_id": payload.get("upload_id"), "error": "server"}
 
-    # ── resumable 청크 업로드 (8MB = 256KB 배수) ───────────────────────────────
-    CHUNK = 8 * 1024 * 1024
-    offset = 0
-    result_json = None
-    attempts = 0
-    f = open(path, "rb")
-    try:
-        while offset < size and attempts < 8:
-            f.seek(offset)
-            chunk = f.read(CHUNK)
-            end = offset + len(chunk) - 1
-            req = urllib.request.Request(
-                location,
-                data=chunk,
-                method="PUT",
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Content-Type": "video/mp4",
-                    "Content-Length": str(len(chunk)),
-                    "Content-Range": f"bytes {offset}-{end}/{size}",
-                },
-            )
-            try:
-                resp = _http.open(req, timeout=300)
-                code = resp.status
-                raw = resp.read()
-            except urllib.error.HTTPError as e:
-                code = e.code
-                raw = e.read()
-                if code == 308:
-                    rng = e.headers.get("Range") or e.headers.get("range")
-                    if rng and "-" in rng:
-                        try:
-                            offset = int(rng.split("-")[1]) + 1
-                        except ValueError:
-                            pass
-                    continue
-                if code in (429, 500, 502, 503, 504):
-                    attempts += 1
-                    time.sleep(min(16, 2 ** attempts))
-                    # 업로드 상태 조회(빈 PUT + Content-Range */size) 로 이어 올릴 위치를 확인
-                    try:
-                        q = urllib.request.Request(
-                            location, data=b"", method="PUT",
-                            headers={"Authorization": f"Bearer {token}", "Content-Length": "0", "Content-Range": f"bytes */{size}"},
-                        )
-                        qr = _http.open(q, timeout=60)
-                        offset = int(qr.headers.get("Range", "bytes=0--1").split("-")[1]) + 1 if qr.headers.get("Range") else 0
-                    except urllib.error.HTTPError as qe:
-                        if qe.code == 308:
-                            rng = qe.headers.get("Range") or ""
-                            if "-" in rng:
-                                try:
-                                    offset = int(rng.split("-")[1]) + 1
-                                except ValueError:
-                                    pass
-                        elif qe.code in (200, 201):
-                            result_json = json.loads(qe.read().decode("utf-8", "replace"))
-                            break
-                    continue
-                body = raw.decode("utf-8", "replace")
-                log("YouTube 업로드 실패", code)
-                return {"ok": False, "upload_id": payload.get("upload_id"), "error": _yt_error(code, body)}
-            if code in (200, 201):
-                result_json = json.loads(raw.decode("utf-8", "replace") or "{}")
-                break
-            if code == 308:
-                rng = resp.headers.get("Range") or resp.headers.get("range")
-                if rng and "-" in rng:
-                    offset = int(rng.split("-")[1]) + 1
-                else:
-                    offset = end + 1
-                continue
-            return {"ok": False, "upload_id": payload.get("upload_id"), "error": "server"}
-    finally:
-        f.close()
-
+    result_json, err = _yt_send(location, token, path, size, log)
     if not result_json or not result_json.get("id"):
-        return {"ok": False, "upload_id": payload.get("upload_id"), "error": "server"}
+        return {"ok": False, "upload_id": payload.get("upload_id"), "error": err or "server"}
     video_id = result_json["id"]
 
     # 썸네일 설정(같은 youtube.upload 스코프) — 실패해도 업로드 결과에는 영향 없음
@@ -587,5 +629,6 @@ def upload_youtube(payload: dict, workdir: str, log=print) -> dict:
 
     return {
         "ok": True, "upload_id": payload.get("upload_id"), "video_id": video_id,
-        "privacy_status": privacy, "bytes": size, "title": meta["snippet"]["title"],
+        # 요청값이 아니라 유튜브가 돌려준 실제 공개 범위를 알린다
+        "privacy_status": (result_json.get("status") or {}).get("privacyStatus") or privacy, "bytes": size, "title": meta["snippet"]["title"],
     }

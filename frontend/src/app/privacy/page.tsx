@@ -3,6 +3,19 @@ export const metadata = {
   description: "K-AI MUSIC 개인정보처리방침 (이지코리아 주식회사)",
 };
 
+/** 본문 안의 https:// 주소를 누를 수 있는 링크로 바꾼다 (YouTube API 정책: Google 개인정보처리방침·YouTube 약관 링크) */
+function withLinks(text: string) {
+  return text.split(/(https:\/\/[^\s,)]+)/).map((p, i) =>
+    p.startsWith("https://") && !p.includes("/auth/") ? (
+      <a key={i} href={p} target="_blank" rel="noreferrer" className="break-all underline">
+        {p}
+      </a>
+    ) : (
+      p
+    ),
+  );
+}
+
 const SECTIONS: { title: string; body: string[] }[] = [
   {
     title: "1. 수집하는 개인정보 항목 및 수집 방법",
@@ -48,9 +61,10 @@ const SECTIONS: { title: string; body: string[] }[] = [
     body: [
       "① K-AI MUSIC은 회원이 선택한 ‘본인 유튜브 채널 자동 업로드’ 기능에 한해 Google의 YouTube API Services를 사용합니다. 회원이 연결을 시작하면 Google OAuth 2.0 동의 화면에서 https://www.googleapis.com/auth/youtube.upload 범위(영상 업로드 권한)만 요청하며, 댓글·시청 기록 읽기·삭제 등 다른 권한은 요청하지 않습니다.",
       "② Google 개인정보처리방침은 https://www.google.com/policies/privacy 에서 확인할 수 있고, YouTube 서비스 약관은 https://www.youtube.com/t/terms 입니다. 회원은 YouTube 서비스 약관(커뮤니티 가이드 포함)을 준수하는 콘텐츠만 업로드해야 합니다.",
-      "③ 접근·저장·이용·공유 범위: (a) Google 권한으로 발급된 refresh_token은 AES-256-GCM 암호문으로만 저장하고 화면·로그에 노출하지 않습니다. (b) 영상 업로드 때만 단명 access_token(약 1시간)을 발급해 사용합니다. (c) YouTube Data API가 돌려준 video_id·업로드 상태·공개 범위는 업로드 이력 표시 목적으로만 이용하며 30일이 지나면 자동 폐기합니다. (d) 해당 정보는 제3자에게 판매·제공하지 않으며, 회원 동의 없이 공개 범위·제목·설명을 바꾸지 않습니다. 업로드 시 AI 생성 음악 고지(containsSyntheticMedia=true)를 함께 전송합니다.",
+      "③ 접근·저장·이용·공유 범위: (a) Google 권한으로 발급된 refresh_token은 AES-256-GCM 암호문으로만 저장하고 화면·로그에 노출하지 않습니다. (b) 영상 업로드 때만 단명 access_token(약 1시간)을 발급해 사용합니다. (c) YouTube Data API가 돌려준 video_id·업로드 상태·공개 범위는 업로드 이력 표시 목적으로만 이용하며 30일이 지나면 자동 폐기합니다. (d) 해당 정보는 제3자에게 판매·제공하지 않으며, 회원 동의 없이 공개 범위·제목·설명을 바꾸지 않습니다. 업로드 시 AI 생성 음악 고지(containsSyntheticMedia=true)를 함께 전송합니다. (e) 하루 업로드 횟수 제한을 위해 업로드 시각과 내부 작업번호만 따로 2일간 보관합니다(연결을 해제해도 2일 뒤 삭제).",
       "④ 권한 철회·삭제: 내 방의 ‘유튜브 연결 해제’를 누르면 Google revoke API를 즉시 호출하고 저장된 연결 정보·업로드 기록을 삭제합니다. Google 계정 설정(https://security.google.com/settings/security/permissions)에서도 언제든 액세스를 철회할 수 있습니다.",
       "⑤ 문의처: help@k-aimusic.com 또는 서비스 내 💬 문의 · 의견 접수.",
+      "⑥ K-AI MUSIC은 Google API Services를 통해 받은 정보를 사용·전송할 때 제한적 사용(Limited Use) 요건을 포함한 Google API Services 사용자 데이터 정책(https://developers.google.com/terms/api-services-user-data-policy)을 준수합니다.",
     ],
   },
   {
@@ -116,7 +130,7 @@ export default function PrivacyPage() {
             <div className="mt-1.5 flex flex-col gap-1.5">
               {sec.body.map((p, i) => (
                 <p key={i} className="text-[0.8rem] leading-relaxed text-muted">
-                  {p}
+                  {withLinks(p)}
                 </p>
               ))}
             </div>

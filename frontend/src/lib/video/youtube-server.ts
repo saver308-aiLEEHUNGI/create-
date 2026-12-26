@@ -53,26 +53,31 @@ export function youtubeConfig(): YoutubeConfig {
   return { configured: missing.length === 0, missing, clientId, clientSecret, redirectUri, expectedRedirectUri, tokenKey };
 }
 
-/** refresh_token → AES-256-GCM (12바이트 iv · 16바이트 tag), DB 에는 암호문만 저장 */
-export function encryptToken(plain: string): { enc: string; iv: string; tag: string } {
+/** refresh_token → AES-256-GCM (12바이트 iv · 16바이트 tag), DB 에는 암호문만 저장. 회원 ID 를 AAD 로 묶어 다른 회원 행에 옮겨 붙일 수 없게 한다. */
+export function encryptToken(plain: string, userId: string): { enc: string; iv: string; tag: string } {
   const key = youtubeConfig().tokenKey;
   if (!key) throw new Error("YOUTUBE_TOKEN_ENC_KEY 없음");
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
+  cipher.setAAD(Buffer.from(`yt:v1:${userId}`));
   const enc = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
   return { enc: enc.toString("base64"), iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64") };
 }
 
-export function decryptToken(row: { token_enc: string; token_iv: string; token_tag: string }): string | null {
-  const key = youtubeConfig().tokenKey;
-  if (!key) return null;
-  try {
-    const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(row.token_iv, "base64"));
-    decipher.setAuthTag(Buffer.from(row.token_tag, "base64"));
-    return Buffer.concat([decipher.update(Buffer.from(row.token_enc, "base64")), decipher.final()]).toString("utf8");
-  } catch {
-    return null;
+export function decryptToken(row: { token_enc: string; token_iv: string; token_tag: string }, userId: string): string | null {
+  // 키를 바꿀 때는 옛 키를 YOUTUBE_TOKEN_ENC_KEY_PREV 에 넣어 두면 기존 연결이 끊기지 않는다
+  for (const key of [youtubeConfig().tokenKey, parseTokenKey(read("YOUTUBE_TOKEN_ENC_KEY_PREV"))]) {
+    if (!key) continue;
+    try {
+      const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(row.token_iv, "base64"), { authTagLength: 16 });
+      decipher.setAAD(Buffer.from(`yt:v1:${userId}`));
+      decipher.setAuthTag(Buffer.from(row.token_tag, "base64"));
+      return Buffer.concat([decipher.update(Buffer.from(row.token_enc, "base64")), decipher.final()]).toString("utf8");
+    } catch {
+      /* 다음 키로 */
+    }
   }
+  return null;
 }
 
 export function pkcePair(): { verifier: string; challenge: string } {
@@ -162,10 +167,10 @@ export async function refreshAccessToken(refreshToken: string): Promise<{ ok: bo
 /** 연결 해제 시 Google revoke 호출(즉시) — 실패해도 DB 삭제는 진행한다 */
 export async function revokeGoogleToken(token: string): Promise<boolean> {
   try {
-    const r = await fetch(`${GOOGLE_REVOKE_URL}?token=${encodeURIComponent(token)}`, {
+    const r = await fetch(GOOGLE_REVOKE_URL, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: "",
+      body: new URLSearchParams({ token }).toString(), // 주소(URL)에 넣으면 중간 로그에 남을 수 있다
       signal: AbortSignal.timeout(10_000),
     });
     return r.ok;
@@ -174,9 +179,12 @@ export async function revokeGoogleToken(token: string): Promise<boolean> {
   }
 }
 
-/** 오늘(KST) 전역 업로드 수 — 하루 80곡 소프트 캡 표시용 */
-export function kstDayStartIso(now: Date = new Date()): string {
-  const k = new Date(now.getTime() + 9 * 3600 * 1000);
-  const startK = Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate());
-  return new Date(startK - 9 * 3600 * 1000).toISOString();
+/** 구글 쿼터가 새로 채워지는 시각(태평양시간 0시 = 한국 16~17시) — 하루 80곡 소프트 캡 표시용 */
+export function quotaDayStartIso(now: Date = new Date()): string {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hourCycle: "h23", hour: "numeric", minute: "numeric", second: "numeric" })
+      .formatToParts(now)
+      .map((x) => [x.type, Number(x.value)]),
+  );
+  return new Date(now.getTime() - ((p.hour * 60 + p.minute) * 60 + p.second) * 1000 - now.getMilliseconds()).toISOString();
 }

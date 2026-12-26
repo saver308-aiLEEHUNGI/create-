@@ -72,6 +72,15 @@ export function splitLyricLines(text: string): string[] {
     .filter((l) => l.length > 0);
 }
 
+/** 영어 병행 가사 → 한글 줄 번호에 맞춘 배열. 줄 수가 정확히 같으면 빈 줄도 자리로 인정한다(번역이 빈 줄이면 뒤가 한 줄씩 밀리던 문제). */
+export function alignEnglishLines(textEn: string, count: number): string[] {
+  const raw = String(textEn ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim());
+  return raw.length === count ? raw : raw.filter((l) => l.length > 0);
+}
+
 /** 균등 배분 시작 시각(초) — 첫 줄은 0초, 마지막 줄은 duration 직전. */
 export function evenTimes(count: number, duration: number): number[] {
   if (count <= 0) return [];
@@ -107,7 +116,8 @@ export function buildLyricSchedule(input: ScheduleInput): ScheduleResult {
     starts = parsed.map((p) => Math.min(Math.max(0, p.t), Math.max(0, duration - 0.2)));
     if (starts.some((v, i) => i > 0 && v < starts[i - 1] - 0.001)) return { ok: false, code: "bad_lyrics" };
   } else {
-    texts = splitLyricLines(lyrics);
+    // LRC 를 불러온 뒤 줄별 시간을 고친 경우 — [00:12.30]·[ti:] 태그가 자막에 찍히지 않게 가사만 꺼낸다
+    texts = isLrcText(lyrics) ? parseLrc(lyrics).map((p) => p.text) : splitLyricLines(lyrics);
     if (!texts.length) return { ok: false, code: "bad_lyrics" };
     if (wantedMode === "manual" && Array.isArray(input.times) && input.times.length > 0) {
       const ts = texts.map((_, i) => {
@@ -158,7 +168,7 @@ export function buildLyricSchedule(input: ScheduleInput): ScheduleResult {
   if (texts.length > MAX_LINES) return { ok: false, code: "too_many_lines" };
   if (texts.some((t) => Array.from(t).length > MAX_LINE_CHARS)) return { ok: false, code: "too_long" };
 
-  const enLines = splitLyricLines(input.lyricsEn ?? "");
+  const enLines = alignEnglishLines(input.lyricsEn ?? "", texts.length);
   const lines: LyricLine[] = texts.map((text, i) => {
     const t = round2(Math.min(Math.max(0, starts[i] ?? 0), Math.max(0, duration - 0.2)));
     const next = i + 1 < texts.length ? starts[i + 1] : duration;
@@ -178,11 +188,11 @@ export function defaultYoutubeTitle(songTitle: string, artist: string): string {
 
 export function defaultYoutubeDescription(songTitle: string, artist: string, lyrics: string): string {
   const title = String(songTitle ?? "").trim() || "제목 없는 곡";
-  const a = String(artist ?? "").trim() || "MUZITONG";
+  const a = String(artist ?? "").trim();
   const lines = splitLyricLines(lyrics);
   const body = lines.slice(0, 80).join("\n");
   const desc = [
-    `🎵 ${title} — ${a}`,
+    `🎵 ${a ? `${title} — ${a}` : title}`,
     "",
     body ? `[가사]\n${body}` : "",
     "",
@@ -195,7 +205,22 @@ export function defaultYoutubeDescription(songTitle: string, artist: string, lyr
     .filter((l, i, arr) => !(l === "" && arr[i - 1] === ""))
     .join("\n")
     .trim();
-  return desc.slice(0, 5000);
+  return clipYoutubeDescription(desc);
+}
+
+/** 유튜브 설명 한도는 글자 수가 아니라 5,000바이트(한글 1자 = 3바이트)이고 < > 를 받지 않는다. */
+export function clipYoutubeDescription(text: string): string {
+  const s = String(text ?? "").replace(/</g, "〈").replace(/>/g, "〉");
+  const enc = new TextEncoder();
+  if (enc.encode(s).length <= 5000) return s;
+  let bytes = 0;
+  let out = "";
+  for (const ch of s) {
+    bytes += enc.encode(ch).length;
+    if (bytes > 5000) break;
+    out += ch;
+  }
+  return out;
 }
 
 /** 쉼표·줄바꿈으로 입력한 태그 → 배열 (최대 30개 · 합계 500자) */

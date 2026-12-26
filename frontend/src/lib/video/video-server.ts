@@ -86,6 +86,12 @@ export async function presignPutVideo(key: string, contentType: string, expiresI
   return getSignedUrl(r2(), new PutObjectCommand({ Bucket: env("R2_BUCKET"), Key: key, ContentType: contentType }), { expiresIn });
 }
 
+/** 브라우저 업로드용 — 신고한 크기·형식을 서명에 묶는다. 다르게 올리면 R2 가 거절한다. */
+export async function presignBrowserUpload(key: string, contentType: string, bytes: number, expiresIn = UPLOAD_URL_EXPIRES): Promise<string> {
+  const cmd = new PutObjectCommand({ Bucket: env("R2_BUCKET"), Key: key, ContentType: contentType, ContentLength: bytes });
+  return getSignedUrl(r2(), cmd, { expiresIn, signableHeaders: new Set(["content-type"]) });
+}
+
 export async function presignGetVideo(
   key: string,
   expiresIn = 3600,

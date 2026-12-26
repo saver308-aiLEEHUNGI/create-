@@ -942,7 +942,14 @@ begin
     'public.record_chart_play(uuid, uuid, integer)',
     'public.recompute_song_scores(uuid)',
     'public.release_matured_points()',
-    'public.kaim_claim_lyrics_quota(uuid, text, integer, text, text, text, text)'
+    'public.kaim_claim_lyrics_quota(uuid, text, integer, text, text, text, text)',
+    -- 완곡 영상·유튜브 RPC — 이 파일을 다시 실행해도 브라우저에 열리지 않게
+    'public.video_quota(uuid, timestamptz)', 'public.video_sweep(uuid)', 'public.video_sweep_all()',
+    'public.video_reserve(uuid, uuid, text, text, text, text, jsonb, jsonb, text, text, text, boolean)',
+    'public.video_finish(uuid, boolean, jsonb, text)', 'public.video_upload_issue(uuid, text, text, bigint)',
+    'public.video_expire_jobs()', 'public.video_translate_claim(uuid)',
+    'public.youtube_upload_claim(uuid, uuid, text, text)', 'public.youtube_upload_mark(uuid, text)',
+    'public.youtube_upload_finish(uuid, boolean, text, text, text)'
   ] loop
     if to_regprocedure(fn) is not null then
       execute format('revoke execute on function %s from public, anon, authenticated', fn);

@@ -6,6 +6,7 @@
 import { NextResponse } from "next/server";
 import { env } from "@/lib/env";
 import { getUserId } from "@/lib/video/video-adapter";
+import { db } from "@/lib/video/video-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,13 +46,13 @@ function extractLines(content: string, count: number): string[] | null {
     if (m) arr = tryParse(m[0]);
   }
   if (!Array.isArray(arr)) {
+    if (/^[{[]/.test(cleaned)) return null; // 중간에 잘린 JSON 을 가사로 넣지 않는다
     // JSON 이 아니면 줄 단위 텍스트로 폴백
     arr = cleaned.split("\n").map((l) => l.replace(/^\s*\d+[.)]\s*/, "").replace(/^["']|["'],?$/g, "").trim());
   }
   const out = (arr as unknown[]).map((x) => String(x ?? "").replace(/\s+/g, " ").trim());
-  if (!out.length) return null;
-  const fixed = Array.from({ length: count }, (_, i) => out[i] ?? "");
-  return fixed;
+  // 줄 수가 다르면 어느 줄이 빠졌는지 알 수 없다 — 어긋난 자막을 만들지 않고 실패로 알린다
+  return out.length === count ? out : null;
 }
 
 async function callOpenAi(lines: string[], timeoutMs: number): Promise<{ ok: boolean; content?: string; error?: string }> {
@@ -65,7 +66,7 @@ async function callOpenAi(lines: string[], timeoutMs: number): Promise<{ ok: boo
       body: JSON.stringify({
         model: MODEL_OPENAI,
         temperature: 0.3,
-        max_tokens: 1800,
+        max_tokens: 6000,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
@@ -91,7 +92,7 @@ async function callClaude(lines: string[], timeoutMs: number): Promise<{ ok: boo
       signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         model: MODEL_CLAUDE,
-        max_tokens: 2000,
+        max_tokens: 6000,
         temperature: 0.3,
         system: SYSTEM_PROMPT,
         messages: [{ role: "user", content: JSON.stringify({ count: lines.length, lines }) }],
@@ -128,6 +129,11 @@ export async function POST(req: Request) {
       { code: "no_api_key", message: "AI 번역 API 키가 설정되지 않아 자동 번역을 쓸 수 없습니다. 영어 병행 가사를 직접 입력해 주세요." },
       { status: 503 },
     );
+  }
+  const claim = await db().rpc("video_translate_claim", { p_user: user });
+  if (claim.error) return NextResponse.json({ code: "server" }, { status: 500 });
+  if (claim.data !== true) {
+    return NextResponse.json({ code: "too_many", message: "AI 번역은 하루 30번까지입니다. 영어 가사를 직접 입력하거나 내일 다시 시도해 주세요." }, { status: 429 });
   }
   const preferClaude = b?.provider === "claude";
   const order: Array<"openai" | "claude"> = [];

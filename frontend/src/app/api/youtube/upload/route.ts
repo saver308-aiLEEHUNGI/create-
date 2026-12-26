@@ -10,7 +10,7 @@
 import { NextResponse } from "next/server";
 import { getUserId, UUID_RE } from "@/lib/video/video-adapter";
 import { db, presignGetVideo, siteUrl, startYoutubeUpload } from "@/lib/video/video-server";
-import { defaultYoutubeDescription, defaultYoutubeTitle, parseTags } from "@/lib/video/video-lyrics";
+import { clipYoutubeDescription, defaultYoutubeDescription, defaultYoutubeTitle, parseTags } from "@/lib/video/video-lyrics";
 import { decryptToken, refreshAccessToken, youtubeConfig } from "@/lib/video/youtube-server";
 
 export const runtime = "nodejs";
@@ -52,7 +52,7 @@ export async function POST(req: Request) {
   if (!conn || conn.status === "revoked") return NextResponse.json({ code: "not_connected" }, { status: 409 });
   if (conn.status === "reauth_required") return NextResponse.json({ code: "reauth_required" }, { status: 409 });
 
-  const refreshToken = decryptConn(conn);
+  const refreshToken = decryptToken(conn as { token_enc: string; token_iv: string; token_tag: string }, user);
   if (!refreshToken) {
     await s.from("youtube_connections").update({ status: "reauth_required", updated_at: new Date().toISOString() }).eq("user_id", user);
     return NextResponse.json({ code: "reauth_required" }, { status: 409 });
@@ -78,7 +78,7 @@ export async function POST(req: Request) {
   if (!j || j.status !== "done" || !j.result?.mp4_key) return NextResponse.json({ code: "not_ready" }, { status: 409 });
 
   const title = (typeof b.title === "string" && b.title.trim() ? b.title.trim() : defaultYoutubeTitle(j.title, j.artist)).slice(0, 100);
-  const description = (typeof b.description === "string" && b.description.trim() ? b.description.trim() : defaultYoutubeDescription(j.title, j.artist, j.lyrics)).slice(0, 5000);
+  const description = clipYoutubeDescription(typeof b.description === "string" && b.description.trim() ? b.description.trim() : defaultYoutubeDescription(j.title, j.artist, j.lyrics));
   const tagsRaw = Array.isArray(b.tags) ? (b.tags as unknown[]).map(String).join(",") : typeof b.tags === "string" ? b.tags : "";
   const tags = parseTags(tagsRaw);
   const finalTags = tags.length ? tags : DEFAULT_TAGS;
@@ -111,20 +111,17 @@ export async function POST(req: Request) {
       privacy_status: privacy,
       category_id: "10", // Music
       contains_synthetic_media: true, // AI 생성 음악 고지 — 항상 true
-      made_for_kids: false,
+      made_for_kids: b.madeForKids === true, // 회원이 화면에서 직접 고른 값
       access_token: tok.accessToken,
       callback_url: `${siteUrl()}/api/youtube/upload-callback`,
     });
     await s.rpc("youtube_upload_mark", { p_upload: uploadId, p_status: "uploading" });
   } catch (e) {
     console.error("[youtube/upload] start", (e as Error).message);
+    // 응답만 늦은 경우엔 이미 올라가고 있을 수 있다 — 실패로 닫으면 두 번 올리게 된다. 콜백 또는 30분 정리에 맡긴다.
+    if ((e as Error).name === "TimeoutError") return NextResponse.json({ ok: true, upload_id: uploadId, privacy_status: privacy });
     await s.rpc("youtube_upload_finish", { p_upload: uploadId, p_ok: false, p_video_id: null, p_error: "server" });
     return NextResponse.json({ code: "server" }, { status: 502 });
   }
   return NextResponse.json({ ok: true, upload_id: uploadId, privacy_status: privacy });
-}
-
-/** youtube_connections 행의 AES-256-GCM 암호문을 복호화한다(서버 전용) */
-function decryptConn(row: { token_enc: string; token_iv: string; token_tag: string }): string | null {
-  return decryptToken({ token_enc: row.token_enc, token_iv: row.token_iv, token_tag: row.token_tag });
 }

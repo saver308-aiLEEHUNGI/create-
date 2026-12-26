@@ -23,7 +23,7 @@ export async function DELETE(req: Request) {
     .eq("user_id", user)
     .maybeSingle();
   if (conn) {
-    const token = decryptToken(conn as { token_enc: string; token_iv: string; token_tag: string });
+    const token = decryptToken(conn as { token_enc: string; token_iv: string; token_tag: string }, user);
     if (token) revoked = await revokeGoogleToken(token);
   }
   const [d1, d2, d3] = await Promise.all([
@@ -35,5 +35,5 @@ export async function DELETE(req: Request) {
     console.error("[youtube/disconnect]", d1.error?.message, d2.error?.message, d3.error?.message);
     return NextResponse.json({ code: "server" }, { status: 500 });
   }
-  return NextResponse.json({ ok: true, revoked });
+  return NextResponse.json({ ok: true, revoked, had_connection: Boolean(conn) });
 }

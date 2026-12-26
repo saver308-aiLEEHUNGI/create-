@@ -129,3 +129,25 @@ test("확장자·MIME 화이트리스트", () => {
   assert.equal(mimeForCoverName("cover.JPG"), "image/jpeg");
   assert.equal(mimeForCoverName("cover.exe"), null);
 });
+
+test("LRC 를 불러온 뒤 줄별 시간을 고쳐도 [00:10.00]·[ti:] 가 자막에 찍히지 않는다", () => {
+  const r = buildLyricSchedule({ lyrics: "[ti:제목]\n[00:10.00]첫 줄\n[00:20.00]둘째 줄", mode: "manual", times: [11, 20], duration: 200 });
+  assert.equal(r.ok, true);
+  if (r.ok) assert.deepEqual(r.lines.map((l) => [l.t, l.text]), [[11, "첫 줄"], [20, "둘째 줄"]]);
+});
+
+test("영어 가사 가운데가 비어도 뒤 줄이 밀리지 않는다 · 연 구분 빈 줄은 무시", () => {
+  const en = (lyricsEn) => {
+    const r = buildLyricSchedule({ lyrics: "가\n라라라\n다", lyricsEn, duration: 200 });
+    return r.ok ? r.lines.map((l) => l.text_en) : null;
+  };
+  assert.deepEqual(en("A\n\nC"), ["A", "", "C"]);
+  assert.deepEqual(en("A\n\nB\nC"), ["A", "B", "C"]);
+});
+
+test("유튜브 설명 — 5,000바이트 이하 · 꺾쇠 제거 · 가수명이 없으면 다른 이름을 넣지 않는다", () => {
+  const desc = defaultYoutubeDescription("노래<1>", "", Array.from({ length: 80 }, () => "가을이 너를 데려오면 나는 다시 그 길에 서고").join("\n"));
+  assert.ok(Buffer.byteLength(desc) <= 5000);
+  assert.doesNotMatch(desc, /[<>]/);
+  assert.doesNotMatch(desc, /MUZITONG/);
+});
