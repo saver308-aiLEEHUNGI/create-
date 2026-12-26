@@ -435,7 +435,7 @@ export default function VideoPanel({
   const submitDisabled = busy || running || upBusy || !consent || !srcOk || !coverOk;
 
   return (
-    <section className="mt-2 grid gap-2 rounded-[12px] border border-line bg-surface2 p-2.5" data-video-panel data-video-auto={autoOpen ? "1" : undefined}>
+    <section className="mt-2 grid min-w-0 gap-2 rounded-[12px] border border-line bg-surface2 p-2.5" data-video-panel data-video-auto={autoOpen ? "1" : undefined}>
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-[0.86rem] font-extrabold">🎬 완곡 가사 영상 / 유튜브</h3>
         <button type="button" className="btn-sub px-2.5 py-1 text-[0.72rem]" onClick={() => setOpen(false)}>
@@ -857,11 +857,11 @@ export default function VideoPanel({
           <div className="rounded-[8px] border px-2.5 py-2 text-[0.72rem] leading-relaxed" style={{ borderColor: "var(--gold)", background: "color-mix(in srgb, var(--gold) 10%, transparent)" }} data-youtube-not-configured>
             <strong>설정 필요 (미연결)</strong> — Google OAuth 환경변수가 아직 없어 연결·업로드를 사용할 수 없습니다.
             <br />
-            부족한 값: <code>{yt.missing.join(", ") || "-"}</code>
+            부족한 값: <code className="break-all">{yt.missing.join(", ") || "-"}</code>
             <br />
-            Google Cloud OAuth ‘승인된 리디렉션 URI’: <code data-youtube-redirect>{yt.expected_redirect_uri}</code>
+            Google Cloud OAuth ‘승인된 리디렉션 URI’: <code className="break-all" data-youtube-redirect>{yt.expected_redirect_uri}</code>
             <br />
-            범위: <code>https://www.googleapis.com/auth/youtube.upload</code> (최소 권한)
+            범위: <code className="break-all">https://www.googleapis.com/auth/youtube.upload</code> (최소 권한)
             <br />
             <button type="button" className="btn-sub mt-1 px-2 py-1 text-[0.7rem]" disabled data-youtube-connect>
               유튜브 연결 (설정 필요)
@@ -915,7 +915,7 @@ export default function VideoPanel({
               <input type="checkbox" className="mt-0.5" checked={ytSynthetic} onChange={(e) => setYtSynthetic(e.target.checked)} data-youtube-synthetic />
               <span>이 영상은 AI 생성 음악을 포함합니다 — YouTube AI 사용 고지(containsSyntheticMedia=true)를 함께 보냅니다. (필수)</span>
             </label>
-            <div className="rounded-[8px] border border-line bg-surface2 px-2 py-1.5 text-[0.68rem] leading-relaxed text-muted" data-youtube-tos>
+            <div className="rounded-[8px] border border-line bg-surface2 px-2 py-1.5 text-[0.68rem] leading-relaxed text-muted [overflow-wrap:anywhere]" data-youtube-tos>
               <p>{TOS_EN}</p>
               <p className="mt-1">{TOS_KO}</p>
             </div>
