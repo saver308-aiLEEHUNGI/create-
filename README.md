@@ -338,4 +338,24 @@ python -m pytest tests -q        # 레퍼런스 매칭 품질·피치 엔진 분
 
 ---
 
+## 11. 완곡 가사 영상 · 본인 유튜브 채널 자동 업로드 (2026-12-27 · Phase 1+2)
+
+3~5분 완곡 가사 영상(16:9 1920×1080 30fps MP4 · 한영 2줄 병행 자막) + 회원 본인 YouTube 채널 자동 업로드.
+
+| 계층 | 구성 |
+|---|---|
+| Modal 앱 | `kaimusic-video/engine/modal_app.py` (Secret `kaimusic-video` = `VIDEO_SECRET`) — `submit`/`render_video`(CPU 4·8GiB·timeout 600·max_containers 4, FFmpeg + ASS(libass) + Pretendard·나눔명조 임베딩), `probesubmit`/`probe_job`(경로 ③ 완성본 ffprobe 검증, 렌더 0원), `ytsubmit`/`upload_youtube`(CPU 1·1GiB, videos.insert resumable) |
+| DB | `supabase/migrations/20261227_01_kaimusic_video.sql` — `video_plans`(무료 1·일반 5·실버 10·골드 15 / 일 3 / 동시 1), `video_jobs`(expires_at 30일), `youtube_connections`(refresh_token AES-256-GCM 암호문), `youtube_uploads`, `youtube_oauth_states` + RPC `video_quota`·`video_reserve`·`video_finish`·`video_sweep`·`video_sweep_all`·`youtube_upload_claim`·`youtube_upload_mark`·`youtube_upload_finish` |
+| 웹 API | `POST/GET /api/video`, `POST /api/video/upload-url`(R2 presigned PUT, 영상 500MB·커버 15MB), `GET /api/video/[jobId]`, `POST /api/video/callback`(HMAC), `POST /api/video/translate`(GPT-4o-mini / Claude Haiku), `GET /api/youtube/connect`(state+PKCE S256), `GET /api/youtube/callback`, `GET /api/youtube/status`, `POST /api/youtube/upload`, `POST /api/youtube/upload-callback`, `DELETE /api/youtube/disconnect`(Google revoke + 행 삭제) |
+| 화면 | `/room` 각 곡 카드 `🎬 완곡 영상 / 유튜브` (`VideoPanel.tsx`), 딥링크 `/room?video=1&songId=…` · `#video`. 경로 ①자동 생성 ②내 배경영상+음원·가사 ③완성본 MP4 그대로 → 가사 LRC/줄별 시간/균등 배분 + AI 영어 가사 번역 → MP4 다운로드(attachment) → 유튜브 연결(기본 비공개 · AI 고지 `containsSyntheticMedia=true` · 약관 고지/동의) |
+| 크론 | `/api/cron/daily` — `video_sweep_all`, R2 `videos/` 30일 만료 파일 삭제, `youtube_uploads` 30일 폐기 |
+| 환경변수 | `VIDEO_SECRET`·`VIDEO_ENGINE_URL`·`VIDEO_PROBE_URL`·`VIDEO_UPLOAD_URL`·`VIDEO_SITE_URL`·`YOUTUBE_CLIENT_ID`·`YOUTUBE_CLIENT_SECRET`·`YOUTUBE_REDIRECT_URI`·`YOUTUBE_TOKEN_ENC_KEY` (`.env.example`) |
+
+- 유튜브 OAuth 최소 스코프: `https://www.googleapis.com/auth/youtube.upload` (읽기·삭제·댓글 권한 없음).
+- Google OAuth 환경변수가 없으면 연결 버튼 대신 **‘설정 필요(미연결)’** 안내와 필요한 값·승인된 리디렉션 URI 를 보여 준다(가짜 토큰·거짓 성공 없음).
+- 한도: 무료 월 1곡(워터마크 · 유튜브 업로드 불가) / 일반 5 · 실버 10 · 골드 15(워터마크 없음 · 유튜브 가능) · 관리자 무제한 · 오픈 베타에서도 관리자 외 일 3곡·동시 1곡 · 실패/30분 초과 시 횟수 반환 · 같은 사양 24시간 캐시(차감 없음) · 유튜브 전역 소프트 캡 일 80곡(회원당 일 3곡·1분 1회).
+- 검증: `kaimusic-video/engine/test_video_engine.py`(ffmpeg 실렌더 포함), `frontend/tests/video-lyrics.test.mjs` (`node --test`), `tsc --noEmit`, `npm run build`.
+
+---
+
 문의: 이지코리아 주식회사 · K-AI MUSIC / 한국AI음악협회

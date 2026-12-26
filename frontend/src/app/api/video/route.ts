@@ -1,0 +1,372 @@
+/**
+ * /api/video — 완곡 가사 영상 (3~5분 · 16:9 1920×1080 · 한·영 2줄 자막)
+ *   GET  : 남은 횟수(quota) + 내 최근 완곡 영상 작업 20건(다운로드 링크 포함) + 유튜브 연결 상태
+ *          ?song=곡ID 를 주면 그 곡의 작업만
+ *   POST : 새 완곡 영상 작업 접수 — 경로 ① 자동 생성 · ② 본인 배경영상+음원·가사 · ③ 완성본 MP4 그대로
+ *          횟수 차감은 서버 RPC video_reserve 로만 한다.
+ * 로그인 확인은 Authorization: Bearer(검증된 Supabase 사용자)만 믿는다.
+ */
+import { createHash } from "node:crypto";
+import { NextResponse } from "next/server";
+import { getOwnedSong, getUserId } from "@/lib/video/video-adapter";
+import {
+  FONTS,
+  GRADIENTS,
+  MAX_COVER_UPLOAD_BYTES,
+  MAX_VIDEO_UPLOAD_BYTES,
+  YOUTUBE_DAILY_CAP,
+  db,
+  downloadDisposition,
+  headVideo,
+  presignGetVideo,
+  presignPutVideo,
+  siteUrl,
+  startVideoProbe,
+  startVideoRender,
+  videoKeys,
+  verifyUploadToken,
+} from "@/lib/video/video-server";
+import { buildLyricSchedule, extOf, type LyricLine, type SyncMode } from "@/lib/video/video-lyrics";
+import { kstDayStartIso, youtubeConfig } from "@/lib/video/youtube-server";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+interface VideoQuota {
+  plan: string;
+  label: string;
+  admin: boolean;
+  unlimited: boolean;
+  limit: number | null;
+  used: number;
+  left: number | null;
+  hard_cap: number | null;
+  daily_limit: number | null;
+  daily_used: number;
+  daily_left: number | null;
+  running: number;
+  watermark: boolean;
+  youtube_allowed: boolean;
+  whisper_allowed: boolean;
+  price_krw: number;
+  resets_at: string | null;
+}
+
+interface JobRow {
+  id: string;
+  song_id: string;
+  title: string;
+  artist: string;
+  path: "auto" | "bg_video" | "complete";
+  options: { bg?: string; font?: string; watermark?: boolean } | null;
+  sync: { mode?: SyncMode; lines?: LyricLine[] } | null;
+  status: "queued" | "done" | "failed";
+  error_code: string | null;
+  charged: boolean;
+  result: {
+    mp4_key?: string | null;
+    thumb_key?: string | null;
+    bytes?: number | null;
+    width?: number | null;
+    height?: number | null;
+    duration_sec?: number | null;
+    seconds?: number | null;
+    probe?: boolean;
+  } | null;
+  created_at: string;
+  finished_at: string | null;
+  expires_at: string | null;
+}
+
+export async function GET(req: Request) {
+  const user = await getUserId(req);
+  if (!user) return NextResponse.json({ code: "login" }, { status: 401 });
+  const s = db();
+  const song = new URL(req.url).searchParams.get("song");
+  // 끝나지 않은 채 30분이 지난 작업을 먼저 정리한다 — 화면이 '만드는 중'에 갇히지 않게
+  const swept = await s.rpc("video_sweep", { p_user: user });
+  if (swept.error) console.error("[api/video] sweep", swept.error.message);
+
+  let list = s
+    .from("video_jobs")
+    .select("id,song_id,title,artist,path,options,sync,status,error_code,charged,result,created_at,finished_at,expires_at")
+    .eq("user_id", user);
+  if (song) list = list.eq("song_id", song);
+
+  const [q, j, run, conn, gToday] = await Promise.all([
+    s.rpc("video_quota", { p_user: user }),
+    list.order("created_at", { ascending: false }).limit(20),
+    s.from("video_jobs").select("id").eq("user_id", user).eq("status", "queued").limit(1),
+    s.from("youtube_connections").select("status,connected_at,updated_at").eq("user_id", user).maybeSingle(),
+    s
+      .from("youtube_uploads")
+      .select("id", { count: "exact", head: true })
+      .gte("created_at", kstDayStartIso())
+      .in("status", ["pending", "uploading", "done"]),
+  ]);
+  if (q.error || j.error || run.error) {
+    console.error("[api/video] GET", q.error?.message, j.error?.message, run.error?.message);
+    return NextResponse.json({ code: "server" }, { status: 500 });
+  }
+
+  const rows = (j.data ?? []) as unknown as JobRow[];
+  const ids = rows.map((r) => r.id);
+  const uploadsByJob = new Map<string, Array<Record<string, unknown>>>();
+  if (ids.length) {
+    const u = await s
+      .from("youtube_uploads")
+      .select("id,job_id,video_id,privacy_status,title,status,error_code,created_at,finished_at")
+      .eq("user_id", user)
+      .in("job_id", ids)
+      .order("created_at", { ascending: false });
+    if (!u.error) {
+      for (const row of (u.data ?? []) as Array<{ job_id: string } & Record<string, unknown>>) {
+        const arr = uploadsByJob.get(row.job_id) ?? [];
+        arr.push(row);
+        uploadsByJob.set(row.job_id, arr);
+      }
+    }
+  }
+
+  const jobs = await Promise.all(
+    rows.map(async (row) => {
+      const res = row.result ?? null;
+      const done = row.status === "done" && Boolean(res?.mp4_key);
+      const downloadUrl = done && res?.mp4_key
+        ? await presignGetVideo(res.mp4_key, 3600, {
+            disposition: downloadDisposition(row.title),
+            contentType: "video/mp4",
+            cacheControl: "no-store",
+          }).catch(() => null)
+        : null;
+      const thumbUrl = done && res?.thumb_key
+        ? await presignGetVideo(res.thumb_key, 3600, { contentType: "image/jpeg" }).catch(() => null)
+        : null;
+      return {
+        id: row.id,
+        song_id: row.song_id,
+        title: row.title,
+        artist: row.artist,
+        path: row.path,
+        status: row.status,
+        error_code: row.error_code,
+        charged: row.charged,
+        options: row.options ?? {},
+        sync_mode: row.sync?.mode ?? null,
+        lines: Array.isArray(row.sync?.lines) ? row.sync!.lines!.length : 0,
+        english_lines: Array.isArray(row.sync?.lines) ? row.sync!.lines!.filter((l) => l.text_en).length : 0,
+        created_at: row.created_at,
+        finished_at: row.finished_at,
+        expires_at: row.expires_at,
+        result: done
+          ? {
+              width: res?.width ?? null,
+              height: res?.height ?? null,
+              duration_sec: res?.duration_sec ?? null,
+              bytes: res?.bytes ?? null,
+              seconds: res?.seconds ?? null,
+              probe: Boolean(res?.probe),
+              watermark: Boolean(row.options?.watermark),
+            }
+          : null,
+        download_url: downloadUrl,
+        thumb_url: thumbUrl,
+        youtube_uploads: uploadsByJob.get(row.id) ?? [],
+      };
+    }),
+  );
+
+  const yt = youtubeConfig();
+  return NextResponse.json({
+    quota: q.data,
+    jobs,
+    running: (run.data ?? []).length > 0,
+    youtube: {
+      configured: yt.configured,
+      missing: yt.missing,
+      expected_redirect_uri: yt.expectedRedirectUri,
+      connected: conn.data?.status === "connected",
+      status: conn.data?.status ?? null,
+      connected_at: conn.data?.connected_at ?? null,
+      daily_cap: YOUTUBE_DAILY_CAP,
+      daily_used_today: gToday.count ?? 0,
+    },
+  });
+}
+
+export async function POST(req: Request) {
+  const user = await getUserId(req);
+  if (!user) return NextResponse.json({ code: "login" }, { status: 401 });
+  const raw = await req.text().catch(() => "");
+  if (raw.length > 60_000) return NextResponse.json({ code: "too_big_request" }, { status: 413 });
+  let b: Record<string, unknown> | null = null;
+  try {
+    b = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    b = null;
+  }
+  if (!b || typeof b.songId !== "string") return NextResponse.json({ code: "bad_request" }, { status: 400 });
+
+  const song = await getOwnedSong(user, b.songId);
+  if (!song) return NextResponse.json({ code: "not_found" }, { status: 404 });
+
+  const path: "auto" | "bg_video" | "complete" = b.path === "bg_video" || b.path === "complete" ? b.path : "auto";
+  const duration = Number(song.duration_sec ?? 0);
+  if (path !== "complete") {
+    // 3~5분 완곡만 접수 — 3분 미만은 숏폼 MV 메이커 안내, 5분 초과는 거절
+    if (!(duration >= 180)) return NextResponse.json({ code: "too_short" }, { status: 422 });
+    if (duration > 300) return NextResponse.json({ code: "too_long" }, { status: 422 });
+  }
+
+  const syncMode = b.syncMode === "lrc" || b.syncMode === "manual" || b.syncMode === "even" ? (b.syncMode as SyncMode) : null;
+  const sched = buildLyricSchedule({
+    lyrics: String(b.lyrics ?? ""),
+    lyricsEn: String(b.lyricsEn ?? ""),
+    times: Array.isArray(b.times) ? (b.times as Array<number | null>) : null,
+    mode: syncMode,
+    duration: path === "complete" ? Math.max(duration, 1) : duration,
+  });
+  if (!sched.ok) return NextResponse.json({ code: sched.code }, { status: 400 });
+
+  const o = (b.options ?? {}) as Record<string, unknown>;
+  const bgOpt = typeof o.bg === "string" ? o.bg : "";
+  const fontOpt = typeof o.font === "string" ? o.font : "";
+  const options = {
+    bg: path === "bg_video" ? "video" : bgOpt === "cover" ? "cover" : (GRADIENTS as readonly string[]).includes(bgOpt) ? bgOpt : "gradient1",
+    font: (FONTS as readonly string[]).includes(fontOpt) ? fontOpt : "pretendard",
+    preset: "medium",
+    watermark: false,
+  };
+  const title = (typeof b.title === "string" && b.title.trim() ? b.title.trim() : song.title).slice(0, 120);
+  const artist = (song.artist || "").slice(0, 120);
+
+  // 한도·워터마크를 먼저 읽는다 (관리자는 unlimited · watermark=false)
+  const qPre = await db().rpc("video_quota", { p_user: user });
+  if (qPre.error || !qPre.data) {
+    console.error("[api/video] quota", qPre.error?.message);
+    return NextResponse.json({ code: "server" }, { status: 500 });
+  }
+  const q = qPre.data as VideoQuota;
+  options.watermark = Boolean(q.watermark);
+
+  // 경로 ②③ 원본 영상 키·토큰 검증 (내가 발급받은 업로드 자리인지)
+  let sourceKey: string | null = null;
+  if (path === "bg_video" || path === "complete") {
+    const key = typeof b.sourceKey === "string" ? b.sourceKey : "";
+    if (!key.startsWith("videos/uploads/") || !verifyUploadToken(String(b.uploadToken ?? ""), key, user)) {
+      return NextResponse.json({ code: "bad_source" }, { status: 400 });
+    }
+    const h = await headVideo(key);
+    if (!h.exists || !h.size) return NextResponse.json({ code: "bad_source" }, { status: 400 });
+    if (h.size > MAX_VIDEO_UPLOAD_BYTES) return NextResponse.json({ code: "too_big" }, { status: 413 });
+    const ext = extOf(key);
+    if (path === "complete" && !["mp4", "m4v", "mov"].includes(ext)) return NextResponse.json({ code: "bad_source" }, { status: 400 });
+    if (path === "bg_video" && !["mp4", "m4v", "mov", "webm"].includes(ext)) return NextResponse.json({ code: "bad_source" }, { status: 400 });
+    sourceKey = key;
+  }
+
+  // 경로 ① 커버 이미지(선택) 키 검증
+  let coverKey: string | null = null;
+  if (path === "auto" && options.bg === "cover") {
+    const key = typeof b.coverKey === "string" ? b.coverKey : "";
+    if (!key.startsWith("videos/uploads/") || !verifyUploadToken(String(b.coverToken ?? ""), key, user)) {
+      return NextResponse.json({ code: "bad_cover" }, { status: 400 });
+    }
+    const hc = await headVideo(key);
+    if (!hc.exists || !hc.size) return NextResponse.json({ code: "bad_cover" }, { status: 400 });
+    if (hc.size > MAX_COVER_UPLOAD_BYTES) return NextResponse.json({ code: "too_big" }, { status: 413 });
+    coverKey = key;
+  }
+
+  // 같은 곡 + 같은 사양 → 24시간 안에 만든 결과를 다시 쓴다 (원가 0 · 횟수 미차감)
+  const specHash =
+    path === "complete"
+      ? null
+      : createHash("sha256")
+          .update(
+            JSON.stringify({
+              v: 2,
+              song: song.id,
+              wav: song.wav_key,
+              dur: duration,
+              path,
+              bg: options.bg,
+              font: options.font,
+              watermark: options.watermark,
+              lines: sched.lines,
+              sourceKey,
+              coverKey,
+            }),
+          )
+          .digest("hex");
+
+  const lyricsText = (sched.lines.length ? sched.lines.map((l) => l.text).join("\n") : String(b.lyrics ?? "")).slice(0, 12000);
+  const lyricsEnText = (sched.lines.length ? sched.lines.map((l) => l.text_en).filter(Boolean).join("\n") : String(b.lyricsEn ?? "")).slice(0, 12000);
+
+  const { data: r, error } = await db().rpc("video_reserve", {
+    p_user: user,
+    p_song: song.id,
+    p_title: title,
+    p_artist: artist,
+    p_lyrics: lyricsText,
+    p_lyrics_en: lyricsEnText,
+    p_sync: { mode: sched.mode, lines: sched.lines },
+    p_options: options,
+    p_path: path,
+    p_source_key: sourceKey,
+    p_spec_hash: specHash,
+    p_consent: b.consent === true,
+  });
+  if (error || !r) {
+    console.error("[api/video] reserve", error?.message);
+    return NextResponse.json({ code: "server" }, { status: 500 });
+  }
+  const res = r as { ok: boolean; code?: string; job_id?: string; charged?: boolean; reuse?: boolean; quota?: VideoQuota };
+  if (!res.ok) {
+    const status = res.code === "no_quota" ? 402 : res.code === "too_many" ? 429 : res.code === "bad_request" ? 400 : 409;
+    return NextResponse.json(res, { status });
+  }
+  if (res.reuse) return NextResponse.json(res);
+  const jobId = res.job_id as string;
+  const keys = videoKeys(jobId);
+
+  try {
+    if (path === "complete") {
+      // 경로 ③: 렌더 없이 가벼운 검증만 — Modal 이 ffprobe 후 서명 콜백
+      await startVideoProbe({
+        job_id: jobId,
+        url: await presignGetVideo(sourceKey as string, 3600),
+        thumb_url: await presignPutVideo(keys.thumbKey, "image/jpeg", 3600),
+        result_keys: { mp4_key: sourceKey, thumb_key: keys.thumbKey },
+        callback_url: `${siteUrl()}/api/video/callback`,
+      });
+    } else {
+      const upload_urls = {
+        mp4: await presignPutVideo(keys.mp4Key, "video/mp4", 3600),
+        thumb: await presignPutVideo(keys.thumbKey, "image/jpeg", 3600),
+      };
+      await startVideoRender({
+        job_id: jobId,
+        title,
+        duration_sec: duration,
+        lines: sched.lines,
+        lyrics: lyricsText,
+        lyrics_en: lyricsEnText,
+        options,
+        audio_url: await presignGetVideo(song.wav_key, 3600),
+        ...(coverKey ? { cover_url: await presignGetVideo(coverKey, 3600) } : {}),
+        ...(path === "bg_video" ? { bg_video_url: await presignGetVideo(sourceKey as string, 3600) } : {}),
+        upload_urls,
+        result_keys: { mp4_key: keys.mp4Key, thumb_key: keys.thumbKey },
+        callback_url: `${siteUrl()}/api/video/callback`,
+      });
+    }
+  } catch (e) {
+    console.error("[api/video] start", (e as Error).message);
+    // 렌더 서버로 넘기지 못했으면 실패로 되돌려 횟수를 돌려준다
+    await db().rpc("video_finish", { p_job: jobId, p_ok: false, p_result: null, p_error: "server" });
+    return NextResponse.json({ code: "server" }, { status: 502 });
+  }
+  return NextResponse.json(res);
+}

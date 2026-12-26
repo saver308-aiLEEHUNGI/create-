@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { env, isDemoMode, isSupabaseConfigured } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
 import { serverFail } from "@/lib/http";
+import { deleteVideoObject } from "@/lib/video/video-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,10 +61,65 @@ export async function GET(req: Request) {
       return serverFail("sweep_failed", sweepErr);
     }
 
+    // 3) 30분 넘게 끝나지 않은 완곡 가사 영상 작업 정리 — 실패 처리 + 횟수 반환(video_sweep_all)
+    let videoSwept = 0;
+    const vs = await db.rpc("video_sweep_all");
+    if (vs.error) {
+      console.error("[cron/daily] video_sweep_all failed:", vs.error.message);
+    } else {
+      videoSwept = Number(vs.data ?? 0);
+    }
+
+    // 4) R2 videos/ 30일 보관 만료분 정리 — expires_at 이 지난 완곡 영상 파일(MP4·썸네일) 삭제
+    let videoFilesExpired = 0;
+    try {
+      const { data: expiredRows } = await db
+        .from("video_jobs")
+        .select("id,result")
+        .eq("status", "done")
+        .lt("expires_at", now)
+        .not("result", "is", null)
+        .limit(200);
+      for (const row of (expiredRows ?? []) as Array<{ id: string; result: { mp4_key?: string; thumb_key?: string } | null }>) {
+        const r = row.result ?? {};
+        let touched = false;
+        for (const key of [r.mp4_key, r.thumb_key]) {
+          if (key && key.startsWith("videos/")) {
+            try {
+              await deleteVideoObject(key);
+              touched = true;
+            } catch (e) {
+              console.error("[cron/daily] delete video object", (e as Error).name);
+            }
+          }
+        }
+        if (touched) {
+          const nextResult = { ...r, mp4_key: null, thumb_key: null, expired: true };
+          await db.from("video_jobs").update({ result: nextResult }).eq("id", row.id);
+          videoFilesExpired += 1;
+        }
+      }
+    } catch (e) {
+      console.error("[cron/daily] video expiry sweep", (e as Error).name);
+    }
+
+    // 5) YouTube API 데이터 30일 보관 제한 — 30일 지난 업로드 기록(video_id·상태) 폐기 (Developer Policies III.E.4)
+    let youtubeUploadsPurged = 0;
+    try {
+      const cutoff30 = new Date(Date.now() - 30 * 24 * 3600_000).toISOString();
+      const { data: purged } = await db.from("youtube_uploads").delete().lt("created_at", cutoff30).select("id");
+      youtubeUploadsPurged = purged?.length ?? 0;
+    } catch (e) {
+      console.error("[cron/daily] youtube purge", (e as Error).name);
+    }
+
     return NextResponse.json({
       ok: true,
       releasedPoints: Number(moved ?? 0),
       staleJobsFailed: staleRows?.length ?? 0,
+      videoSwept,
+      videoFilesExpired,
+      youtubeUploadsPurged,
       ranAt: now,
     });
   } catch (err) {

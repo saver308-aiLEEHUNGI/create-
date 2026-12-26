@@ -6,6 +6,7 @@ import { useSession } from "@/components/SessionProvider";
 import { Alert, Card, Empty, Meter, SectionTitle, Spinner, Tag } from "@/components/ui";
 import { LinkedAppLinks } from "@/components/LinkedAppLinks";
 import ScorePanel from "@/components/ScorePanel";
+import VideoPanel from "@/components/VideoPanel";
 import { apiFetch, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { planOf } from "@/lib/plans";
 import { keyShiftLabel } from "@/lib/studio-params";
@@ -505,6 +506,9 @@ export function RoomView() {
   const [message, setMessage] = useState<string | null>(null);
   /* 🎼 홈 '무료 악보 생성' 딥링크(/room?score=1 또는 #score) — 첫 곡의 악보 패널을 바로 연다 */
   const [scoreDeep, setScoreDeep] = useState(false);
+  /* 🎬 완곡 가사 영상·유튜브 딥링크(/room?video=1&songId=… 또는 #video) — 해당 곡(없으면 최근 3~5분 곡)의 패널을 연다 */
+  const [videoDeep, setVideoDeep] = useState(false);
+  const [videoSongParam, setVideoSongParam] = useState<string | null>(null);
 
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -567,6 +571,8 @@ export function RoomView() {
     const check = () => {
       const params = new URLSearchParams(window.location.search);
       setScoreDeep(params.get("score") === "1" || window.location.hash === "#score");
+      setVideoDeep(params.get("video") === "1" || window.location.hash === "#video");
+      setVideoSongParam(params.get("songId"));
     };
     check();
     window.addEventListener("hashchange", check);
@@ -588,6 +594,28 @@ export function RoomView() {
     const ok = data.songs.find(({ song }) => song.status !== "draft" && song.durationSec !== null && song.durationSec <= 360);
     return (ok ?? data.songs[0])?.song.id ?? null;
   })();
+
+  /* 완곡 영상: songId 파라미터가 있으면 그 곡, 없으면 3~5분 곡 중 가장 최근 곡, 없으면 첫 곡 */
+  const videoSongId = (() => {
+    if (!videoDeep || !data || data.demo) return null;
+    if (videoSongParam) {
+      const hit = data.songs.find(({ song }) => song.id === videoSongParam);
+      if (hit) return hit.song.id;
+    }
+    const ok = data.songs.find(
+      ({ song }) => song.status !== "draft" && song.durationSec !== null && song.durationSec >= 180 && song.durationSec <= 300,
+    );
+    return (ok ?? data.songs[0])?.song.id ?? null;
+  })();
+
+  /* 딥링크로 들어오면 완곡 영상 패널 위치로 스크롤한다 */
+  useEffect(() => {
+    if (!videoDeep || !user || !data || data.demo || !videoSongId) return;
+    const t = window.setTimeout(() => {
+      document.getElementById("video-deeplink")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 450);
+    return () => window.clearTimeout(t);
+  }, [videoDeep, user, data, videoSongId]);
 
   const loadNotes = useCallback(async () => {
     setNotesLoading(true);
@@ -809,6 +837,15 @@ export function RoomView() {
             🎼 악보 만들기로 들어오셨어요. 로그인하면 바로 악보 만들기 칸이 열립니다.
           </p>
         ) : null}
+        {videoDeep ? (
+          <p
+            role="status"
+            className="mt-2 rounded-[12px] border px-3 py-2 text-[0.8rem] font-bold leading-relaxed"
+            style={{ borderColor: "var(--gold)", background: "color-mix(in srgb, var(--gold) 12%, transparent)" }}
+          >
+            🎬 완곡 가사 영상·유튜브로 들어오셨어요. 로그인하면 바로 완곡 영상 칸이 열립니다.
+          </p>
+        ) : null}
         <p className="mt-2 text-[0.82rem] leading-relaxed text-muted">
           완성 WAV를 올리면 1차 AI 청음 → 2차 회원 블라인드 → 상위 % 판정 → 3차 전문가 → 등급 확정의 5단계 심사가
           시작됩니다. 로그인하면 이번 달 업로드 한도와 진행 상황을 볼 수 있습니다.
@@ -826,6 +863,16 @@ export function RoomView() {
         <Card className="score-target">
           <p role="status" className="text-[0.86rem] font-bold leading-relaxed" data-score-need-song>
             🎼 악보는 내 방에 올린 곡으로 만들어요. 먼저 완성 WAV를 올려 주세요.
+          </p>
+          <button type="button" className="btn mt-2 w-full sm:w-auto" onClick={openForm}>
+            📤 완성곡 업로드
+          </button>
+        </Card>
+      ) : null}
+      {videoDeep && data && !data.demo && data.songs.length === 0 && !open ? (
+        <Card>
+          <p role="status" className="text-[0.86rem] font-bold leading-relaxed" data-video-need-song>
+            🎬 완곡 가사 영상은 내 방에 올린 곡(3~5분)으로 만들어요. 먼저 완성 WAV를 올려 주세요.
           </p>
           <button type="button" className="btn mt-2 w-full sm:w-auto" onClick={openForm}>
             📤 완성곡 업로드
@@ -1396,6 +1443,18 @@ export function RoomView() {
             {!data.demo ? (
               <div id={song.id === scoreSongId ? "score-deeplink" : undefined} className="scroll-mt-[118px]">
                 <ScorePanel trackId={song.id} title={song.title} autoOpen={song.id === scoreSongId} />
+              </div>
+            ) : null}
+
+            {!data.demo ? (
+              <div id={song.id === videoSongId ? "video-deeplink" : undefined} className="scroll-mt-[118px]">
+                <VideoPanel
+                  trackId={song.id}
+                  title={song.title}
+                  artist={song.artist}
+                  durationSec={song.durationSec}
+                  autoOpen={song.id === videoSongId}
+                />
               </div>
             ) : null}
           </Card>

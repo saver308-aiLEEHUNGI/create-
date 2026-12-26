@@ -37,9 +37,20 @@ const SECTIONS: { title: string; body: string[] }[] = [
       "· Supabase (데이터베이스·회원 인증) — 계정 정보, 음원 메타데이터, 심사·포인트 기록",
       "· Vercel (웹 서비스 호스팅) — 접속 기록, 요청 처리 정보",
       "· Cloudflare R2 (음원 파일 저장소) — 업로드·마스터링 음원 파일",
-      "· Modal (음향 처리·악보 만들기) — 처리 대상 음원 파일, 곡 제목, 입력한 가사, 고친 악보 내용 및 설정 (처리 후 임시 파일은 삭제)",
-      "· OpenAI · Anthropic (AI 맞춤 작사·고객 문의 자동응답) — AI 작사 요청 시 입력한 주제·줄거리·장르 등 텍스트, 문의 내용. 업로드한 음원 파일은 전송하지 않습니다.",
+      "· Modal (음향 처리·악보 만들기·완곡 가사 영상 제작·유튜브 업로드) — 처리 대상 음원 파일, 곡 제목, 입력한 가사(한·영), 고친 악보 내용, 완성본·배경 영상 파일 및 설정 (처리 후 임시 파일은 삭제, 완성 영상은 R2에 최대 30일 보관)",
+      "· YouTube API Services (Google) — 회원이 본인 유튜브 채널 자동 업로드를 연결한 경우에만: OAuth 권한(youtube.upload), refresh_token(암호화 저장), 업로드한 영상 파일·제목·설명·태그·공개 범위, 업로드 후 돌려받은 video_id·업로드 상태 (30일 후 폐기)",
+      "· OpenAI · Anthropic (AI 맞춤 작사·영어 가사 번역·고객 문의 자동응답) — AI 작사·영어 가사 번역 요청 시 입력한 가사·주제·줄거리·장르 등 텍스트, 문의 내용. 업로드한 음원 파일은 전송하지 않습니다.",
       "그 밖에 법령에 근거한 수사기관 등의 요청이 있는 경우를 제외하고는 이용자의 동의 없이 제3자에게 개인정보를 제공하지 않습니다.",
+    ],
+  },
+  {
+    title: "4-2. YouTube API Services 이용 안내 (본인 유튜브 채널 자동 업로드)",
+    body: [
+      "① K-AI MUSIC은 회원이 선택한 ‘본인 유튜브 채널 자동 업로드’ 기능에 한해 Google의 YouTube API Services를 사용합니다. 회원이 연결을 시작하면 Google OAuth 2.0 동의 화면에서 https://www.googleapis.com/auth/youtube.upload 범위(영상 업로드 권한)만 요청하며, 댓글·시청 기록 읽기·삭제 등 다른 권한은 요청하지 않습니다.",
+      "② Google 개인정보처리방침은 https://www.google.com/policies/privacy 에서 확인할 수 있고, YouTube 서비스 약관은 https://www.youtube.com/t/terms 입니다. 회원은 YouTube 서비스 약관(커뮤니티 가이드 포함)을 준수하는 콘텐츠만 업로드해야 합니다.",
+      "③ 접근·저장·이용·공유 범위: (a) Google 권한으로 발급된 refresh_token은 AES-256-GCM 암호문으로만 저장하고 화면·로그에 노출하지 않습니다. (b) 영상 업로드 때만 단명 access_token(약 1시간)을 발급해 사용합니다. (c) YouTube Data API가 돌려준 video_id·업로드 상태·공개 범위는 업로드 이력 표시 목적으로만 이용하며 30일이 지나면 자동 폐기합니다. (d) 해당 정보는 제3자에게 판매·제공하지 않으며, 회원 동의 없이 공개 범위·제목·설명을 바꾸지 않습니다. 업로드 시 AI 생성 음악 고지(containsSyntheticMedia=true)를 함께 전송합니다.",
+      "④ 권한 철회·삭제: 내 방의 ‘유튜브 연결 해제’를 누르면 Google revoke API를 즉시 호출하고 저장된 연결 정보·업로드 기록을 삭제합니다. Google 계정 설정(https://security.google.com/settings/security/permissions)에서도 언제든 액세스를 철회할 수 있습니다.",
+      "⑤ 문의처: help@k-aimusic.com 또는 서비스 내 💬 문의 · 의견 접수.",
     ],
   },
   {
@@ -91,7 +102,7 @@ export default function PrivacyPage() {
         <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.14em] text-primary">K-AI MUSIC</span>
         <h1 className="mt-1 text-[1.35rem] font-black tracking-tight">개인정보처리방침</h1>
         <p className="mt-1 text-[0.78rem] leading-relaxed text-muted">
-          시행일: 2026년 12월 22일 · 운영: 이지코리아 주식회사 (대표 이홍기 · 사업자등록번호 163-88-03418)
+          시행일: 2026년 12월 27일 · 운영: 이지코리아 주식회사 (대표 이홍기 · 사업자등록번호 163-88-03418)
         </p>
         <p className="mt-1.5 text-[0.72rem] leading-relaxed text-muted">
           본 방침은 서비스 공개 준비를 위한 초안으로, 관련 법령 및 최종 법률 검토 후 확정될 수 있습니다.
