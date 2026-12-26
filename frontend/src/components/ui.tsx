@@ -15,7 +15,15 @@ export function SectionTitle({ title, right }: { title: ReactNode; right?: React
   );
 }
 
-export function Tag({ children, tone = "default" }: { children: ReactNode; tone?: "default" | "prem" | "sel" | "bgm" | "rank" | "mine" }) {
+export function Tag({
+  children,
+  tone = "default",
+  title,
+}: {
+  children: ReactNode;
+  tone?: "default" | "prem" | "sel" | "bgm" | "rank" | "mine" | "off";
+  title?: string;
+}) {
   const cls =
     tone === "prem"
       ? "tag tag-prem"
@@ -27,8 +35,14 @@ export function Tag({ children, tone = "default" }: { children: ReactNode; tone?
             ? "tag tag-rank"
             : tone === "mine"
               ? "tag tag-mine"
-              : "tag";
-  return <span className={cls}>{children}</span>;
+              : tone === "off"
+                ? "tag tag-off"
+                : "tag";
+  return (
+    <span className={cls} title={title}>
+      {children}
+    </span>
+  );
 }
 
 export function Meter({ value, max = 100, tone = "primary" }: { value: number; max?: number; tone?: "primary" | "good" | "gold" }) {

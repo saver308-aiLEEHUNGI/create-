@@ -10,6 +10,7 @@ import { apiFetch, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { planOf } from "@/lib/plans";
 import { keyShiftLabel } from "@/lib/studio-params";
 import { GENRES, type Song, type StageStatus } from "@/lib/types";
+import { stageLabel } from "@/lib/review-pipeline";
 
 interface RoomSong {
   song: Song;
@@ -36,6 +37,62 @@ const CONTRIBUTION = [
   { id: "partial_edit", label: "AI 초안을 직접 수정·편곡" },
   { id: "prompt_only", label: "프롬프트 입력 중심" },
 ];
+
+/**
+ * 내 방 곡 카드의 차트 순위 배지.
+ * · 전체 순위(overallRank)가 있으면 `전체 N위`(진한 강조) + 장르 순위를 작게
+ * · 전체 순위는 없고 장르 순위(genreRank)만 있으면 장르 순위를 대표 배지로
+ * · 둘 다 없으면 `차트 미진입`(옅은 회색) — 사유는 툴팁(title)으로
+ */
+function rankBadgeOf(song: Song): {
+  state: "overall" | "genre" | "none";
+  main: string;
+  mainTitle: string;
+  sub: string | null;
+  subTitle: string | null;
+} {
+  const overall = song.overallRank;
+  const overallTotal = song.overallTotal;
+  const genreRank = song.genreRank;
+  const genreTotal = song.genreTotal;
+  const hasOverall = overall !== null && overall > 0;
+  const hasGenre = genreRank !== null && genreRank > 0;
+  const genreText = hasGenre ? `${song.genre} ${genreRank}위${genreTotal !== null ? ` / ${genreTotal}곡` : ""}` : null;
+
+  if (hasOverall) {
+    const mainTitle =
+      overallTotal !== null && overallTotal > 0
+        ? `공정차트 전체 ${overallTotal}곡 중 ${overall}위`
+        : `공정차트 전체 ${overall}위`;
+    const subTitle = hasGenre
+      ? genreTotal !== null
+        ? `${song.genre} 장르 ${genreTotal}곡 중 ${genreRank}위`
+        : `${song.genre} 장르 ${genreRank}위`
+      : null;
+    return { state: "overall", main: `전체 ${overall}위`, mainTitle, sub: genreText, subTitle };
+  }
+
+  if (hasGenre) {
+    // 전체 순위 없이 장르 순위만 내려온 경우 — 장르 순위를 대표 배지로 보여 준다.
+    const mainTitle = genreTotal !== null ? `${song.genre} 장르 ${genreTotal}곡 중 ${genreRank}위` : `${song.genre} 장르 ${genreRank}위`;
+    return { state: "genre", main: genreText ?? `${song.genre} ${genreRank}위`, mainTitle, sub: null, subTitle: null };
+  }
+
+  return { state: "none", main: "차트 미진입", mainTitle: noRankReason(song), sub: null, subTitle: null };
+}
+
+/** 차트 미진입 곡의 사유 — 툴팁(title)에만 표시 */
+function noRankReason(song: Song): string {
+  if (song.status === "rejected") {
+    return `차트 미진입 · 반려된 곡${song.rejectionReason ? ` — ${song.rejectionReason}` : ""}`;
+  }
+  if (song.finalGrade === "NEEDS_REWORK") return "차트 미진입 · 재작업 필요(NEEDS_REWORK) — 일반 차트에 오르지 않습니다";
+  if (song.finalGrade === "OPEN") return "차트 미진입 · OPEN 등급 — 일반 차트·매장 BGM에는 노출되지 않습니다";
+  if (song.status !== "completed" || !song.finalGrade || song.finalGrade === "PENDING") {
+    return `차트 미진입 · 심사 중(${stageLabel(song.stage)}) — 최종 등급이 확정되면 일반 차트에 반영됩니다`;
+  }
+  return "차트 미진입 · 아직 일반 공정차트에 반영되지 않았습니다";
+}
 
 /** 📝 내 가사 · 프롬프트 보관함 (/api/lyrics-notes) */
 interface LyricsNote {
@@ -1255,7 +1312,9 @@ export function RoomView() {
           <Empty>아직 업로드한 곡이 없습니다. 완성 WAV를 올려 5단계 심사를 시작해 보세요.</Empty>
         </Card>
       ) : (
-        data.songs.map(({ song, stages }) => (
+        data.songs.map(({ song, stages }) => {
+          const rank = rankBadgeOf(song);
+          return (
           <Card key={song.id} className={song.id === scoreSongId ? "score-target" : ""}>
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
@@ -1268,10 +1327,13 @@ export function RoomView() {
                   ) : (
                     <Tag>심사 중</Tag>
                   )}
-                  {song.genreRank !== null && song.genreTotal !== null ? (
-                    <Tag tone="rank">
-                      {song.genre} {song.genreRank}위 / {song.genreTotal}곡
-                    </Tag>
+                  <Tag tone={rank.state === "none" ? "off" : "rank"} title={rank.mainTitle}>
+                    {rank.main}
+                  </Tag>
+                  {rank.sub ? (
+                    <span className="tag-rank-sub" title={rank.subTitle ?? undefined}>
+                      {rank.sub}
+                    </span>
                   ) : null}
                   <span className="text-[0.7rem] text-muted">
                     {song.genre} · {song.durationSec ? `${Math.floor(song.durationSec / 60)}:${String(Math.round(song.durationSec % 60)).padStart(2, "0")}` : "-"}
@@ -1282,7 +1344,7 @@ export function RoomView() {
                   <span>블라인드 {song.blindScore ?? "-"} ({song.blindCount}/5)</span>
                   <span>상위 {song.topPct !== null ? `${song.topPct}%` : "-"}</span>
                   <span>전문가 {song.expertScore ?? "-"} ({song.expertCount}/3)</span>
-                  <span>차트 {song.chartScore.toFixed(1)}</span>
+                  <span title="공정차트 점수 — 차트 순위와는 별개">차트점수 {song.chartScore.toFixed(1)}</span>
                 </div>
               </div>
               {song.youtubeUrl ? (
@@ -1337,7 +1399,8 @@ export function RoomView() {
               </div>
             ) : null}
           </Card>
-        ))
+          );
+        })
       )}
 
       {data?.demo ? (
