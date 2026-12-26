@@ -3,6 +3,8 @@
  * DB: public.cs_tickets (AI MIXMASTER · K-AI MUSIC 공용, app_name = 'k-aimusic')
  */
 
+import { SETTLEMENT_POLICY } from "./plans";
+
 export type CsAppName = "ai-mixmaster" | "k-aimusic";
 export type CsCategory = "qa" | "policy" | "bug";
 export type CsStatus = "open" | "answered" | "closed";
@@ -107,6 +109,10 @@ export const CS_FAQ: { q: string; a: string }[] = [
   {
     q: "결제·환불·구독 해지는 어떻게 하나요?",
     a: "현재는 유료 결제·구독 기능이 아직 없어 청구되는 요금이나 해지할 구독이 없습니다. 유료 요금제는 준비 중이며, 도입 시 결제 전에 환불·해지 기준과 자동결제 여부를 안내합니다. 결제 관련 문의는 '오류 · 결제 문의'로 접수해 주시면 접수 내역에 답변드립니다.",
+  },
+  {
+    q: "매장 BGM 수익은 언제부터 어떻게 정산되나요?",
+    a: `${SETTLEMENT_POLICY.accrualText} ${SETTLEMENT_POLICY.shareText}로 배분합니다. ${SETTLEMENT_POLICY.netSalesText} ${SETTLEMENT_POLICY.cashText} ${SETTLEMENT_POLICY.pointText} ${SETTLEMENT_POLICY.carryOverText} ${SETTLEMENT_POLICY.statusText}`,
   },
   {
     q: "정책 의견 · 방향 제시는 무엇을 적으면 되나요?",

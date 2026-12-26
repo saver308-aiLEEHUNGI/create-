@@ -5,7 +5,14 @@ import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
 import { Card, Meter, SectionTitle, Spinner, Tag } from "@/components/ui";
 import { apiFetch, errorMessage } from "@/lib/client-api";
-import { FREE_BETA, isFreeBetaActive, planOf } from "@/lib/plans";
+import {
+  FREE_BETA,
+  PRICING_POSITION_NOTICE,
+  SETTLEMENT_POLICY,
+  isFreeBetaActive,
+  planOf,
+  positionCards,
+} from "@/lib/plans";
 import { LINKED_APPS, SHORTFORM_MV_URL } from "@/lib/linked-apps";
 import type { ChartItem, ChartResponse } from "@/lib/types";
 
@@ -183,7 +190,7 @@ const GUIDE = [
   },
   {
     title: "⑥ 수익은 어떻게 정산되나요?",
-    body: "매장 BGM 순매출 창작자 55%, 라이선스 원곡자 55%, 독점 Buyout 70%, CM송 참여 전문가 50~60%로 배분합니다. 순매출 기준: 실제 결제액에서 부가가치세·PG 결제수수료·환불 등 직접비용만 차감합니다(운영비 등 기타 비용은 임의 차감하지 않음). 개인은 3.3% 원천징수 후 익월 10일에 지급하고, 최소 정산액 미달 시 다음 달로 이월합니다.",
+    body: `${SETTLEMENT_POLICY.shareText}로 배분합니다. 그 밖에 라이선스 원곡자 55%, 독점 Buyout 70%, CM송 참여 전문가 50~60%로 배분합니다. ${SETTLEMENT_POLICY.netSalesText} 수익은 ${SETTLEMENT_POLICY.accrualText} ${SETTLEMENT_POLICY.cashText} ${SETTLEMENT_POLICY.pointText} ${SETTLEMENT_POLICY.carryOverText} ${SETTLEMENT_POLICY.statusText}`,
   },
   {
     title: "⑦ 환불·해지는 어떻게 하나요?",
@@ -420,6 +427,70 @@ export function HomeView() {
             </span>
             <span className="svc-cta">안내서 보기 ↓</span>
           </a>
+        </div>
+      </section>
+
+      {/* ============ 💳 무료 · 유료 포지션 비교 (비로그인 포함 누구나) ============ */}
+      <section id="pricing" className="price-cmp scroll-mt-[118px]" data-pricing="home" aria-labelledby="pricing-title">
+        <div className="svc-cats-head">
+          <div>
+            <span className="svc-cats-badge">💳 무료 · 유료 포지션</span>
+            <h2 id="pricing-title">지금은 무료 베타, 유료 요금제는 이렇게 준비 중</h2>
+            <p>지금(무료 오픈 베타)과 베타 종료 후 무료, 준비 중인 유료 요금제를 한눈에 비교하세요.</p>
+          </div>
+        </div>
+        <div className="price-cmp-grid">
+          {positionCards().map((c) => (
+            <div key={c.id} className={`price-card tone-${c.tone}${c.current ? " is-current" : ""}`} data-price-card={c.id}>
+              <span className="price-card-label">{c.label}</span>
+              {c.period ? <span className="price-card-period">{c.period}</span> : null}
+              <b className="price-card-price">{c.priceLabel}</b>
+              <ul>
+                {c.items.map((it) => (
+                  <li key={it}>{it}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+        <p className="price-note" data-pricing-notice>
+          {PRICING_POSITION_NOTICE}
+        </p>
+      </section>
+
+      {/* ============ 💰 매장 BGM 투명 수익 · 정산 안내 ============ */}
+      <section id="revenue" className="revenue-box scroll-mt-[118px]" data-revenue="home" aria-labelledby="revenue-title">
+        <div className="svc-cats-head">
+          <div>
+            <span className="svc-cats-badge">💰 매장 BGM 수익 · 정산</span>
+            <h2 id="revenue-title">내 곡이 매장 BGM으로 수익이 되는 시점과 정산 기준</h2>
+            <p>수익 발생 시점 · 배분 비율 · 최소 지급 기준액 · 지급 방식을 투명하게 공개합니다. 특정 사용 보장 기간은 두지 않습니다.</p>
+          </div>
+        </div>
+        <div className="revenue-grid">
+          <div className="rev-card" data-rev-item="accrual">
+            <h3>① 수익 발생 시점 — 언제부터?</h3>
+            <p>{SETTLEMENT_POLICY.accrualText}</p>
+          </div>
+          <div className="rev-card" data-rev-item="share">
+            <h3>
+              ② 배분 비율 — 창작자 {SETTLEMENT_POLICY.creatorPct}% · 성과 풀 {SETTLEMENT_POLICY.performancePoolPct}% · 운영 {SETTLEMENT_POLICY.operationPct}%
+            </h3>
+            <p>{SETTLEMENT_POLICY.shareText}.</p>
+            <p className="rev-sub">{SETTLEMENT_POLICY.netSalesText}</p>
+          </div>
+          <div className="rev-card" data-rev-item="payout">
+            <h3>③ 최소 지급 기준액 &amp; 지급 방식 (도입 예정 기준)</h3>
+            <ul>
+              <li>{SETTLEMENT_POLICY.cashText}</li>
+              <li>{SETTLEMENT_POLICY.pointText}</li>
+              <li>{SETTLEMENT_POLICY.carryOverText}</li>
+            </ul>
+          </div>
+          <div className="rev-card is-status" data-rev-item="status">
+            <h3>④ 현재 상태 — 준비 중</h3>
+            <p>{SETTLEMENT_POLICY.statusText}</p>
+          </div>
         </div>
       </section>
 

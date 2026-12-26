@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Card, Empty, SectionTitle, Spinner, Tag } from "@/components/ui";
 import { apiFetch, errorMessage } from "@/lib/client-api";
+import { SETTLEMENT_POLICY } from "@/lib/plans";
 
 interface BgmTrack {
   songId: string;
@@ -224,10 +225,15 @@ export function BgmView() {
             <li>업종 / 시간대: {INDUSTRIES.find((i) => i.id === industry)?.label} / {TIMES.find((t) => t.id === timeSlot)?.label}</li>
             <li>송출 범위: 매장 내 상업 이용(방송·공연 제외), 협회 미신탁 AI 곡 한정</li>
             <li>공연권료: 4개 신탁단체 미신탁 곡으로 0원 (법률 검토 후 최종 문구 확정)</li>
-            <li>정산: 매장 BGM 순매출 창작자 55% · 성과 풀 5% · 운영 40%</li>
+            <li>정산 배분: {SETTLEMENT_POLICY.shareText}</li>
             <li>순매출 기준: 실제 결제액에서 부가가치세·PG 결제수수료·환불 등 직접비용만 차감 (운영비 등 기타 비용은 임의 차감하지 않음)</li>
+            <li>수익 발생 시점: {SETTLEMENT_POLICY.accrualText}</li>
+            <li>지급 기준: {SETTLEMENT_POLICY.cashText} {SETTLEMENT_POLICY.pointText} {SETTLEMENT_POLICY.carryOverText}</li>
           </ul>
           <p className="mt-1.5 text-[0.68rem] text-muted">{data?.certification.note}</p>
+          <p className="mt-1.5 rounded-lg border border-dashed border-amber-500/50 bg-amber-500/10 px-2.5 py-1.5 text-[0.7rem] font-semibold leading-relaxed" data-bgm-settlement-status>
+            {SETTLEMENT_POLICY.statusText}
+          </p>
         </div>
         <button type="button" className="btn mt-2 w-full" disabled>
           매장 사장님 로그인 후 확인서 발급 (PG 연결 단계에서 활성화)

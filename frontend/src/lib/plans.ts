@@ -173,3 +173,105 @@ export const POINT_SHOP = [
 
 /** 3.3% 원천징수 — 개인 정산 */
 export const WITHHOLDING_RATE = 0.033;
+
+/* ------------------------------------------------------------------ */
+/* 무료 · 유료 포지션 비교표 (홈 · 비로그인 포함 누구나)                 */
+/*  값은 위 PLANS / FREE_BETA 에서 그대로 읽는다.                        */
+/* ------------------------------------------------------------------ */
+
+const wonKrw = (n: number) => `${n.toLocaleString("en-US")}원`;
+
+export interface PositionCard {
+  id: "beta" | "free" | "general" | "silver" | "gold";
+  label: string;
+  period?: string;
+  priceLabel: string;
+  items: string[];
+  tone: "beta" | "free" | "paid";
+  current: boolean;
+}
+
+export const PRICING_POSITION_NOTICE =
+  "현재는 유료 결제·구독 기능이 아직 없어 어떤 요금도 청구되지 않으며, 베타 종료 후에도 결제 기능이 도입되기 전까지 자동 유료 전환은 없습니다.";
+
+/** 지금(무료 오픈 베타) → 무료(베타 종료 후) → 일반 → 실버 → 골드 5개 포지션 */
+export function positionCards(): PositionCard[] {
+  const betaEnd = FREE_BETA.periodLabel.split("~").pop()?.trim() ?? FREE_BETA.periodLabel;
+  return [
+    {
+      id: "beta",
+      label: "지금 · 무료 오픈 베타",
+      period: `~${betaEnd}`,
+      priceLabel: wonKrw(FREE_BETA_PLAN.priceKrw),
+      items: [`월 ${FREE_BETA_PLAN.monthlyUploads}곡`, "전 기능 무료 개방 (현재 결제 기능 없음)"],
+      tone: "beta",
+      current: isFreeBetaActive(),
+    },
+    {
+      id: "free",
+      label: "무료 (베타 종료 후)",
+      priceLabel: wonKrw(PLANS.free.priceKrw),
+      items: [`월 ${PLANS.free.monthlyUploads}곡`, "5단계 진단", "간편 마스터링 맛보기", `재처리 ${PLANS.free.retriesPerSong}회`],
+      tone: "free",
+      current: false,
+    },
+    {
+      id: "general",
+      label: "일반 (준비 중)",
+      priceLabel: `월 ${wonKrw(PLANS.general.priceKrw)}`,
+      items: [`월 ${PLANS.general.monthlyUploads}곡`, `곡당 재처리 ${PLANS.general.retriesPerSong}회`],
+      tone: "paid",
+      current: false,
+    },
+    {
+      id: "silver",
+      label: "실버 (준비 중)",
+      priceLabel: `월 ${wonKrw(PLANS.silver.priceKrw)}`,
+      items: [`월 ${PLANS.silver.monthlyUploads}곡`, "전문가 스튜디오", `재처리 ${PLANS.silver.retriesPerSong}회`],
+      tone: "paid",
+      current: false,
+    },
+    {
+      id: "gold",
+      label: "골드 (준비 중)",
+      priceLabel: `월 ${wonKrw(PLANS.gold.priceKrw)}`,
+      items: [`월 ${PLANS.gold.monthlyUploads}곡`, "전문가 스튜디오", "6스템", `재처리 ${PLANS.gold.retriesPerSong}회`],
+      tone: "paid",
+      current: false,
+    },
+  ];
+}
+
+/* ------------------------------------------------------------------ */
+/* 매장 BGM 수익·정산 — 도입 예정 기준 (단일 출처)                        */
+/*  HomeView(수익·정산 안내 · FAQ ⑥) · BgmView · lib/cs.ts · lib/cs-ai.ts */
+/*  공용. 특정 사용 기간·보장 기간은 두지 않는다(문구에도 적지 않는다).     */
+/* ------------------------------------------------------------------ */
+
+const SP = {
+  creatorPct: 55,
+  performancePoolPct: 5,
+  operationPct: 40,
+  cashMinKrw: 10000,
+  pointMinKrw: 1000,
+  withholdingPct: 3.3,
+  payoutDayLabel: "익월 10일",
+} as const;
+
+export const SETTLEMENT_POLICY = {
+  ...SP,
+  /** ① 수익 발생 시점 */
+  accrualText:
+    "3차 전문가 심사 통과(PREMIUM/SELECTED) 후 매장 유료 구독 매출이 실제로 발생하고, 내 곡이 유료 매장에서 실제 송출된 달부터 매월 집계합니다. 별도의 사용 보장 기간을 두지 않으며, 송출이 이어지는 동안 계속 집계됩니다.",
+  /** ② 배분 비율 */
+  shareText: `매장 BGM 순매출(결제액 − 부가가치세·PG 수수료·환불 등 직접비용)의 창작자 ${SP.creatorPct}% · 성과 풀 ${SP.performancePoolPct}% · 운영 ${SP.operationPct}%`,
+  netSalesText:
+    "순매출 기준: 실제 결제액에서 부가가치세·PG 결제수수료·환불 등 직접비용만 차감합니다(운영비 등 기타 비용은 임의 차감하지 않음).",
+  /** ③ 최소 지급 기준액 & 지급 방식 (도입 예정) */
+  cashText: `현금(계좌 입금): 누적 수익 ${SP.cashMinKrw.toLocaleString("en-US")}원 이상 시 ${SP.payoutDayLabel} 지급(개인 ${SP.withholdingPct}% 원천징수).`,
+  pointText: `앱 내 포인트 전환(선택): 누적 수익 ${SP.pointMinKrw.toLocaleString("en-US")}원 이상부터 현금 대신 포인트로 전환 가능(향후 구독료·유료 기능에 사용).`,
+  carryOverText: "기준액 미만은 소멸하지 않고 다음 달로 자동 이월.",
+  /** ④ 현재 상태 정직 고지 */
+  statusText:
+    "현재 매장 BGM 유료 구독·정산·출금 기능은 준비 중이며, 실제 수익 집계와 지급은 유료 구독 도입 시점부터 시작됩니다. (위 최소 지급액·포인트 전환은 도입 예정 기준입니다.)",
+} as const;

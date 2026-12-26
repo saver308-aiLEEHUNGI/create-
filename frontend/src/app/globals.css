@@ -3461,3 +3461,164 @@ a.sph-copy {
 .chart-mini-player input[type="range"] {
   cursor: pointer;
 }
+
+/* ==================================================================
+   무료·유료 포지션 비교 + 매장 BGM 투명 수익·정산 안내 (홈)
+   ================================================================== */
+.price-cmp,
+.revenue-box {
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  padding: 14px 12px 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.price-cmp {
+  background:
+    radial-gradient(120% 150% at 0% 0%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 62%),
+    radial-gradient(120% 150% at 100% 100%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 62%),
+    var(--surface);
+}
+.revenue-box {
+  background:
+    radial-gradient(120% 150% at 100% 0%, color-mix(in srgb, var(--gold) 12%, transparent), transparent 62%),
+    var(--surface);
+}
+@media (min-width: 640px) {
+  .price-cmp,
+  .revenue-box {
+    padding: 18px 18px 16px;
+  }
+}
+.price-cmp-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  margin-top: 12px;
+}
+@media (min-width: 560px) {
+  .price-cmp-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1000px) {
+  .price-cmp-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+.price-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  padding: 11px 10px;
+  box-shadow: var(--shadow-sm);
+}
+.price-card.is-current {
+  border: 2px solid var(--primary);
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+}
+.price-card-label {
+  font-size: 0.78rem;
+  font-weight: 900;
+  line-height: 1.3;
+  color: var(--text);
+  word-break: keep-all;
+}
+.price-card-period {
+  font-size: 0.66rem;
+  font-weight: 800;
+  color: var(--primary);
+}
+.price-card-price {
+  font-size: 1.04rem;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+  color: var(--primary);
+  line-height: 1.25;
+}
+.price-card.tone-paid .price-card-price {
+  color: color-mix(in srgb, var(--gold) 70%, var(--text));
+}
+.price-card ul {
+  margin: 3px 0 0;
+  padding-left: 0.95rem;
+  list-style: disc;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.price-note {
+  margin-top: 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  padding: 8px 10px;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.revenue-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  margin-top: 12px;
+}
+@media (min-width: 900px) {
+  .revenue-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+.rev-card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  padding: 11px 12px;
+  box-shadow: var(--shadow-sm);
+}
+.rev-card h3 {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 900;
+  line-height: 1.35;
+  color: var(--text);
+  word-break: keep-all;
+}
+.rev-card p {
+  margin: 5px 0 0;
+  font-size: 0.74rem;
+  line-height: 1.55;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.rev-card p.rev-sub {
+  margin-top: 4px;
+  font-size: 0.69rem;
+}
+.rev-card ul {
+  margin: 5px 0 0;
+  padding-left: 1rem;
+  list-style: disc;
+  font-size: 0.74rem;
+  line-height: 1.55;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.rev-card.is-status {
+  border: 1px dashed color-mix(in srgb, var(--gold) 50%, transparent);
+  background: color-mix(in srgb, var(--gold) 7%, var(--surface));
+}
+.rev-card.is-status h3 {
+  color: color-mix(in srgb, var(--gold) 70%, var(--text));
+}
+.rev-card.is-status p {
+  color: var(--text);
+  font-weight: 600;
+}
