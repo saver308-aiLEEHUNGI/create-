@@ -71,7 +71,18 @@ export function ScoreNotice() {
   );
 }
 
-export default function ScorePanel({ trackId, title, lyrics: initialLyrics = "" }: { trackId: string; title: string; lyrics?: string }) {
+export default function ScorePanel({
+  trackId,
+  title,
+  lyrics: initialLyrics = "",
+  autoOpen = false,
+}: {
+  trackId: string;
+  title: string;
+  lyrics?: string;
+  /** 홈의 '무료 악보 생성' 딥링크(/room?score=1)로 들어오면 패널을 바로 연다 */
+  autoOpen?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [quota, setQuota] = useState<ScoreQuota | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -106,6 +117,10 @@ export default function ScorePanel({ trackId, title, lyrics: initialLyrics = "" 
     setEditor(null);
     return true;
   };
+
+  useEffect(() => {
+    if (autoOpen) setOpen(true);
+  }, [autoOpen]);
 
   useEffect(() => {
     if (!open) return;
@@ -159,7 +174,7 @@ export default function ScorePanel({ trackId, title, lyrics: initialLyrics = "" 
   }
 
   return (
-    <section className="mt-2 grid gap-2 rounded-[12px] border border-line bg-surface2 p-2.5" data-score-panel>
+    <section className="mt-2 grid gap-2 rounded-[12px] border border-line bg-surface2 p-2.5" data-score-panel data-score-auto={autoOpen ? "1" : undefined}>
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-[0.86rem] font-extrabold">🎼 악보 만들기</h3>
         <button type="button" className="btn-sub px-2.5 py-1 text-[0.72rem]" onClick={() => leaveEditor() && setOpen(false)}>

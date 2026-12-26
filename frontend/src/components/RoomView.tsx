@@ -446,6 +446,8 @@ export function RoomView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  /* 🎼 홈 '무료 악보 생성' 딥링크(/room?score=1 또는 #score) — 첫 곡의 악보 패널을 바로 연다 */
+  const [scoreDeep, setScoreDeep] = useState(false);
 
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -503,6 +505,25 @@ export function RoomView() {
     if (user) void load();
     else setLoading(false);
   }, [user, load]);
+
+  useEffect(() => {
+    const check = () => {
+      const params = new URLSearchParams(window.location.search);
+      setScoreDeep(params.get("score") === "1" || window.location.hash === "#score");
+    };
+    check();
+    window.addEventListener("hashchange", check);
+    return () => window.removeEventListener("hashchange", check);
+  }, []);
+
+  /* 딥링크로 들어오면 첫 곡 카드의 악보 패널이 열린 뒤 그 위치로 스크롤한다 */
+  useEffect(() => {
+    if (!scoreDeep || !user || !data || data.demo || data.songs.length === 0) return;
+    const t = window.setTimeout(() => {
+      document.getElementById("score-deeplink")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 450);
+    return () => window.clearTimeout(t);
+  }, [scoreDeep, user, data]);
 
   const loadNotes = useCallback(async () => {
     setNotesLoading(true);
@@ -715,6 +736,15 @@ export function RoomView() {
     return (
       <Card>
         <SectionTitle title="👤 내 방" />
+        {scoreDeep ? (
+          <p
+            role="status"
+            className="mt-2 rounded-[12px] border px-3 py-2 text-[0.8rem] font-bold leading-relaxed"
+            style={{ borderColor: "var(--gold)", background: "color-mix(in srgb, var(--gold) 12%, transparent)" }}
+          >
+            🎼 악보 만들기로 들어오셨어요. 로그인하면 바로 악보 만들기 칸이 열립니다.
+          </p>
+        ) : null}
         <p className="mt-2 text-[0.82rem] leading-relaxed text-muted">
           완성 WAV를 올리면 1차 AI 청음 → 2차 회원 블라인드 → 상위 % 판정 → 3차 전문가 → 등급 확정의 5단계 심사가
           시작됩니다. 로그인하면 이번 달 업로드 한도와 진행 상황을 볼 수 있습니다.
@@ -1208,11 +1238,22 @@ export function RoomView() {
         </Card>
       ) : !data || data.songs.length === 0 ? (
         <Card>
-          <Empty>아직 업로드한 곡이 없습니다. 완성 WAV를 올려 5단계 심사를 시작해 보세요.</Empty>
+          {scoreDeep ? (
+            <div className="step-box text-center text-[0.8rem] text-muted">
+              🎼 악보는 내 방에 올린 곡으로 만들어요. 먼저 완성 WAV를 올려 주세요.
+              <div className="mt-2">
+                <button type="button" className="btn" onClick={openForm}>
+                  📤 완성곡 업로드
+                </button>
+              </div>
+            </div>
+          ) : (
+            <Empty>아직 업로드한 곡이 없습니다. 완성 WAV를 올려 5단계 심사를 시작해 보세요.</Empty>
+          )}
         </Card>
       ) : (
-        data.songs.map(({ song, stages }) => (
-          <Card key={song.id}>
+        data.songs.map(({ song, stages }, idx) => (
+          <Card key={song.id} className={scoreDeep && idx === 0 ? "score-target" : ""}>
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1287,7 +1328,11 @@ export function RoomView() {
               </Link>
             </div>
 
-            {!data.demo ? <ScorePanel trackId={song.id} title={song.title} /> : null}
+            {!data.demo ? (
+              <div id={scoreDeep && idx === 0 ? "score-deeplink" : undefined} className="scroll-mt-4">
+                <ScorePanel trackId={song.id} title={song.title} autoOpen={scoreDeep && idx === 0} />
+              </div>
+            ) : null}
           </Card>
         ))
       )}

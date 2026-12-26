@@ -2949,6 +2949,247 @@ a.sph-copy {
   filter: saturate(1.08);
 }
 
+/* 악보 딥링크(/room?score=1)로 들어온 첫 곡 카드 강조 */
+.score-target {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent), var(--shadow-md);
+}
+
+/* ---------- 🧭 홈 전면 서비스 카테고리 (지금 바로 하기) ---------- */
+.svc-cats {
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  padding: 14px 12px 12px;
+  background:
+    radial-gradient(120% 150% at 0% 0%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 62%),
+    radial-gradient(120% 150% at 100% 100%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 62%),
+    var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+@media (min-width: 640px) {
+  .svc-cats {
+    padding: 18px 18px 16px;
+  }
+}
+.svc-cats-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+@media (min-width: 720px) {
+  .svc-cats-head {
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+  }
+}
+.svc-cats-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--grad-primary);
+  color: #fff;
+  padding: 3px 10px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+.svc-cats-head h2 {
+  margin: 5px 0 0;
+  font-size: 1.1rem;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  color: var(--text);
+}
+.svc-cats-head p {
+  margin: 2px 0 0;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.svc-cats-guide {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent);
+  border-radius: 999px;
+  background: var(--surface);
+  padding: 6px 12px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--primary);
+  text-decoration: none;
+  transition: background 0.15s ease;
+}
+.svc-cats-guide:hover {
+  background: var(--primary-soft);
+}
+.svc-cats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin-top: 12px;
+}
+@media (min-width: 900px) {
+  .svc-cats-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+.svc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  padding: 11px 10px 10px;
+  text-decoration: none;
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.svc-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--primary);
+  box-shadow: var(--shadow-md);
+}
+.svc-card:focus-visible,
+.svc-guide-bar:focus-visible,
+.svc-cats-guide:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--primary) 55%, transparent);
+  outline-offset: 2px;
+}
+.svc-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px;
+}
+.svc-ico {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  font-size: 1.3rem;
+  line-height: 1;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 16%, var(--surface)), color-mix(in srgb, var(--accent) 16%, var(--surface)));
+}
+.svc-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 0.58rem;
+  font-weight: 800;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.svc-badge.tone-free {
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+  color: var(--green);
+  border: 1px solid color-mix(in srgb, var(--green) 35%, transparent);
+}
+.svc-badge.tone-info {
+  background: var(--primary-soft);
+  color: var(--primary);
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, transparent);
+}
+.svc-badge.tone-gold {
+  background: color-mix(in srgb, var(--gold) 14%, transparent);
+  color: var(--gold);
+  border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent);
+}
+.svc-title {
+  font-size: 0.88rem;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  word-break: keep-all;
+}
+.svc-desc {
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.svc-how {
+  margin-top: auto;
+  border-radius: 8px;
+  background: var(--surface-2);
+  padding: 5px 6px;
+  font-size: 0.66rem;
+  line-height: 1.4;
+  color: var(--text);
+  word-break: keep-all;
+}
+.svc-how b {
+  display: block;
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: var(--primary);
+}
+.svc-cta {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--primary);
+  white-space: nowrap;
+}
+.svc-cta b {
+  font-size: 0.8rem;
+}
+.svc-guide-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--primary) 7%, var(--surface));
+  padding: 8px 11px;
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.svc-guide-bar:hover {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 11%, var(--surface));
+}
+.svc-guide-bar .svc-ico {
+  width: 34px;
+  height: 34px;
+  font-size: 1.1rem;
+}
+.svc-guide-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.svc-guide-text b {
+  font-size: 0.8rem;
+  font-weight: 900;
+  line-height: 1.3;
+}
+.svc-guide-text span {
+  font-size: 0.68rem;
+  line-height: 1.4;
+  color: var(--muted);
+  word-break: keep-all;
+}
+
 /* ---------- 스크롤바 ---------- */
 ::-webkit-scrollbar {
   width: 9px;

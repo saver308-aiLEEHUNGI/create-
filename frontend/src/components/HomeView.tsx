@@ -6,8 +6,117 @@ import { useSession } from "@/components/SessionProvider";
 import { Card, Meter, SectionTitle, Spinner, Tag } from "@/components/ui";
 import { apiFetch, errorMessage } from "@/lib/client-api";
 import { FREE_BETA, isFreeBetaActive, planOf } from "@/lib/plans";
-import { LINKED_APPS } from "@/lib/linked-apps";
+import { LINKED_APPS, SHORTFORM_MV_URL } from "@/lib/linked-apps";
 import type { ChartItem, ChartResponse } from "@/lib/types";
+
+/**
+ * 🧭 홈 전면 서비스 카테고리 — 카드 하나가 기능 하나.
+ * 누르면 곧바로 그 기능을 하는 곳으로 이동한다(외부 앱은 새 탭).
+ * badgeTone: free(무료) · info(참여·전문가) · gold(체험)
+ * 실제로 동작하는 기능만 적는다.
+ */
+const SERVICE_CATEGORIES: {
+  id: string;
+  emoji: string;
+  title: string;
+  desc: string;
+  badge: string;
+  badgeTone: "free" | "info" | "gold";
+  how: string;
+  cta: string;
+  href: string;
+  external?: boolean;
+}[] = [
+  {
+    id: "score",
+    emoji: "🎼",
+    title: "무료 악보 생성",
+    desc: "내 곡을 악보 PDF·MusicXML로 만들고 사이트에서 직접 고쳐요",
+    badge: "월 5곡 무료",
+    badgeTone: "free",
+    how: "내 방 곡 카드의 '악보 만들기' — 2~6분",
+    cta: "악보 만들기",
+    href: "/room?score=1",
+  },
+  {
+    id: "mix",
+    emoji: "🎚️",
+    title: "무료 믹싱·마스터링",
+    desc: "Suno WAV를 올리면 AI가 EQ·음압을 스트리밍 표준으로 맞춰요",
+    badge: "무료",
+    badgeTone: "free",
+    how: "WAV 올리기 → 장르 선택 → 전·후 비교 → 저장",
+    cta: "스튜디오 열기",
+    href: "/studio",
+  },
+  {
+    id: "lyrics",
+    emoji: "✍️",
+    title: "무료 가사·Suno 프롬프트",
+    desc: "시적 한국어 가사와 Suno 스타일 프롬프트를 만들어요",
+    badge: "무료 · 로그인 없이",
+    badgeTone: "free",
+    how: "주제·줄거리만 고르면 완편 가사가 나와요",
+    cta: "가사 만들기",
+    href: "/studio?sph=1",
+  },
+  {
+    id: "chart",
+    emoji: "📊",
+    title: "공정차트",
+    desc: "AI 청음 → 블라인드 → 전문가 심사를 거친 곡 순위",
+    badge: "무료 보기",
+    badgeTone: "info",
+    how: "곡을 누르면 60초 미리듣기와 점수 확인",
+    cta: "차트 보기",
+    href: "/chart",
+  },
+  {
+    id: "blind",
+    emoji: "🎧",
+    title: "블라인드 심사",
+    desc: "90초 듣고 4항목(1~10점)으로 회원이 직접 채점해요",
+    badge: "회원 참여",
+    badgeTone: "info",
+    how: "배정된 곡을 듣고 점수만 매기면 돼요",
+    cta: "평가 시작",
+    href: "/blind",
+  },
+  {
+    id: "bgm",
+    emoji: "🏪",
+    title: "매장 BGM",
+    desc: "협회 미신탁 AI 곡으로 업종·시간대별 매장 음악 편성",
+    badge: "미리듣기 무료",
+    badgeTone: "info",
+    how: "업종·시간대·장르를 고르면 바로 편성 · 60초 미리듣기",
+    cta: "BGM 편성",
+    href: "/bgm",
+  },
+  {
+    id: "expert",
+    emoji: "🎓",
+    title: "전문가 콘솔",
+    desc: "블라인드 75점↑·상위 10% 곡을 3인이 정밀 심사해요",
+    badge: "전문가",
+    badgeTone: "info",
+    how: "배정된 곡에 항목별 점수와 코멘트 작성",
+    cta: "콘솔 열기",
+    href: "/expert",
+  },
+  {
+    id: "mv",
+    emoji: "🎬",
+    title: "쇼츠·숏폼 영상 제작",
+    desc: "음원·가사로 9:16 쇼츠 MV 만들기",
+    badge: "무료 체험",
+    badgeTone: "gold",
+    how: "새 탭에서 열려요 · 가사는 주소로만 전달",
+    cta: "쇼츠 MV 만들기",
+    href: SHORTFORM_MV_URL,
+    external: true,
+  },
+];
 
 const ROADMAP = [
   { label: "업로드", desc: "무손실 WAV 16/24-bit", tone: "muted" },
@@ -213,6 +322,69 @@ export function HomeView() {
               ))}
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* ============ 🧭 지금 바로 하기 · 서비스 카테고리 ============ */}
+      <section className="svc-cats" data-svc-cats="home" aria-labelledby="svc-cats-title">
+        <div className="svc-cats-head">
+          <div>
+            <span className="svc-cats-badge">🧭 지금 바로 하기</span>
+            <h2 id="svc-cats-title">서비스 카테고리</h2>
+            <p>원하는 곳을 누르면 바로 시작됩니다. 무료로 쓸 수 있는 것들부터 모았어요.</p>
+          </div>
+          <a href="#guide" className="svc-cats-guide" data-svc-guide-link>
+            📘 앱 안내서 · 사용법 보기 ↓
+          </a>
+        </div>
+        <div className="svc-cats-grid">
+          {SERVICE_CATEGORIES.map((c) => {
+            const inner = (
+              <>
+                <span className="svc-card-top">
+                  <span className="svc-ico" aria-hidden="true">
+                    {c.emoji}
+                  </span>
+                  <span className={`svc-badge tone-${c.badgeTone}`}>{c.badge}</span>
+                </span>
+                <span className="svc-title">{c.title}</span>
+                <span className="svc-desc">{c.desc}</span>
+                <span className="svc-how">
+                  <b>쓰는 법</b>
+                  {c.how}
+                </span>
+                <span className="svc-cta">
+                  {c.cta} <b aria-hidden="true">{c.external ? "↗" : "›"}</b>
+                </span>
+              </>
+            );
+            return c.external ? (
+              <a
+                key={c.id}
+                href={c.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="svc-card"
+                data-svc-card={c.id}
+              >
+                {inner}
+              </a>
+            ) : (
+              <Link key={c.id} href={c.href} className="svc-card" data-svc-card={c.id}>
+                {inner}
+              </Link>
+            );
+          })}
+          <a href="#guide" className="svc-guide-bar" data-svc-card="guide">
+            <span className="svc-ico" aria-hidden="true">
+              📘
+            </span>
+            <span className="svc-guide-text">
+              <b>앱 안내서 · 자주 묻는 질문 7가지</b>
+              <span>어떤 파일을 올리나요? · 심사 단계 · 저작권 · 정산 · 환불</span>
+            </span>
+            <span className="svc-cta">안내서 보기 ↓</span>
+          </a>
         </div>
       </section>
 
@@ -431,6 +603,7 @@ export function HomeView() {
       </div>
 
       {/* ============ 안내서 ============ */}
+      <div id="guide" className="scroll-mt-4">
       <Card>
         <SectionTitle title="📘 회원 이용 안내서 (7가지)" right="펼쳐서 확인" />
         <div className="mt-2 flex flex-col divide-y divide-line">
@@ -445,6 +618,7 @@ export function HomeView() {
           ))}
         </div>
       </Card>
+      </div>
 
       {/* ============ CTA BAND ============ */}
       <section className="cta-band">
