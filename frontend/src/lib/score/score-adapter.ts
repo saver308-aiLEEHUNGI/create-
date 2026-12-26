@@ -21,6 +21,7 @@ export async function getOwnedAudioKey(userId: string, trackId: string): Promise
     .select("id,wav_key")
     .eq("id", trackId)
     .eq("user_id", userId)
+    .neq("status", "draft") // 업로드 검사를 통과하지 않은 임시 곡은 제외
     .maybeSingle();
   if (error || !data?.wav_key) return null;
   return String(data.wav_key);

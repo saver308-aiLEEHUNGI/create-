@@ -1,12 +1,12 @@
 /**
  * /api/score/[jobId] — 완성된 악보 1건의 편집본 조회(GET)와 편집 저장(PUT).
  *   GET : 원본 초안(draft), 지금 화면에 보여 줄 악보(편집본이 있으면 편집본), 파일 링크
- *   PUT : 회원이 고친 score_json 을 검증·정규화 → Modal render 로 PDF·MusicXML 다시 만들기 → score_edits 저장
+ *   PUT : 회원이 고친 score_json 을 검증·정규화 → 저장 한도 확인 → Modal render 로 새 폴더에 PDF·MusicXML 만들기 → score_edits 저장
  * 편집·저장은 횟수를 차감하지 않는다(새 job 을 만들지 않는다). 원본 초안(score_jobs.result)은 건드리지 않는다.
  */
 import { NextResponse } from "next/server";
 import { getUserId } from "@/lib/score/score-adapter";
-import { allFiles, db, renderScore } from "@/lib/score/score-server";
+import { allFiles, db, deleteRevision, renderScore } from "@/lib/score/score-server";
 import { draftOf, loadOwnedJob, resultFiles } from "@/lib/score/score-jobs";
 import { normalizeScore, type ScoreJson } from "@/lib/score/score-model";
 
@@ -25,7 +25,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ jobId: string }
   const s = db();
   const { data: edit, error } = await s
     .from("score_edits")
-    .select("score_json,revised,updated_at")
+    .select("score_json,revised,updated_at,file_rev")
     .eq("job_id", job.id)
     .eq("user_id", user)
     .maybeSingle();
@@ -36,7 +36,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ jobId: string }
   const draft = draftOf(job);
   const edited = edit ? { revised: Number(edit.revised) || 1, updated_at: String(edit.updated_at) } : null;
   const score = edit ? (edit.score_json as ScoreJson) : draft;
-  const files = job.status === "done" ? await allFiles(job.id, resultFiles(job), job.title) : {};
+  const files = job.status === "done" ? await allFiles(job.id, resultFiles(job), job.title, edit?.file_rev as string | null | undefined) : {};
   return NextResponse.json({
     job: { id: job.id, track_key: job.track_key, title: job.title, status: job.status, created_at: job.created_at, finished_at: job.finished_at },
     draft,
@@ -76,23 +76,30 @@ export async function PUT(req: Request, ctx: { params: Promise<{ jobId: string }
   if (Boolean(draft.satb) !== Boolean(score.satb)) return NextResponse.json({ code: "satb_mismatch" }, { status: 422 });
   score.title = job.title;
 
-  const rendered = await renderScore(job.id, score, job.title);
-  if (!rendered.ok) {
-    console.error("[api/score/job] render failed", rendered.error);
-    return NextResponse.json({ code: "render_failed" }, { status: 502 });
-  }
-
   const s = db();
-  const { data: prev } = await s.from("score_edits").select("revised").eq("job_id", job.id).eq("user_id", user).maybeSingle();
-  const revised = (Number(prev?.revised) || 0) + 1;
-  const updated_at = new Date().toISOString();
-  const { error: upErr } = await s
-    .from("score_edits")
-    .upsert({ job_id: job.id, user_id: user, score_json: score, revised, updated_at }, { onConflict: "job_id" });
-  if (upErr) {
-    console.error("[api/score/job] edit upsert", upErr.message);
+  const { data: c, error: claimErr } = await s.rpc("score_render_claim", { p_user: user, p_job: job.id });
+  if (claimErr || !c) {
+    console.error("[api/score/job] claim", claimErr?.message);
     return NextResponse.json({ code: "server" }, { status: 500 });
   }
-  const files = await allFiles(job.id, rendered.files, job.title);
-  return NextResponse.json({ ok: true, score, edited: { revised, updated_at }, files, render_seconds: rendered.seconds ?? null });
+  const claim = c as { ok: boolean; code?: string; render_id?: string };
+  if (!claim.ok || !claim.render_id) return NextResponse.json({ code: claim.code ?? "server" }, { status: 429 });
+  const rev = claim.render_id;
+
+  // 새 폴더(rev)에 그린다. 실패하거나 시간이 넘어도 지금 받을 수 있는 파일은 바뀌지 않는다.
+  const rendered = await renderScore(job.id, score, job.title, rev);
+  if (!rendered.ok) {
+    console.error("[api/score/job] render failed", rendered.error);
+    await s.rpc("score_render_end", { p_render: rev, p_ok: false });
+    return NextResponse.json({ code: "render_failed" }, { status: 502 });
+  }
+  const { data: d, error: upErr } = await s.rpc("score_render_commit", { p_render: rev, p_score: score });
+  const done = d as { ok: boolean; code?: string; revised: number; updated_at: string; old_rev: string | null } | null;
+  if (upErr || !done?.ok) {
+    console.error("[api/score/job] commit", upErr?.message ?? done?.code);
+    return NextResponse.json({ code: done?.code === "stale" ? "save_busy" : "server" }, { status: done?.code === "stale" ? 409 : 500 });
+  }
+  if (done.old_rev) await deleteRevision(job.id, done.old_rev);
+  const files = await allFiles(job.id, rendered.files, job.title, rev);
+  return NextResponse.json({ ok: true, score, edited: { revised: done.revised, updated_at: done.updated_at }, files, render_seconds: rendered.seconds ?? null });
 }

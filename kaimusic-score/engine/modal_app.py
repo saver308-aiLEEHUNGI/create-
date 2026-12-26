@@ -108,7 +108,7 @@ async def submit(request: "Request"):
     return {"ok": True}
 
 
-@app.function(cpu=2, memory=4096, timeout=240, max_containers=2, secrets=[secret])
+@app.function(cpu=2, memory=4096, timeout=60, max_containers=2, secrets=[secret])
 @modal.fastapi_endpoint(method="POST")
 async def render(request: "Request"):
     """편집한 score_json 을 MusicXML·PDF 로 다시 그려 upload_urls 로 올린다(동기)."""

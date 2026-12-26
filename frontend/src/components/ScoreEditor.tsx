@@ -4,18 +4,23 @@
  * 고칠 수 있는 것: 음 높이(음이름·임시표·옥타브·반음 올림/내림), 길이(음표 종류·점), 가사, 코드, 쉼표 ↔ 음표.
  * 저장(PUT /api/score/[jobId])은 횟수를 차감하지 않는다. 원본 초안은 보존되고 '처음 초안으로 되돌리기'가 가능하다.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ALLOWED_DUR,
+  ALTER_SIGN,
   DUR_LABEL,
   STEPS,
   VOICE_LABEL,
+  fixTies,
   fromMidi,
   getVoiceBars,
   midiOf,
   normalizeScore,
   noteDisplay,
+  parseChord,
+  patchPitch,
   withNormalizedBar,
+  type Alter,
   type NoteStep,
   type ScoreBar,
   type ScoreEvent,
@@ -36,6 +41,8 @@ const SAVE_ERR: Record<string, string> = {
   bad_satb: "4부 구성이 올바르지 않습니다.",
   bar_count: "마디 수는 바꿀 수 없습니다.",
   satb_mismatch: "4부 구성은 바꿀 수 없습니다.",
+  save_busy: "앞서 누른 저장이 아직 끝나지 않았습니다. 잠시 후 다시 눌러 주세요. (고친 내용은 화면에 그대로 있습니다)",
+  save_limit: "짧은 시간에 저장을 많이 하셨습니다. 잠시 후 다시 저장해 주세요. (고친 내용은 화면에 그대로 있습니다)",
   too_big_score: "악보 내용이 너무 큽니다.",
   bad_beats: "박자 정보가 올바르지 않습니다.",
   bad_bpm: "빠르기 정보가 올바르지 않습니다.",
@@ -78,19 +85,21 @@ function BarPreview({ bar, index, beats, clef }: { bar: ScoreBar; index: number;
           );
         }
         const y = yOf(ev.step ?? "C", ev.octave ?? 4);
-        const small = ev.dur <= 3;
+        const flag = ev.dur <= 3; // 8분음표보다 짧으면 꼬리
+        const hollow = ev.dur >= 8; // 2분음표보다 길면 속이 빈 머리
         const alter = ev.alter ?? 0;
         return (
           <g key={i}>
             {alter !== 0 && (
               <text x={x - 12} y={y + 3} fontSize="11" fill="currentColor">
-                {alter === 1 ? "♯" : "♭"}
+                {ALTER_SIGN[alter]}
               </text>
             )}
-            <ellipse cx={x + 5} cy={y} rx="4.8" ry="3.6" transform={`rotate(-18 ${x + 5} ${y})`} fill={small ? "none" : "currentColor"} stroke="currentColor" strokeWidth="1.4" />
-            <line x1={x + 9} x2={x + 9} y1={y} y2={y - 26} stroke="currentColor" strokeWidth="1.3" />
-            {small && <line x1={x + 9} x2={x + 15} y1={y - 26} y2={y - 20} stroke="currentColor" strokeWidth="1.3" />}
-            {ev.dur === 3 && <circle cx={x + 13} cy={y} r="1.6" fill="currentColor" />}
+            <ellipse cx={x + 5} cy={y} rx="4.8" ry="3.6" transform={`rotate(-18 ${x + 5} ${y})`} fill={hollow ? "none" : "currentColor"} stroke="currentColor" strokeWidth="1.4" />
+            {ev.dur < 16 && <line x1={x + 9} x2={x + 9} y1={y} y2={y - 26} stroke="currentColor" strokeWidth="1.3" />}
+            {flag && <line x1={x + 9} x2={x + 15} y1={y - 26} y2={y - 20} stroke="currentColor" strokeWidth="1.3" />}
+            {ev.dur === 1 && <line x1={x + 9} x2={x + 15} y1={y - 21} y2={y - 15} stroke="currentColor" strokeWidth="1.3" />}
+            {(ev.dur === 3 || ev.dur === 6 || ev.dur === 12) && <circle cx={x + 13} cy={y} r="1.6" fill="currentColor" />}
             {ev.lyric ? (
               <text x={x + 5} y="92" fontSize="12" textAnchor="middle" fill="currentColor">
                 {ev.lyric}
@@ -103,16 +112,51 @@ function BarPreview({ bar, index, beats, clef }: { bar: ScoreBar; index: number;
   );
 }
 
+/** 코드 이름 칸. 치는 동안은 그대로 두고, 칸을 벗어날 때 표준 표기로 바꾼다. 못 알아들으면 지우지 않고 원래 코드로 돌린다. */
+function ChordInput({ value, onCommit, onInvalid }: { value: string; onCommit: (symbol: string) => void; onInvalid: (typed: string) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  const commit = () => {
+    const parsed = parseChord(text);
+    if (parsed === null) {
+      onInvalid(text);
+      setText(value);
+      return;
+    }
+    setText(parsed);
+    if (parsed !== value) onCommit(parsed);
+  };
+  return (
+    <input
+      aria-label="코드 이름"
+      className="score-ctl text-center text-[0.74rem] font-bold"
+      style={{ width: 56 }}
+      value={text}
+      maxLength={8}
+      autoCapitalize="off"
+      autoComplete="off"
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+    />
+  );
+}
+
 export default function ScoreEditor({
   jobId,
   initial,
   onClose,
   onChanged,
+  onDirty,
 }: {
   jobId: string;
   initial: ScoreDetailResponse;
   onClose: () => void;
   onChanged?: (files: Record<string, string>, edited: ScoreEdited | null) => void;
+  /** 저장하지 않은 변경이 있는지 알려 준다 (접기·닫기 전에 묻기 위해) */
+  onDirty?: (dirty: boolean) => void;
 }) {
   const [score, setScore] = useState<ScoreJson | null>(initial.score);
   const [edited, setEdited] = useState<ScoreEdited | null>(initial.edited);
@@ -131,6 +175,14 @@ export default function ScoreEditor({
   const start = safePage * PAGE;
   const visible = bars.slice(start, start + PAGE);
 
+  useEffect(() => {
+    onDirty?.(dirty);
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty, onDirty]);
+
   if (!score || !initial.draft) {
     return (
       <div className="rounded-[14px] border border-line p-3 text-[0.8rem] text-muted">
@@ -142,7 +194,11 @@ export default function ScoreEditor({
   const setBar = (bi: number, bar: ScoreBar, renormalize = true) => {
     setScore((prev) => {
       if (!prev) return prev;
-      if (renormalize) return withNormalizedBar(prev, voice, bi, bar);
+      if (renormalize) {
+        const n = withNormalizedBar(prev, voice, bi, bar);
+        if (voice === "melody") return { ...n, bars: fixTies(n.bars) };
+        return n.satb ? { ...n, satb: { ...n.satb, [voice]: fixTies(n.satb[voice]) } } : n;
+      }
       // 입력 중(가사·코드 글자)에는 정규화하지 않고 그대로 둔다 — 저장할 때 서버가 검증한다
       if (voice === "melody") {
         const next = prev.bars.slice();
@@ -163,6 +219,18 @@ export default function ScoreEditor({
     const events = bar.events.slice();
     events[ei] = fn(events[ei]);
     setBar(bi, { events, chords: bar.chords }, renormalize);
+  };
+
+  /** 음 높이 바꾸기. 붙임줄로 이어진 음은 함께 바뀐다. */
+  const editPitch = (bi: number, ei: number, fn: (ev: ScoreEvent) => ScoreEvent) => {
+    setScore((prev) => {
+      if (!prev) return prev;
+      const next = patchPitch(getVoiceBars(prev, voice), bi, ei, fn);
+      if (voice === "melody") return { ...prev, bars: next };
+      return prev.satb ? { ...prev, satb: { ...prev.satb, [voice]: next } } : prev;
+    });
+    setDirty(true);
+    setMsg("");
   };
 
   const defaultPitch = (bi: number, ei: number) => {
@@ -186,7 +254,7 @@ export default function ScoreEditor({
   };
 
   const shiftSemitone = (bi: number, ei: number, delta: number) => {
-    patchEvent(bi, ei, (ev) => {
+    editPitch(bi, ei, (ev) => {
       if (ev.rest) return ev;
       const midi = midiOf(ev.step ?? "C", ev.alter ?? 0, ev.octave ?? 4) + delta;
       if (midi < 24 || midi > 96) return ev;
@@ -277,7 +345,9 @@ export default function ScoreEditor({
               {reverting ? "되돌리는 중…" : "↩ 처음 초안으로"}
             </button>
           ) : null}
-          <button type="button" className="btn-sub px-2.5 py-1.5 text-[0.74rem]" onClick={onClose}>
+          <button type="button" className="btn-sub px-2.5 py-1.5 text-[0.74rem]" onClick={() => {
+              if (!dirty || window.confirm("저장하지 않은 변경이 있습니다. 버리고 닫을까요?")) onClose();
+            }}>
             닫기
           </button>
         </div>
@@ -351,7 +421,10 @@ export default function ScoreEditor({
                       aria-label="코드 위치(박)"
                       className="score-ctl text-[0.7rem]"
                       value={c.beat}
-                      onChange={(e) => setChord(bi, ci, { beat: Number(e.target.value) }, true)}
+                      onChange={(e) => {
+                        const beat = Number(e.target.value);
+                        if (!bar.chords.some((o, x) => x !== ci && o.beat === beat)) setChord(bi, ci, { beat }, true);
+                      }}
                     >
                       {Array.from({ length: score.beats }, (_, b) => (
                         <option key={b} value={b}>
@@ -359,13 +432,13 @@ export default function ScoreEditor({
                         </option>
                       ))}
                     </select>
-                    <input
-                      aria-label="코드 이름"
-                      className="score-ctl text-center text-[0.74rem] font-bold" style={{ width: 56 }}
+                    <ChordInput
                       value={c.symbol}
-                      maxLength={8}
-                      onChange={(e) => setChord(bi, ci, { symbol: e.target.value.toUpperCase() }, false)}
-                      onBlur={() => setBar(bi, { events: bars[bi].events, chords: bars[bi].chords }, true)}
+                      onCommit={(symbol) => {
+                        setErr("");
+                        setChord(bi, ci, { symbol }, true);
+                      }}
+                      onInvalid={(typed) => setErr(`'${typed}' 코드는 아직 쓸 수 없어 ${c.symbol}(으)로 두었습니다. 쓸 수 있는 예: C, Am, F#m, Bb, G7, Cmaj7, Dm7, Gsus4`)}
                     />
                     <button type="button" aria-label="코드 삭제" className="btn-sub px-1.5 py-0.5 text-[0.7rem]" onClick={() => setBar(bi, { events: bar.events, chords: bar.chords.filter((_, x) => x !== ci) })}>
                       ×
@@ -391,7 +464,7 @@ export default function ScoreEditor({
                           aria-label="음이름"
                           className="score-ctl text-[0.74rem] font-bold"
                           value={ev.step}
-                          onChange={(e) => patchEvent(bi, ei, (x) => ({ ...x, step: e.target.value as NoteStep }))}
+                          onChange={(e) => editPitch(bi, ei, (x) => ({ ...x, step: e.target.value as NoteStep }))}
                         >
                           {STEPS.map((s) => (
                             <option key={s} value={s}>
@@ -403,17 +476,19 @@ export default function ScoreEditor({
                           aria-label="임시표"
                           className="score-ctl text-[0.74rem]"
                           value={ev.alter ?? 0}
-                          onChange={(e) => patchEvent(bi, ei, (x) => ({ ...x, alter: Number(e.target.value) as -1 | 0 | 1 }))}
+                          onChange={(e) => editPitch(bi, ei, (x) => ({ ...x, alter: Number(e.target.value) as Alter }))}
                         >
+                          {ev.alter === -2 ? <option value={-2}>♭♭</option> : null}
                           <option value={-1}>♭ (-)</option>
                           <option value={0}>♮</option>
                           <option value={1}>♯ (+)</option>
+                          {ev.alter === 2 ? <option value={2}>𝄪 (겹올림)</option> : null}
                         </select>
                         <select
                           aria-label="옥타브"
                           className="score-ctl text-[0.74rem]"
                           value={ev.octave ?? 4}
-                          onChange={(e) => patchEvent(bi, ei, (x) => ({ ...x, octave: Number(e.target.value) }))}
+                          onChange={(e) => editPitch(bi, ei, (x) => ({ ...x, octave: Number(e.target.value) }))}
                         >
                           {[2, 3, 4, 5, 6, 7].map((o) => (
                             <option key={o} value={o}>
@@ -469,7 +544,7 @@ export default function ScoreEditor({
         })}
       </div>
       <p className="mt-2 text-[0.68rem] leading-relaxed text-muted">
-        고치고 <b>저장</b>을 누르면 수정본으로 PDF와 MusicXML을 다시 만들어 드립니다. 수정·저장은 횟수를 차감하지 않고 무제한입니다. 처음 초안은
+        고치고 <b>저장</b>을 누르면 수정본으로 PDF와 MusicXML을 다시 만들어 드립니다. 수정·저장은 악보 횟수를 차감하지 않습니다(저장은 1시간 20번, 하루 40번까지). 처음 초안은
         그대로 남아 있어 언제든 되돌릴 수 있습니다. MuseScore에서 더 세밀하게 고치려면 MusicXML을 내려받으세요.
       </p>
     </div>

@@ -4,12 +4,14 @@
  */
 
 export type NoteStep = "C" | "D" | "E" | "F" | "G" | "A" | "B";
+export type Alter = -2 | -1 | 0 | 1 | 2;
 export type TieKind = "start" | "stop" | "continue";
 
 export interface ScoreEvent {
   rest: boolean;
   step?: NoteStep;
-  alter?: -1 | 0 | 1;
+  /** 겹올림표(2)·겹내림표(-2)는 B·F♯장조, G♯·D♯단조 초안에서 나온다 */
+  alter?: Alter;
   octave?: number;
   midi?: number;
   dur: number;
@@ -108,8 +110,10 @@ export function fromMidi(midi: number): { step: NoteStep; alter: -1 | 0 | 1; oct
   return { step, alter, octave: Math.floor(midi / 12) - 1 };
 }
 
+export const ALTER_SIGN: Record<Alter, string> = { [-2]: "♭♭", [-1]: "♭", 0: "", 1: "♯", 2: "𝄪" };
+
 export function noteDisplay(ev: Pick<ScoreEvent, "step" | "alter" | "octave">): string {
-  const acc = ev.alter === 1 ? "♯" : ev.alter === -1 ? "♭" : "";
+  const acc = ALTER_SIGN[ev.alter ?? 0];
   return `${ev.step ?? "C"}${acc}${ev.octave ?? 4}`;
 }
 
@@ -119,7 +123,7 @@ export function durLabel(d: number): string {
 
 function cleanLyric(v: unknown): string | null {
   if (v === null || v === undefined) return null;
-  const s = String(v).replace(/\s+/g, " ").trim().slice(0, MAX_LYRIC_LEN);
+  const s = String(v).replace(/[\u0000-\u001f\u007f\ud800-\udfff\ufffe\uffff]/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_LYRIC_LEN);
   return s.length ? s : null;
 }
 
@@ -160,7 +164,7 @@ export function normalizeBar(input: unknown, beats: number): ScoreBar {
       pos += dur;
       continue;
     }
-    const alter = e.alter === 1 || e.alter === -1 ? e.alter : 0;
+    const alter = ([-2, -1, 1, 2] as unknown[]).includes(e.alter) ? (e.alter as Alter) : 0;
     const octRaw = Number(e.octave);
     const octave = Number.isInteger(octRaw) && octRaw >= 0 && octRaw <= 9 ? octRaw : 4;
     const tie = e.tie === "start" || e.tie === "stop" || e.tie === "continue" ? (e.tie as TieKind) : null;
@@ -201,7 +205,61 @@ function normalizeBars(input: unknown, beats: number, expectedLen?: number): Sco
   if (!Array.isArray(input)) return null;
   if (expectedLen !== undefined && input.length !== expectedLen) return null;
   if (input.length < 1 || input.length > MAX_BARS) return null;
-  return input.map((b) => normalizeBar(b, beats));
+  return fixTies(input.map((b) => normalizeBar(b, beats)));
+}
+
+/** 한쪽만 남은 붙임줄을 정리한다. 바로 다음 음이 같은 높이이고 서로 이어진 경우만 남긴다. */
+export function fixTies(bars: ScoreBar[]): ScoreBar[] {
+  const flat = bars.flatMap((b) => b.events);
+  const joins = flat.map((e, i) => {
+    const n = flat[i + 1];
+    return Boolean(n && !e.rest && !n.rest && e.midi === n.midi && (e.tie === "start" || e.tie === "continue") && (n.tie === "stop" || n.tie === "continue"));
+  });
+  let i = 0;
+  return bars.map((b) => ({
+    chords: b.chords,
+    events: b.events.map((e) => {
+      const before = i > 0 && joins[i - 1];
+      const after = joins[i];
+      i += 1;
+      return { ...e, tie: before && after ? "continue" : after ? "start" : before ? "stop" : null };
+    }),
+  }));
+}
+
+/** 붙임줄로 이어진 음은 하나의 긴 음이므로 높이를 함께 바꾼다. */
+export function patchPitch(bars: ScoreBar[], bi: number, ei: number, fn: (ev: ScoreEvent) => ScoreEvent): ScoreBar[] {
+  const at = bars.flatMap((b, x) => b.events.map((_, y) => [x, y] as const));
+  const get = (k: number) => bars[at[k][0]].events[at[k][1]];
+  const linked = (k: number) => {
+    if (k < 0 || k + 1 >= at.length) return false;
+    const a = get(k);
+    const b = get(k + 1);
+    return !a.rest && !b.rest && a.midi === b.midi && (a.tie === "start" || a.tie === "continue") && (b.tie === "stop" || b.tie === "continue");
+  };
+  const here = at.findIndex(([x, y]) => x === bi && y === ei);
+  if (here < 0) return bars;
+  let from = here;
+  let to = here;
+  while (linked(from - 1)) from -= 1;
+  while (linked(to)) to += 1;
+  const next = fn(get(here));
+  if (next.rest || !next.step) return bars;
+  const { step, alter = 0, octave = 4 } = next;
+  const hit = new Set(at.slice(from, to + 1).map(([x, y]) => `${x}-${y}`));
+  return bars.map((b, x) => ({ ...b, events: b.events.map((e, y) => (hit.has(`${x}-${y}`) ? { ...e, step, alter, octave, midi: midiOf(step, alter, octave) } : e)) }));
+}
+
+/** 회원이 친 코드 글자를 표준 표기로 바꾼다. am→Am, BB→Bb, F#M→F#m, CM7→Cmaj7. 못 알아들으면 null */
+export function parseChord(input: string): string | null {
+  const s = input.trim().replace(/♯/g, "#").replace(/♭/g, "b");
+  if (CHORD_RE.test(s)) return s;
+  const m = /^([A-Ga-g])([#bB]?)(.*)$/.exec(s);
+  if (!m) return null;
+  const q = m[3];
+  const quality = q === "M7" || /^maj7$/i.test(q) ? "maj7" : q.toLowerCase().replace(/^min/, "m").replace(/^sus$/, "sus4");
+  const out = m[1].toUpperCase() + m[2].toLowerCase() + quality;
+  return CHORD_RE.test(out) ? out : null;
 }
 
 export type NormalizeResult = { ok: true; score: ScoreJson } | { ok: false; code: string };

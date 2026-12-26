@@ -589,12 +589,12 @@ def _part_from_json(bars, meta, cl, name, voice, first=True, with_chords=False):
                 m.insert(q / 4, r)
             else:
                 step = str(ev.get("step", "C")); alter = int(ev.get("alter", 0)); oc = int(ev.get("octave", 4))
-                if step not in "ABCDEFG" or alter not in (-1, 0, 1) or not 0 <= oc <= 9: continue
+                if step not in "ABCDEFG" or alter not in (-2, -1, 0, 1, 2) or not 0 <= oc <= 9: continue
                 nm = step + ("#" * alter if alter > 0 else "-" * -alter) + str(oc)
                 n = note.Note(nm, quarterLength=d / 4)
                 t = ev.get("tie")
                 if t in ("start", "stop", "continue"): n.tie = tie.Tie(t)
-                ly = ev.get("lyric")
+                ly = re.sub(r"[\x00-\x1f\x7f\ud800-\udfff\ufffe\uffff]", " ", str(ev.get("lyric") or "")).strip()
                 if ly: n.lyrics.append(note.Lyric(text=str(ly)[:20], syllabic="single"))
                 m.insert(q / 4, n)
             pos = q + d

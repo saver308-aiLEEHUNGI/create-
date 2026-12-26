@@ -4,7 +4,7 @@
  * 전 회원 무료, 한 달에 5곡(score_plans.free.monthly_limit 을 서버가 알려준다).
  * 완성되면 사이트 안에서 직접 고치고 저장(ScoreEditor)하거나 PDF·MusicXML을 내려받는다.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import ScoreEditor from "./ScoreEditor";
 import { SCORE_FILE_LABEL, scoreFetch, type ScoreDetailResponse, type ScoreListResponse, type ScoreQuota } from "@/lib/score/client";
 import type { ScoreEdited } from "@/lib/score/client";
@@ -15,7 +15,7 @@ export const SCORE_NOTICE = {
   title: "AI가 만드는 악보 초안입니다 · 전 회원 무료 (한 달에 5곡)",
   lines: [
     "음 높이, 박자, 가사 위치, 코드가 조금 틀릴 수 있습니다.",
-    "완성된 악보는 이 화면에서 직접 고치고 저장할 수 있습니다(수정·저장은 횟수 차감 없음, 무제한). 인쇄용 PDF와 MuseScore에서 고칠 수 있는 수정용 파일(MusicXML)도 함께 드립니다.",
+    "완성된 악보는 이 화면에서 직접 고치고 저장할 수 있습니다(수정·저장은 횟수 차감 없음, 저장은 1시간 20번·하루 40번까지). 인쇄용 PDF와 MuseScore에서 고칠 수 있는 수정용 파일(MusicXML)도 함께 드립니다.",
     "한 달 무료 악보는 5곡이며 매월 1일 0시에 새로 채워집니다. 같은 곡은 처음 만든 뒤 3번까지 횟수 차감 없이 다시 만들 수 있고, 실패한 작업은 횟수에서 빠지지 않습니다.",
     "6분 이하의 곡만 만들 수 있고, 한 번에 한 곡만 만들 수 있습니다.",
   ],
@@ -33,7 +33,8 @@ const ERR: Record<string, string> = {
   not_found: "내가 올린 곡만 악보로 만들 수 있습니다.",
   too_long: "6분 이하의 곡만 가능합니다.",
   too_short: "곡이 너무 짧습니다.",
-  too_big: "파일이 너무 큽니다. MP3로 올려 주세요.",
+  too_big: "음원 파일이 너무 큽니다(120MB 이하만 가능).",
+  too_many: "하루에 만들 수 있는 횟수(실패 포함 12번)를 넘었습니다. 내일 다시 시도해 주세요.",
   bad_audio: "음원 파일을 읽을 수 없습니다.",
   no_vocal: "노래하는 목소리를 찾지 못했습니다. 연주곡은 아직 지원하지 않습니다.",
   no_beat: "박자를 찾지 못했습니다.",
@@ -79,21 +80,32 @@ export default function ScorePanel({ trackId, title, lyrics: initialLyrics = "" 
   const [satb, setSatb] = useState(false);
   const [ok1, setOk1] = useState(false);
   const [ok2, setOk2] = useState(false);
+  const [running, setRunning] = useState(false);
+  const editorDirty = useRef(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [editor, setEditor] = useState<{ jobId: string; detail: ScoreDetailResponse } | null>(null);
   const [loadingJob, setLoadingJob] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const r = await scoreFetch<ScoreListResponse>("/api/score");
+    const r = await scoreFetch<ScoreListResponse>(`/api/score?track=${encodeURIComponent(trackId)}`);
     if (r.ok && r.data) {
       setQuota(r.data.quota);
       setJobs(r.data.jobs ?? []);
+      setRunning(Boolean(r.data.running));
     }
-  }, []);
+  }, [trackId]);
 
-  const running = useMemo(() => jobs.some((j) => j.status === "queued"), [jobs]);
-  const mine = useMemo(() => jobs.filter((j) => j.track_key === trackId), [jobs, trackId]);
+  const mine = jobs; // 서버가 이 곡의 작업만 준다
+  const onDirty = useCallback((d: boolean) => {
+    editorDirty.current = d;
+  }, []);
+  const leaveEditor = () => {
+    if (editorDirty.current && !window.confirm("저장하지 않은 악보 변경이 있습니다. 버리고 나갈까요?")) return false;
+    editorDirty.current = false;
+    setEditor(null);
+    return true;
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -119,6 +131,7 @@ export default function ScorePanel({ trackId, title, lyrics: initialLyrics = "" 
   }
 
   async function openEditor(jobId: string) {
+    if (editor?.jobId === jobId || !leaveEditor()) return;
     setLoadingJob(jobId);
     setErr("");
     const r = await scoreFetch<ScoreDetailResponse>(`/api/score/${jobId}`);
@@ -149,7 +162,7 @@ export default function ScorePanel({ trackId, title, lyrics: initialLyrics = "" 
     <section className="mt-2 grid gap-2 rounded-[12px] border border-line bg-surface2 p-2.5" data-score-panel>
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-[0.86rem] font-extrabold">🎼 악보 만들기</h3>
-        <button type="button" className="btn-sub px-2.5 py-1 text-[0.72rem]" onClick={() => setOpen(false)}>
+        <button type="button" className="btn-sub px-2.5 py-1 text-[0.72rem]" onClick={() => leaveEditor() && setOpen(false)}>
           접기
         </button>
       </div>
@@ -199,7 +212,7 @@ export default function ScorePanel({ trackId, title, lyrics: initialLyrics = "" 
       </label>
 
       <button type="button" className="btn w-full sm:w-auto" onClick={() => void submit()} disabled={busy || running || !ok1 || !ok2} data-score-submit>
-        {running ? "악보 만드는 중… (보통 5~6분 걸립니다)" : busy ? "접수 중…" : "악보 만들기"}
+        {running ? "악보 만드는 중… (보통 2~6분 걸립니다)" : busy ? "접수 중…" : "악보 만들기"}
       </button>
       {err ? (
         <p role="alert" className="rounded-[10px] border border-danger bg-danger/10 px-2.5 py-1.5 text-[0.76rem] font-semibold text-danger">
@@ -250,7 +263,7 @@ export default function ScorePanel({ trackId, title, lyrics: initialLyrics = "" 
                 </>
               ) : null}
               {editor?.jobId === j.id ? (
-                <ScoreEditor jobId={j.id} initial={editor.detail} onClose={() => setEditor(null)} onChanged={onEditorChanged} />
+                <ScoreEditor jobId={j.id} initial={editor.detail} onClose={() => setEditor(null)} onChanged={onEditorChanged} onDirty={onDirty} />
               ) : null}
             </article>
           ))}

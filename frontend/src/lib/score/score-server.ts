@@ -4,7 +4,7 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { S3Client, GetObjectCommand, PutObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, GetObjectCommand, PutObjectCommand, HeadObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import type { ScoreJson } from "./score-model";
 
@@ -38,7 +38,8 @@ export const FILES = {
 } as const;
 export type FileKey = keyof typeof FILES;
 export const FILE_KEYS = Object.keys(FILES) as FileKey[];
-export const fileKey = (job: string, k: FileKey) => `scores/${job}/${k}`;
+/** 원본 초안은 scores/{job}/{k}, 수정본은 scores/{job}/{rev}/{k}. 수정본이 원본 파일을 덮어쓰지 않는다. */
+export const fileKey = (job: string, k: FileKey, rev?: string | null) => (rev ? `scores/${job}/${rev}/${k}` : `scores/${job}/${k}`);
 
 export const sign = (ts: string, body: string) => createHmac("sha256", env("SCORE_SECRET")).update(`${ts}.${body}`).digest("hex");
 
@@ -49,13 +50,13 @@ export function verify(ts: string | null, sig: string | null, body: string): boo
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function downloadUrl(job: string, k: FileKey, title: string) {
+export async function downloadUrl(job: string, k: FileKey, title: string, rev?: string | null) {
   const name = encodeURIComponent(`${title} - ${FILES[k][0]}`);
   return getSignedUrl(
     r2(),
     new GetObjectCommand({
       Bucket: env("R2_BUCKET"),
-      Key: fileKey(job, k),
+      Key: fileKey(job, k, rev),
       ResponseContentDisposition: `attachment; filename*=UTF-8''${name}`,
       ResponseCacheControl: "no-store",
     }),
@@ -63,10 +64,10 @@ export async function downloadUrl(job: string, k: FileKey, title: string) {
   );
 }
 
-export async function allFiles(job: string, keys: string[], title: string): Promise<Record<string, string>> {
+export async function allFiles(job: string, keys: string[], title: string, rev?: string | null): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   for (const k of keys) {
-    if ((FILE_KEYS as string[]).includes(k)) out[k] = await downloadUrl(job, k as FileKey, title);
+    if ((FILE_KEYS as string[]).includes(k)) out[k] = await downloadUrl(job, k as FileKey, title, rev);
   }
   return out;
 }
@@ -78,6 +79,11 @@ export async function objectExists(key: string): Promise<{ exists: boolean; size
   } catch {
     return { exists: false, size: null, type: null };
   }
+}
+
+/** 더 이상 쓰지 않는 수정본 파일을 지운다. 실패해도 저장 결과에는 영향이 없다. */
+export async function deleteRevision(job: string, rev: string): Promise<void> {
+  await Promise.allSettled(FILE_KEYS.map((k) => r2().send(new DeleteObjectCommand({ Bucket: env("R2_BUCKET"), Key: fileKey(job, k, rev) }))));
 }
 
 export interface StartJobInput {
@@ -127,10 +133,11 @@ function renderUrl(): string {
 }
 
 /**
- * 편집한 score_json 을 Modal render 엔드포인트(동기)로 보내 MusicXML·PDF 를 다시 만들어 R2 를 덮어쓴다.
+ * 편집한 score_json 을 Modal render 엔드포인트(동기)로 보내 MusicXML·PDF 를 다시 만들어 R2 의 rev 폴더에 올린다.
+ * (rev 가 null 이면 원본 자리. 예전 방식으로 덮어써진 원본을 복구할 때만 쓴다)
  * 결과 파일이 실제로 R2 에 있는지 HEAD 로 확인한다.
  */
-export async function renderScore(jobId: string, score: ScoreJson, title: string): Promise<{ ok: boolean; seconds?: number; files: FileKey[]; error?: string }> {
+export async function renderScore(jobId: string, score: ScoreJson, title: string, rev: string | null): Promise<{ ok: boolean; seconds?: number; files: FileKey[]; error?: string }> {
   const s3 = r2();
   const Bucket = env("R2_BUCKET");
   const keys = FILE_KEYS.filter((k) => (score.satb ? true : k.startsWith("melody")));
@@ -138,7 +145,7 @@ export async function renderScore(jobId: string, score: ScoreJson, title: string
     await Promise.all(
       keys.map(async (k) => [
         k,
-        await getSignedUrl(s3, new PutObjectCommand({ Bucket, Key: fileKey(jobId, k), ContentType: TYPE[FILES[k][1]] }), { expiresIn: 900 }),
+        await getSignedUrl(s3, new PutObjectCommand({ Bucket, Key: fileKey(jobId, k, rev), ContentType: TYPE[FILES[k][1]] }), { expiresIn: 900 }),
       ]),
     ),
   );
@@ -148,7 +155,7 @@ export async function renderScore(jobId: string, score: ScoreJson, title: string
     method: "POST",
     body,
     headers: { "content-type": "application/json", "x-score-ts": ts, "x-score-sig": sign(ts, body) },
-    signal: AbortSignal.timeout(110_000),
+    signal: AbortSignal.timeout(45_000), // 함수 한도(60초)보다 먼저 끝나야 한다
   }).catch((e) => {
     console.error("[score/render] fetch", (e as Error).message);
     return null;
@@ -158,7 +165,7 @@ export async function renderScore(jobId: string, score: ScoreJson, title: string
   if (!d?.ok) return { ok: false, files: [], error: d?.error ?? "render_failed" };
   const uploaded = (d.files ?? []).filter((k): k is FileKey => (FILE_KEYS as string[]).includes(k));
   // 업로드 확인 — 요청한 키가 모두 R2 에 있는지
-  const checks = await Promise.all(keys.map(async (k) => ({ k, h: await objectExists(fileKey(jobId, k)) })));
+  const checks = await Promise.all(keys.map(async (k) => ({ k, h: await objectExists(fileKey(jobId, k, rev)) })));
   const missing = checks.filter((c) => !c.h.exists || !c.h.size).map((c) => c.k);
   if (missing.length) return { ok: false, files: [], error: "missing_upload" };
   return { ok: true, seconds: d.seconds, files: uploaded.length ? uploaded : keys };

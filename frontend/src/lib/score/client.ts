@@ -70,6 +70,8 @@ export interface ScoreJobItem {
 export interface ScoreListResponse {
   quota: ScoreQuota;
   jobs: ScoreJobItem[];
+  /** 다른 곡까지 포함해 지금 만들고 있는 악보가 있는지 */
+  running: boolean;
 }
 
 export interface ScoreDetailResponse {
