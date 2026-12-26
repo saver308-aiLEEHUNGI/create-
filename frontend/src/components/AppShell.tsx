@@ -276,6 +276,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         <br />
         4개 저작권 신탁단체 미신탁 AI 곡만 유통 · 개인 정산 3.3% 원천징수
         <br />
+        악보 만들기 기능은 Ultimate Vocal Remover(Anjok07, aufr33)의 UVR-MDX-NET 모델과 Alibaba Group FunAudioLLM의 SenseVoice 모델을 사용합니다.
+        <br />
         <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
           <Link href="/terms" className="font-bold text-primary underline-offset-2 hover:underline" data-footer-link="terms">
             이용약관

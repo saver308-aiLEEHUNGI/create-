@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
 import { Alert, Card, Empty, Meter, SectionTitle, Spinner, Tag } from "@/components/ui";
 import { LinkedAppLinks } from "@/components/LinkedAppLinks";
+import ScorePanel from "@/components/ScorePanel";
 import { apiFetch, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { planOf } from "@/lib/plans";
 import { keyShiftLabel } from "@/lib/studio-params";
@@ -1285,6 +1286,8 @@ export function RoomView() {
                 🎛️ 재처리
               </Link>
             </div>
+
+            {!data.demo ? <ScorePanel trackId={song.id} title={song.title} /> : null}
           </Card>
         ))
       )}

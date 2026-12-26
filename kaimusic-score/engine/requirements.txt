@@ -1,0 +1,11 @@
+CairoSVG==2.9.1
+librosa==1.1.0
+music21==10.5.3
+numpy==2.5.3
+onnxruntime==1.29.0
+pypdf==6.21.4
+scipy==1.18.1
+soundfile==0.14.0
+swift-f0==0.3.0
+verovio==6.5.0
+kaldi_native_fbank==1.24.0
