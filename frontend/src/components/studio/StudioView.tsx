@@ -8,7 +8,6 @@ import { FilePick, MasterPanel, QuickPanel, type QuickMutes } from "./ProPanels"
 import { DropZone, ProcessingSteps, StepBar, StepHead, type StudioStep } from "./StudioParts";
 import { SampleDemos } from "./SampleDemos";
 import { SunoPromptHelper } from "./SunoPromptHelper";
-import { LINKED_APPS } from "@/lib/linked-apps";
 import { apiFetch, ApiClientError, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { collectSoundDirecting } from "@/lib/sound-directing";
 import { ensureWavFile, MAX_UPLOAD_BYTES } from "@/lib/audio-wav";
@@ -483,43 +482,6 @@ export function StudioView() {
 
   return (
     <div className="flex flex-col gap-3">
-      {/* ============ ✍️ 시적 가사 · Suno용 프롬프트 홍보 배너 ============ */}
-      <div className="suno-promo" data-sph="studio-promo">
-        <div className="suno-promo-row">
-          <div>
-            <span className="suno-promo-badge">✍️ NEW · 무료</span>
-            <h3>Suno용 한국어 발음·보컬 명료도 최적화 · 고퀄리티 시적 가사 &amp; 프롬프트 무료 생성</h3>
-            <p>
-              주제·줄거리를 고르면 13종 장르 스타일 프롬프트를 v6 황금 순서(<b>sung in Korean</b> → 장르 → BPM → 보컬 → 악기 → 믹스)로 조립하고,
-              시적 완편 가사를 바로 만들어 드려요. 로그인 회원은 <b>✨ AI 맞춤 작사</b>로 예시와 겹치지 않는 나만의 새 가사도 만들 수 있어요.
-            </p>
-            <p className="suno-promo-ai" data-sph="studio-promo-ai">
-              ✨ <b>Claude · ChatGPT</b>로 가사뿐만 아니라 곡에 맞는 <b>Suno 스타일 프롬프트</b>도 함께 만들 수 있어요
-            </p>
-          </div>
-          <button type="button" className="suno-promo-cta" data-sph="studio-promo-cta" onClick={openPromptHelper}>
-            ✍️ Suno용 도우미 열기 ›
-          </button>
-        </div>
-      </div>
-
-      {/* ============ 🔗 연동 앱 바로가기 (15초 숏폼 MV) ============ */}
-      <div className="studio-linked" data-linked-apps="studio">
-        <span className="studio-linked-label">🔗 가사를 만든 뒤 연동 앱으로:</span>
-        {LINKED_APPS.map((app) => (
-          <a
-            key={app.id}
-            href={app.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="studio-linked-link"
-            data-linked-app={app.id}
-          >
-            {app.emoji} {app.name} ↗
-          </a>
-        ))}
-      </div>
-
       {/* ============ 헤더 ============ */}
       <Card>
         <SectionTitle

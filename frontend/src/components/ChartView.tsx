@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Card, Empty, SectionTitle, Spinner, Tag } from "@/components/ui";
 import { ModalNav } from "@/components/ModalNav";
@@ -371,12 +370,7 @@ export function ChartView() {
           }}
           data-store-notice
         >
-          <p className="font-bold">
-            🔊 {STORE_BGM_NOTICE}{" "}
-            <Link href="/bgm" className="font-bold text-primary underline underline-offset-2" data-bgm-link>
-              매장 BGM 안내 →
-            </Link>
-          </p>
+          <p className="font-bold">🔊 {STORE_BGM_NOTICE}</p>
           <p className="mt-1 text-muted" data-chart-notice>
             {"▶ 바로 듣기 — "}
             {CHART_NOTICE}
@@ -630,10 +624,7 @@ export function ChartView() {
             ) : null}
 
             <div className="text-[0.62rem] leading-snug text-muted" data-player-store-notice>
-              🔊 {STORE_BGM_NOTICE}{" "}
-              <Link href="/bgm" className="font-bold text-primary underline underline-offset-2">
-                매장 BGM 안내
-              </Link>
+              🔊 {STORE_BGM_NOTICE}
             </div>
           </div>
         </div>

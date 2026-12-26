@@ -775,24 +775,29 @@ export function RoomView() {
           </button>
         </Card>
       ) : null}
+      <div data-room-plan-card>
       <Card>
-        <SectionTitle title="👤 내 방 · 곡 심사" right={demo ? "체험 모드" : plan?.label ?? ""} />
+        <SectionTitle title="👤 내 방 · 내 플랜 & 곡 심사" right={demo ? "체험 모드" : plan?.label ?? ""} />
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-1 rounded-[10px] border border-line bg-surface2 px-2.5 py-2" data-room-plan>
+          <b className="text-[0.8rem]">💳 내 플랜 · {plan?.label ?? "-"}</b>
+          <span className="text-[0.72rem] text-muted">{plan?.note}</span>
+        </div>
         <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-          <div className="kpi">
+          <div className="kpi" data-room-kpi="uploads">
             <b>
               {adminUnlimited ? `${user.uploadsThisMonth} / 관리자(무제한)` : `${user.uploadsThisMonth} / ${user.uploadLimit}`}
             </b>
             <span>이번 달 업로드</span>
           </div>
-          <div className="kpi">
+          <div className="kpi" data-room-kpi="retries">
             <b>{user.retriesPerSong}회</b>
             <span>곡당 재처리</span>
           </div>
-          <div className="kpi">
+          <div className="kpi" data-room-kpi="points">
             <b>{user.points.toLocaleString()}P</b>
             <span>사용 가능</span>
           </div>
-          <div className="kpi">
+          <div className="kpi" data-room-kpi="pending">
             <b>{user.pendingPoints.toLocaleString()}P</b>
             <span>검증 대기</span>
           </div>
@@ -808,15 +813,6 @@ export function RoomView() {
           <button type="button" className="btn" onClick={openForm}>
             {open ? "✕ 업로드 닫기" : "📤 완성곡 업로드 (1차 AI 판단 즉시 실행)"}
           </button>
-          <Link href="/blind" className="btn-sub">
-            🎧 블라인드 평가 참여
-          </Link>
-          <Link href="/expert" className="btn-sub">
-            🎓 전문가 콘솔
-          </Link>
-          <Link href="/bgm" className="btn-sub">
-            ☕ 매장 BGM
-          </Link>
           {user.role === "admin" ? (
             <Link href="/admin" className="btn-sub">
               🧾 관리자
@@ -824,6 +820,7 @@ export function RoomView() {
           ) : null}
         </div>
       </Card>
+      </div>
 
       {open ? (
         <Card>
