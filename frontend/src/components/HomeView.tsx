@@ -603,7 +603,7 @@ export function HomeView() {
       </div>
 
       {/* ============ 안내서 ============ */}
-      <div id="guide" className="scroll-mt-4">
+      <div id="guide" className="scroll-mt-[118px]">
       <Card>
         <SectionTitle title="📘 회원 이용 안내서 (7가지)" right="펼쳐서 확인" />
         <div className="mt-2 flex flex-col divide-y divide-line">

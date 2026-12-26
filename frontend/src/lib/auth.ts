@@ -37,7 +37,7 @@ interface UserRow {
   trust_declared_at: string | null;
 }
 
-async function loadProfile(userId: string, email: string): Promise<UserRow | null> {
+async function loadProfile(userId: string, email: string, metaName?: string | null): Promise<UserRow | null> {
   const db = getServiceClient();
   const { data, error } = await db
     .from("users")
@@ -45,13 +45,28 @@ async function loadProfile(userId: string, email: string): Promise<UserRow | nul
     .eq("id", userId)
     .maybeSingle();
   if (error) throw new Error(`users 조회 실패: ${error.message}`);
-  if (data) return data as UserRow;
+  if (data) {
+    const row = data as UserRow;
+    const defaultName = email.split("@")[0];
+    // 회원가입 때 정한 이름(닉네임)이 아직 표시 이름에 반영되지 않았으면(트리거 기본값) 한 번 채워 준다.
+    // 이미 직접 바꾼 이름이 있으면 건드리지 않는다.
+    if (metaName && metaName !== row.display_name && (!row.display_name || row.display_name === defaultName)) {
+      const { data: updated, error: updateError } = await db
+        .from("users")
+        .update({ display_name: metaName })
+        .eq("id", userId)
+        .select("id,email,display_name,plan,role,points,pending_points,trust_declared_at")
+        .single();
+      if (!updateError && updated) return updated as UserRow;
+    }
+    return row;
+  }
 
   // auth 가입 직후 프로필 행이 없으면 만든다 (트리거 미설치 환경 대비)
   const insert = {
     id: userId,
     email,
-    display_name: email.split("@")[0],
+    display_name: metaName || email.split("@")[0],
     plan: "free" as PlanTier,
     role: "member" as UserRole,
     points: 0,
@@ -70,7 +85,7 @@ export async function resolveSession(req: Request): Promise<Session | null> {
   const authed = await getUserFromRequest(req).catch(() => null);
   if (!authed) return null;
 
-  const row = await loadProfile(authed.id, authed.email);
+  const row = await loadProfile(authed.id, authed.email, authed.displayName);
   if (!row) return null;
 
   const db = getServiceClient();

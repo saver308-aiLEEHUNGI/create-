@@ -19,6 +19,7 @@ const PAGE_LABELS: { prefix: string; label: string }[] = [
   { prefix: "/cs", label: "💬 문의 · 의견" },
   { prefix: "/survey-stats", label: "📊 유료 전환 의향 설문" },
   { prefix: "/admin", label: "🧾 관리자" },
+  { prefix: "/reset-password", label: "🔑 비밀번호 재설정" },
 ];
 
 function pageLabelOf(pathname: string): string {

@@ -144,7 +144,7 @@ export function Empty({ children }: { children: ReactNode }) {
   return <div className="step-box text-center text-[0.8rem] text-muted">{children}</div>;
 }
 
-export function Alert({ tone = "info", children }: { tone?: "info" | "warn" | "error" | "good"; children: ReactNode }) {
+export function Alert({ tone = "info", children, role }: { tone?: "info" | "warn" | "error" | "good"; children: ReactNode; role?: "alert" | "status" }) {
   const styles: Record<string, { border: string; background: string }> = {
     info: { border: "var(--primary)", background: "var(--primary-soft)" },
     warn: { border: "var(--gold)", background: "color-mix(in srgb, var(--gold) 12%, transparent)" },
@@ -152,7 +152,7 @@ export function Alert({ tone = "info", children }: { tone?: "info" | "warn" | "e
     good: { border: "var(--green)", background: "color-mix(in srgb, var(--green) 12%, transparent)" },
   };
   return (
-    <div className="rounded-[10px] border px-3 py-2 text-[0.78rem] leading-relaxed" style={styles[tone]}>
+    <div role={role} className="rounded-[10px] border px-3 py-2 text-[0.78rem] leading-relaxed" style={styles[tone]}>
       {children}
     </div>
   );

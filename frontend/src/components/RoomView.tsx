@@ -1329,7 +1329,7 @@ export function RoomView() {
             </div>
 
             {!data.demo ? (
-              <div id={scoreDeep && idx === 0 ? "score-deeplink" : undefined} className="scroll-mt-4">
+              <div id={scoreDeep && idx === 0 ? "score-deeplink" : undefined} className="scroll-mt-[118px]">
                 <ScorePanel trackId={song.id} title={song.title} autoOpen={scoreDeep && idx === 0} />
               </div>
             ) : null}

@@ -39,6 +39,8 @@ export interface AuthedSupabaseUser {
   id: string;
   email: string;
   accessToken: string;
+  /** 회원가입 때 정한 이름(닉네임)이 user_metadata 에 있으면 꺼내 온다 */
+  displayName?: string | null;
 }
 
 /** Authorization: Bearer <access_token> 검증 */
@@ -50,5 +52,8 @@ export async function getUserFromRequest(req: Request): Promise<AuthedSupabaseUs
 
   const { data, error } = await getAnonClient().auth.getUser(token);
   if (error || !data.user?.email) return null;
-  return { id: data.user.id, email: data.user.email, accessToken: token };
+  const meta = (data.user.user_metadata ?? {}) as Record<string, unknown>;
+  const rawName = meta.display_name ?? meta.name ?? null;
+  const displayName = typeof rawName === "string" && rawName.trim() ? rawName.trim().slice(0, 30) : null;
+  return { id: data.user.id, email: data.user.email, accessToken: token, displayName };
 }
