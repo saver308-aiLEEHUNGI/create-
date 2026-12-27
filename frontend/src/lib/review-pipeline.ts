@@ -1,5 +1,8 @@
 import type { Song, SongGrade, SongStage, StageStatus } from "./types";
 import { finalGrade, REWARD_POINTS } from "./scoring";
+import { BLIND_QUORUM, EXPERT_QUORUM } from "./review-assignment";
+
+export { BLIND_QUORUM, EXPERT_QUORUM };
 
 /**
  * 5단계 심사 파이프라인 — 상태 전이 규칙을 순수 함수로 분리해
@@ -15,14 +18,12 @@ import { finalGrade, REWARD_POINTS } from "./scoring";
 
 export const STAGES: { stage: SongStage; label: string; short: string; detail: string }[] = [
   { stage: 1, label: "1차 AI 청음", short: "1차 AI 검사", detail: "GPU 청음 엔진이 음질·밸런스·구조를 분석 (즉시)" },
-  { stage: 2, label: "2차 회원 블라인드", short: "2차 회원 블라인드", detail: "평가단 5인 · 최소 90초 청취 · 4항목 채점 (1~3일)" },
+  { stage: 2, label: "2차 회원 블라인드", short: "2차 회원 블라인드", detail: "평가단 5인 · 최소 90초 청취 · 4항목 채점 · 배정 후 최대 3일(72시간) 내 완료" },
   { stage: 3, label: "3차 진출 판정", short: "3차 진출 판정", detail: "점수 곡 30곡 미만: 블라인드 75점 이상 / 30곡 이상: 상위 10% 이내 진출" },
-  { stage: 4, label: "3차 전문가 심사", short: "3차 전문가 정밀", detail: "현업 작곡가 3인 교차 정밀 심사" },
+  { stage: 4, label: "3차 전문가 심사", short: "3차 전문가 정밀", detail: "현업 작곡가 3인 교차 정밀 심사 · 배정 후 3일(72시간) 내 완료" },
   { stage: 5, label: "최종 등급 확정", short: "등급 확정", detail: "PREMIUM·SELECTED 확정 → 차트·매장 BGM 배치" },
 ];
 
-export const BLIND_QUORUM = 5;
-export const EXPERT_QUORUM = 3;
 /** 점수 있는 곡이 이 수 이상 모이면 상위 % 기준, 미만이면 절대 점수 기준을 쓴다 */
 export const EXPERT_ENTRY_POOL_MIN = 30;
 /** 상위 % 기준 3차 진출 컷 */

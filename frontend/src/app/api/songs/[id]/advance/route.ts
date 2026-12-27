@@ -7,6 +7,7 @@ import { computeChartScore, ratioOrNull } from "@/lib/scoring";
 import { DEMO_MY_SONGS } from "@/lib/demo-data";
 import { applyDemoStage, readDemoStages, serializeDemoStages, DEMO_STAGE_COOKIE } from "@/lib/demo-state";
 import { runFirstPassAnalysis } from "@/lib/song-service";
+import { runBlindAutoAssignment, runExpertAutoAssignment } from "@/lib/review-assignment-server";
 import type { Song, SongStage } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -166,6 +167,22 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       event: transition.kind === "finalized" ? "finalized" : "advanced",
       payload: { message: transition.message, grade: transition.kind === "finalized" ? transition.grade : null },
     });
+
+    // 단계 승급 시 자동 배정 트리거
+    //   · 1→2단계: 신청·활동 중인 블라인드 평가단에게 72시간 기한으로 곡당 5인까지 배정
+    //   · 3→4단계: 전문가 정원 3명까지 72시간 기한으로 배정 (없으면 대기)
+    if (transition.kind === "advanced") {
+      if (transition.stage === 2) {
+        await runBlindAutoAssignment(db, { songIds: [id] }).catch((e) => {
+          console.error("[advance] blind auto-assign failed:", (e as Error).message);
+        });
+      }
+      if (transition.stage === 4) {
+        await runExpertAutoAssignment(db, { songIds: [id] }).catch((e) => {
+          console.error("[advance] expert auto-assign failed:", (e as Error).message);
+        });
+      }
+    }
 
     const finalSong = mapSongRow({ ...(updated as Record<string, unknown>), points_awarded: Number(updated.points_awarded ?? 0) + awardedPoints });
 

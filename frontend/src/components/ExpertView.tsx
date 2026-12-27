@@ -9,6 +9,7 @@ import {
   formatListenClock,
   resolveExpertMinListenSeconds,
 } from "@/lib/expert-listen";
+import { EXPERT_DUE_HOURS, EXPERT_QUORUM, formatRemaining, isDueExpired } from "@/lib/review-assignment";
 import Link from "next/link";
 
 interface QueueItem {
@@ -21,6 +22,8 @@ interface QueueItem {
   artist?: string;
   audioUrl?: string | null;
   dueAt: string | null;
+  remindedAt?: string | null;
+  assignmentId?: string;
   /** 곡 길이(초) */
   durationSec?: number | null;
   /** 곡 길이 80% 기준 최소 청취 시간(초) — 서버가 계산해 내려준다 */
@@ -28,8 +31,16 @@ interface QueueItem {
   listenRule?: string;
 }
 
+interface WaitingItem {
+  songId: string;
+  title?: string;
+  have: number;
+  need: number;
+}
+
 interface QueueResponse {
   queue: QueueItem[];
+  waiting?: WaitingItem[];
   role: string;
   monthlyCap: number;
   demo: boolean;
@@ -60,6 +71,8 @@ export function ExpertView() {
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+  const nowMs = Date.now() + tick * 0;
   /** 실제 재생으로 누적된 청취 초 (음소거·구간 점프·탭 이탈 제외) */
   const [listened, setListened] = useState(0);
   const [listenMode, setListenMode] = useState<"real" | "sim">("real");
@@ -76,6 +89,12 @@ export function ExpertView() {
       .catch((err) => setError(errorMessage(err)))
       .finally(() => setLoading(false));
   }, [user]);
+
+  // 남은 시간 표시 갱신 (30초마다)
+  useEffect(() => {
+    const id = setInterval(() => setTick((v) => v + 1), 30_000);
+    return () => clearInterval(id);
+  }, []);
 
   // 탭을 벗어난 시간은 청취 시간에서 제외한다
   useEffect(() => {
@@ -216,6 +235,9 @@ export function ExpertView() {
 
       <Card>
         <SectionTitle title="📋 배정된 심사 곡" right={data ? `${data.queue.length}건` : ""} />
+        <p className="mt-1 text-[0.7rem] text-muted">
+          곡마다 {EXPERT_QUORUM}인 교차 배정 · 배정 후 {EXPERT_DUE_HOURS}시간(3일) 안에 완료하지 않으면 만료되어 다른 전문가에게 다시 배정됩니다.
+        </p>
         {loading ? (
           <div className="py-4">
             <Spinner />
@@ -226,36 +248,79 @@ export function ExpertView() {
           </div>
         ) : (
           <div className="mt-2 flex flex-col gap-1.5">
-            {data.queue.map((item) => (
-              <button
-                key={item.songId}
-                type="button"
-                onClick={() => pick(item)}
-                className={`rounded-[9px] border px-2.5 py-2 text-left ${
-                  selected?.songId === item.songId ? "border-primary bg-primary-soft" : "border-line bg-surface"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <b className="truncate text-[0.82rem]">{item.title}</b>
-                  <Tag tone="sel">3차</Tag>
-                </div>
-                <div className="mt-0.5 flex flex-wrap gap-x-3 font-mono text-[0.68rem] text-muted">
-                  <span>{item.genre}</span>
-                  <span>AI {item.aiScore ?? "-"}</span>
-                  <span>블라인드 {item.blindScore ?? "-"}</span>
-                  <span>상위 {item.topPct !== null ? `${item.topPct}%` : "-"}</span>
-                  <span>{durationText(item.durationSec)}</span>
-                  {item.minListenSeconds ? <span>최소 {item.minListenSeconds}초 청취</span> : null}
-                </div>
-              </button>
-            ))}
+            {data.queue.map((item) => {
+              const itemDueExpired = item.dueAt ? isDueExpired(item.dueAt, nowMs) : false;
+              const itemDueSoon = item.dueAt ? !itemDueExpired && Date.parse(item.dueAt) - nowMs <= 24 * 3_600_000 : false;
+              return (
+                <button
+                  key={item.songId}
+                  type="button"
+                  onClick={() => pick(item)}
+                  className={`rounded-[9px] border px-2.5 py-2 text-left ${
+                    selected?.songId === item.songId ? "border-primary bg-primary-soft" : "border-line bg-surface"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <b className="truncate text-[0.82rem]">{item.title}</b>
+                    <Tag tone="sel">3차</Tag>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap gap-x-3 font-mono text-[0.68rem] text-muted">
+                    <span>{item.genre}</span>
+                    <span>AI {item.aiScore ?? "-"}</span>
+                    <span>블라인드 {item.blindScore ?? "-"}</span>
+                    <span>상위 {item.topPct !== null ? `${item.topPct}%` : "-"}</span>
+                    <span>{durationText(item.durationSec)}</span>
+                    {item.minListenSeconds ? <span>최소 {item.minListenSeconds}초 청취</span> : null}
+                  </div>
+                  {item.dueAt ? (
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[0.7rem] font-bold" data-testid="expert-due">
+                      <span className={itemDueExpired ? "text-[#ef4444]" : itemDueSoon ? "text-gold" : "text-muted"}>
+                        ⏰ {itemDueExpired ? "기한 초과" : `${formatRemaining(item.dueAt, nowMs)}`}
+                      </span>
+                      {item.remindedAt ? <span className="text-gold">🔔 마감 임박 · D-1 리마인드</span> : null}
+                    </div>
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
         )}
       </Card>
 
+      {!loading && data?.waiting && data.waiting.length > 0 ? (
+        <Card>
+          <SectionTitle title="⏳ 전문가 배정 대기" right={`${data.waiting.length}곡`} />
+          <p className="mt-1 text-[0.72rem] leading-relaxed text-muted">
+            정원 {EXPERT_QUORUM}명이 아직 차지 않아 대기 중인 곡입니다. 배정 가능한 전문가가 생기면 자동으로 배정됩니다.
+          </p>
+          <div className="mt-2 flex flex-col gap-1.5">
+            {data.waiting.map((w) => (
+              <div
+                key={w.songId}
+                className="flex items-center justify-between gap-2 rounded-[9px] border border-line bg-surface2 px-2.5 py-2"
+                data-testid="expert-waiting-item"
+              >
+                <b className="truncate text-[0.8rem]">{w.title || "제목 비공개"}</b>
+                <span className="whitespace-nowrap font-mono text-[0.68rem] text-muted">
+                  전문가 {w.have}/{EXPERT_QUORUM}명 배정
+                </span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : null}
+
       {selected ? (
         <Card>
           <SectionTitle title={`✍️ 심사: ${selected.title}`} right="항목별 1~10점" />
+          {selected.dueAt ? (
+            <div className="mt-1 text-[0.72rem] font-bold" data-testid="expert-selected-due">
+              <span className={isDueExpired(selected.dueAt, nowMs) ? "text-[#ef4444]" : Date.parse(selected.dueAt) - nowMs <= 24 * 3_600_000 ? "text-gold" : "text-muted"}>
+                ⏰ 배정 후 {EXPERT_DUE_HOURS}시간 기한 · {isDueExpired(selected.dueAt, nowMs) ? "기한 초과" : formatRemaining(selected.dueAt, nowMs)}
+              </span>
+              {selected.remindedAt ? <span className="ml-2 text-gold">🔔 마감 임박 · D-1 리마인드</span> : null}
+            </div>
+          ) : null}
           {selected.audioUrl ? (
             <audio
               key={selected.songId}

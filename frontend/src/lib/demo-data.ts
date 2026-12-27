@@ -194,9 +194,12 @@ const expertQueueItem = (base: {
 }) =>
   ({ ...base, minListenSeconds: calcExpertMinListenSeconds(base.durationSec), listenRule: expertListenRuleLabel(base.durationSec) });
 
+// 체험용 배정 — 실제 서비스와 같이 72시간 기한 중 "2일 14시간 남음" 정도로 보이게 지금 기준으로 만든다
+const demoExpertDueAt = new Date(Date.now() + (2 * 24 + 14) * 3_600_000 + 10 * 60_000).toISOString();
+
 export const DEMO_EXPERT_QUEUE = [
-  expertQueueItem({ songId: "a1000000-0000-4000-8000-000000000004", title: "새벽 두 시의 피아노", genre: "경음악·연주곡", blindScore: 88.1, topPct: 4.4, aiScore: 79, durationSec: 226, dueAt: "2026-12-18T15:00:00.000Z" }),
-  expertQueueItem({ songId: "a1000000-0000-4000-8000-000000000007", title: "보통의 하루", genre: "발라드", blindScore: 81.6, topPct: 11.3, aiScore: 78, durationSec: 220, dueAt: "2026-12-18T15:00:00.000Z" }),
+  expertQueueItem({ songId: "a1000000-0000-4000-8000-000000000004", title: "새벽 두 시의 피아노", genre: "경음악·연주곡", blindScore: 88.1, topPct: 4.4, aiScore: 79, durationSec: 226, dueAt: demoExpertDueAt }),
+  expertQueueItem({ songId: "a1000000-0000-4000-8000-000000000007", title: "보통의 하루", genre: "발라드", blindScore: 81.6, topPct: 11.3, aiScore: 78, durationSec: 220, dueAt: demoExpertDueAt }),
 ];
 
 export const DEMO_ADMIN_SUMMARY = {
