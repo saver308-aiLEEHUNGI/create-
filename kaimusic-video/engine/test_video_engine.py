@@ -79,6 +79,14 @@ class AssTests(unittest.TestCase):
         self.assertEqual(ve._yt_error(401, "youtubeSignupRequired"), "no_channel")
         self.assertEqual(ve._yt_error(400, "uploadLimitExceeded"), "upload_limit")
 
+    def test_probe_duration_limit(self):
+        # 경로 ③ 완성본: 5초 미만만 거절 · 위쪽 길이 제한 없음(500MB 이하)
+        self.assertEqual(ve.probe_duration_error(4.9), "too_short")
+        self.assertIsNone(ve.probe_duration_error(5.0))
+        self.assertIsNone(ve.probe_duration_error(360.0))
+        self.assertIsNone(ve.probe_duration_error(901.0))
+        self.assertIsNone(ve.probe_duration_error(3601.0))
+
 
 class RenderTests(unittest.TestCase):
     """짧은 30초 실곡(사인파)으로 ffmpeg 체인 전체를 실제로 돌린다."""

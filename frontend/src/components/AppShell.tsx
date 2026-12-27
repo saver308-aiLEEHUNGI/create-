@@ -11,6 +11,7 @@ const NAV_STACK_KEY = "kaim_nav_stack_v1";
 /** 상단 뒤로가기 바 오른쪽에 표시할 현재 화면 이름 */
 const PAGE_LABELS: { prefix: string; label: string }[] = [
   { prefix: "/studio", label: "🎛️ AI 믹싱·마스터링 스튜디오" },
+  { prefix: "/video", label: "🎬 숏폼에서 롱폼까지" },
   { prefix: "/chart", label: "📊 공정차트" },
   { prefix: "/room", label: "👤 내 방" },
   { prefix: "/blind", label: "🎧 블라인드 평가단" },

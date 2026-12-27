@@ -431,6 +431,16 @@ def ffprobe_file(path: str) -> dict:
 
 
 # ------------------------------------------------------- 경로 ③ 완성본 검증 --------
+COMPLETE_MIN_SEC = 5.0   # 경로 ③ 완성본 최소 길이 — 이보다 짧으면 영상 확인 불가로 거절
+
+
+def probe_duration_error(duration: float):
+    """경로 ③ 완성본 길이 검사 — 5초 미만만 거절한다. 위쪽 길이 제한은 없다(500MB 이하 · 2026-12-27)."""
+    if float(duration) < COMPLETE_MIN_SEC:
+        return "too_short"
+    return None
+
+
 def probe_upload(src_url: str, workdir: str, thumb_url: str = None, log=print) -> dict:
     """이미 완성된 본인 영상(MP4 등)을 받아 메타·해상도·길이·오디오를 가볍게 검증한다(렌더 0원)."""
     path = os.path.join(workdir, "source.bin")
@@ -449,11 +459,9 @@ def probe_upload(src_url: str, workdir: str, thumb_url: str = None, log=print) -
     if not info["has_audio"]:
         out["error"] = "no_audio"
         return out
-    if info["duration"] < 5:
-        out["error"] = "too_short"
-        return out
-    if info["duration"] > 900:
-        out["error"] = "too_long"
+    err = probe_duration_error(info["duration"])
+    if err:
+        out["error"] = err
         return out
     if info["width"] < 240 or info["height"] < 180:
         out["error"] = "bad_video"

@@ -340,7 +340,9 @@ python -m pytest tests -q        # 레퍼런스 매칭 품질·피치 엔진 분
 
 ## 11. 완곡 가사 영상 · 본인 유튜브 채널 자동 업로드 (2026-12-27 · Phase 1+2)
 
-3~5분 완곡 가사 영상(16:9 1920×1080 30fps MP4 · 한영 2줄 병행 자막) + 회원 본인 YouTube 채널 자동 업로드.
+3~6분(180~360초) 완곡 가사 영상(16:9 1920×1080 30fps MP4 · 한영 2줄 병행 자막) + 회원 본인 YouTube 채널 자동 업로드.
+- 2026-12-27 상향: ①자동 생성·②내 배경영상의 길이 상한을 300초(5분) → **360초(6분)** 로 늘림(`frontend/src/lib/video/video-limits.ts` · `/api/video`). ③완성본 MP4는 길이 제한 없음(500MB 이하 · 5초 미만만 제외).
+- `/video` — 「숏폼에서 롱폼까지」 허브(`VideoHubView.tsx`): 1단계 길이·용도 선택(세로 9:16 숏폼 15초~곡 전체 / 가로 16:9 롱폼 완곡 3~6분) → 2단계 제작 방법 3가지 → 3단계 저장·업로드 → 길이·파일·가사 한도표. 홈 맨 위 바로가기 3번 칸이 `/video` 로 이동.
 
 | 계층 | 구성 |
 |---|---|
@@ -354,7 +356,7 @@ python -m pytest tests -q        # 레퍼런스 매칭 품질·피치 엔진 분
 - 유튜브 OAuth 최소 스코프: `https://www.googleapis.com/auth/youtube.upload` (읽기·삭제·댓글 권한 없음).
 - Google OAuth 환경변수가 없으면 연결 버튼 대신 **‘설정 필요(미연결)’** 안내와 필요한 값·승인된 리디렉션 URI 를 보여 준다(가짜 토큰·거짓 성공 없음).
 - 한도: 무료 월 1곡(워터마크 · 유튜브 업로드 불가) / 일반 5 · 실버 10 · 골드 15(워터마크 없음 · 유튜브 가능) · 관리자 무제한 · 오픈 베타에서도 관리자 외 일 3곡·동시 1곡 · 실패/30분 초과 시 횟수 반환 · 같은 사양 24시간 캐시(차감 없음) · 유튜브 전역 소프트 캡 일 80곡(회원당 일 3곡·1분 1회).
-- 검증: `kaimusic-video/engine/test_video_engine.py`(ffmpeg 실렌더 포함), `frontend/tests/video-lyrics.test.mjs` (`node --test`), `tsc --noEmit`, `npm run build`.
+- 검증: `kaimusic-video/engine/test_video_engine.py`(ffmpeg 실렌더 포함), `frontend/tests/video-lyrics.test.mjs`·`frontend/tests/video-limits.test.mjs` (`node --test`), `tsc --noEmit`, `npm run build`.
 
 ---
 

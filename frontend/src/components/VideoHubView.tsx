@@ -1,0 +1,259 @@
+/**
+ * 🎬 /video — 「숏폼에서 롱폼까지」 허브 (만드는 법 3단계 + 실제 코드 기준 길이·용량 한도표).
+ * · 1단계: 길이·용도 선택 — 세로 9:16 숏폼(외부 shortform-mv-maker) / 가로 16:9 롱폼 완곡(/room?video=1)
+ * · 2단계: 롱폼 제작 방법 3가지(① 자동 생성 · ② 내 배경영상 + 음원·가사 · ③ 완성본 MP4 그대로)
+ * · 3단계: 저장(MP4 내 파일 다운로드) · 유튜브 업로드(설정 준비 중 정직 안내)
+ * 시간 한도는 서버(/api/video → lib/video/video-limits.ts)와 같은 상수를 쓴다.
+ */
+import Link from "next/link";
+import { SHORTFORM_MV_URL } from "@/lib/linked-apps";
+import {
+  VIDEO_AUTO_MIN_SEC,
+  VIDEO_AUTO_MAX_SEC,
+  VIDEO_COMPLETE_MIN_SEC,
+} from "@/lib/video/video-limits";
+
+const LIMIT_ROWS: { key: string; label: string; value: string; note: string }[] = [
+  {
+    key: "shortform_free",
+    label: "세로 숏폼 (무료)",
+    value: "15초 (720p)",
+    note: "9:16 · 720×1280 · 워터마크 표시",
+  },
+  {
+    key: "shortform_pass",
+    label: "세로 숏폼 (패스 체험)",
+    value: "30초 · 60초 · 곡 전체 (1080p)",
+    note: "9:16 · 1080p HD · 워터마크 제거",
+  },
+  {
+    key: "longform_render",
+    label: "가로 완곡 ①② (서버 렌더)",
+    value: `3분 ~ 최대 6분 (${VIDEO_AUTO_MIN_SEC}~${VIDEO_AUTO_MAX_SEC}초)`,
+    note: "16:9 · 1920×1080 30fps MP4 · 한·영 2줄 자막",
+  },
+  {
+    key: "complete",
+    label: "가로 완성본 ③ (그대로 올리기)",
+    value: "500MB 이하 (길이 제한 없음)",
+    note: `5초 미만 파일만 제외 · 렌더 없이 가볍게 검증(오디오·해상도)`,
+  },
+  {
+    key: "cover",
+    label: "커버 이미지",
+    value: "15MB 이하",
+    note: "JPG · PNG · WEBP",
+  },
+  {
+    key: "lyrics",
+    label: "가사",
+    value: "최대 120줄 · 한 줄 160자 · 전체 9,000자",
+    note: "한국어 + 영어 병행(선택) 2줄 자막",
+  },
+  {
+    key: "song_upload",
+    label: "곡 업로드 (내 방)",
+    value: "보컬 6분 · 경음악 10분 (150MB 이하)",
+    note: "무손실 WAV(16/24-bit · 44.1/48kHz)",
+  },
+];
+
+export function VideoHubView() {
+  return (
+    <div className="flex min-w-0 flex-col gap-3 sm:gap-4" data-video-hub>
+      {/* ───────── 상단 타이틀 + 시간 한도 공지 ───────── */}
+      <section className="svc-cats" aria-labelledby="video-hub-title" data-video-hub-hero>
+        <div className="svc-cats-head">
+          <div className="min-w-0">
+            <span className="svc-cats-badge">🎬 영상 만들기 · 만드는 법</span>
+            <h1
+              id="video-hub-title"
+              className="mt-1.5 text-[1.5rem] font-black leading-tight tracking-tight sm:text-[1.9rem]"
+            >
+              🎬 숏폼에서 롱폼까지
+            </h1>
+            <p className="mt-1 text-[0.8rem] leading-relaxed text-muted [word-break:keep-all]">
+              15초 세로 숏폼부터 3~6분 완곡 가로 가사 영상(16:9 1080p MP4)까지 — 길이와 용도에 맞게 고르세요.
+            </p>
+          </div>
+        </div>
+
+        <div
+          role="note"
+          data-video-time-notice
+          className="mt-3 rounded-[14px] border px-3 py-2.5"
+          style={{ borderColor: "var(--gold)", background: "color-mix(in srgb, var(--gold) 12%, transparent)" }}
+        >
+          <strong className="text-[0.8rem] font-extrabold">⏱ 시간 한도 한눈에</strong>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <span
+              data-limit-badge="shortform"
+              className="inline-flex max-w-full items-center rounded-full border bg-surface px-2.5 py-1 text-[0.72rem] font-extrabold [word-break:keep-all]"
+              style={{ borderColor: "var(--gold)" }}
+            >
+              세로 9:16: 15초 무료 · 30초/60초/곡 전체(패스)
+            </span>
+            <span
+              data-limit-badge="longform"
+              className="inline-flex max-w-full items-center rounded-full border bg-surface px-2.5 py-1 text-[0.72rem] font-extrabold text-primary [word-break:keep-all]"
+              style={{ borderColor: "var(--primary)" }}
+            >
+              가로 16:9 완곡 ①②: {VIDEO_AUTO_MIN_SEC / 60}~{VIDEO_AUTO_MAX_SEC / 60}분({VIDEO_AUTO_MIN_SEC}~{VIDEO_AUTO_MAX_SEC}초)
+            </span>
+            <span
+              data-limit-badge="complete"
+              className="inline-flex max-w-full items-center rounded-full border bg-surface px-2.5 py-1 text-[0.72rem] font-extrabold [word-break:keep-all]"
+              style={{ borderColor: "var(--gold)" }}
+            >
+              완성본 ③: 길이 제한 없음(500MB 이하)
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* ───────── 1단계: 길이·용도 선택 (카드 2장) ───────── */}
+      <section aria-labelledby="video-step1-title" data-video-step="1">
+        <div className="mb-1.5 flex flex-wrap items-center gap-2 px-0.5">
+          <span className="svc-cats-badge">1단계</span>
+          <h2 id="video-step1-title" className="text-[1rem] font-black tracking-tight">
+            길이 · 용도 선택
+          </h2>
+        </div>
+        <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+          {/* 카드 A — 세로 숏폼 ~ 완곡 */}
+          <article className="card flex min-w-0 flex-col gap-2" data-video-choice="shortform">
+            <h3 className="text-[1rem] font-black leading-snug [word-break:keep-all]">📱 세로 9:16 숏폼 ~ 완곡</h3>
+            <p className="text-[0.84rem] font-extrabold leading-snug text-primary [word-break:keep-all]" data-choice-limit="shortform">
+              무료 15초 (720p) · 패스 체험 30초 · 60초 · 곡 전체 (1080p)
+            </p>
+            <ul className="flex flex-col gap-1 pl-4 text-[0.76rem] leading-relaxed text-muted [word-break:keep-all]" style={{ listStyle: "disc" }}>
+              <li>폰·PC 브라우저에서 실시간 녹화 — 앱 설치 없이 바로</li>
+              <li>긴 완곡은 화면을 켜 두고 PC에서 만드는 것을 권장</li>
+              <li>무료는 15초 · 720×1280 · 워터마크 / 패스 체험은 1080p · 워터마크 제거</li>
+            </ul>
+            <div className="mt-auto pt-1">
+              <a
+                href={SHORTFORM_MV_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn w-full sm:w-auto"
+                data-video-cta="shortform"
+              >
+                숏폼 MV 생성기 열기 ↗
+              </a>
+            </div>
+          </article>
+
+          {/* 카드 B — 가로 16:9 롱폼 완곡 */}
+          <article className="card flex min-w-0 flex-col gap-2" data-video-choice="longform">
+            <h3 className="text-[1rem] font-black leading-snug [word-break:keep-all]">🎞 가로 16:9 롱폼 완곡 (3~6분 · 1080p MP4)</h3>
+            <p className="text-[0.84rem] font-extrabold leading-snug text-primary [word-break:keep-all]" data-choice-limit="longform">
+              서버 렌더 3~6분({VIDEO_AUTO_MIN_SEC}~{VIDEO_AUTO_MAX_SEC}초) · 완성본 ③은 길이 제한 없음(500MB 이하)
+            </p>
+            <ul className="flex flex-col gap-1 pl-4 text-[0.76rem] leading-relaxed text-muted [word-break:keep-all]" style={{ listStyle: "disc" }}>
+              <li>서버 렌더링 · 한·영 2줄 가사 · 16:9 1920×1080 30fps</li>
+              <li>본인 유튜브 채널 업로드(준비 중 — 현재는 MP4 저장까지)</li>
+              <li>내 방에 올린 곡(보컬 6분 이하)으로 만듭니다 · 비로그인 시 로그인 안내</li>
+            </ul>
+            <div className="mt-auto pt-1">
+              <Link href="/room?video=1" className="btn w-full sm:w-auto" data-video-cta="longform">
+                내 방에서 완곡 만들기
+              </Link>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      {/* ───────── 2단계: 롱폼 제작 방법 3가지 ───────── */}
+      <section aria-labelledby="video-step2-title" data-video-step="2">
+        <div className="mb-1.5 flex flex-wrap items-center gap-2 px-0.5">
+          <span className="svc-cats-badge">2단계</span>
+          <h2 id="video-step2-title" className="text-[1rem] font-black tracking-tight">
+            롱폼 제작 방법 3가지
+          </h2>
+        </div>
+        <div className="grid min-w-0 gap-2 sm:grid-cols-3">
+          <div className="step-box min-w-0" data-video-method="auto">
+            <b className="text-[0.84rem]">A. 앱에서 자동 생성</b>
+            <p className="mt-1 text-[0.76rem] leading-relaxed text-muted [word-break:keep-all]">
+              마스터링 음원(WAV) + 커버/그라데이션 배경 + 한·영 2줄 자막을 서버가 한 번에 만듭니다. 곡 길이{' '}
+              <b className="text-ink">3~6분({VIDEO_AUTO_MIN_SEC}~{VIDEO_AUTO_MAX_SEC}초)</b>.
+            </p>
+          </div>
+          <div className="step-box min-w-0" data-video-method="bg_video">
+            <b className="text-[0.84rem]">B. 내 배경영상 + 음원·가사</b>
+            <p className="mt-1 text-[0.76rem] leading-relaxed text-muted [word-break:keep-all]">
+              본인 영상(<b className="text-ink">500MB 이하</b>)에 우리 음원·자막을 합성합니다. 배경이 짧으면 반복, 길면 잘라 곡 길이에
+              맞춥니다. 곡 길이 <b className="text-ink">3~6분({VIDEO_AUTO_MIN_SEC}~{VIDEO_AUTO_MAX_SEC}초)</b>.
+            </p>
+          </div>
+          <div className="step-box min-w-0" data-video-method="complete">
+            <b className="text-[0.84rem]">C. 완성본 MP4 그대로</b>
+            <p className="mt-1 text-[0.76rem] leading-relaxed text-muted [word-break:keep-all]">
+              이미 만든 영상(<b className="text-ink">500MB 이하 · 길이 제한 없음</b>)을 가볍게 검증(오디오·해상도)한 뒤
+              업로드합니다. 렌더가 없어 가장 빠릅니다.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* ───────── 3단계: 저장 · 업로드 ───────── */}
+      <section aria-labelledby="video-step3-title" data-video-step="3">
+        <div className="mb-1.5 flex flex-wrap items-center gap-2 px-0.5">
+          <span className="svc-cats-badge">3단계</span>
+          <h2 id="video-step3-title" className="text-[1rem] font-black tracking-tight">
+            저장 · 업로드
+          </h2>
+        </div>
+        <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+          <div className="step-box min-w-0" data-video-save="mp4">
+            <b className="text-[0.84rem]">💾 MP4 파일로 직접 저장</b>
+            <p className="mt-1 text-[0.76rem] leading-relaxed text-muted [word-break:keep-all]">
+              완성된 영상은 <b className="text-ink">내 파일</b>로 바로 내려받습니다. 완성 영상은 30일 뒤 자동 삭제되니 마음에 들면 먼저
+              저장해 두세요.
+            </p>
+          </div>
+          <div className="step-box min-w-0" data-video-save="youtube">
+            <b className="text-[0.84rem]">📺 본인 유튜브 채널 업로드 (준비 중)</b>
+            <p className="mt-1 text-[0.76rem] leading-relaxed text-muted [word-break:keep-all]">
+              기본 <b className="text-ink">비공개</b> · AI 음악 고지(containsSyntheticMedia) 포함 · 내 유튜브 채널에만 올라갑니다.
+            </p>
+            <p className="mt-1 text-[0.74rem] font-bold leading-relaxed text-gold [word-break:keep-all]">
+              준비 중 — 현재는 MP4 저장까지 바로 사용 가능 (Google OAuth 키 설정 전)
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* ───────── 길이 · 파일 · 가사 한도 표 ───────── */}
+      <section id="limits" aria-labelledby="video-limits-title" data-video-limits>
+        <div className="card">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <h2 id="video-limits-title" className="text-[0.95rem] font-black tracking-tight">
+              ⏱ 길이 · 파일 · 가사 한도
+            </h2>
+            <span className="text-[0.68rem] font-semibold text-muted">실제 코드 기준 수치</span>
+          </div>
+          <ul className="mt-2 flex flex-col divide-y divide-line" data-video-limit-rows>
+            {LIMIT_ROWS.map((r) => (
+              <li key={r.key} className="flex min-w-0 flex-col gap-0.5 py-2" data-limit-key={r.key}>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <span className="text-[0.76rem] font-bold text-ink [word-break:keep-all]">{r.label}</span>
+                  <span className="text-[0.78rem] font-extrabold text-primary [word-break:keep-all]" data-limit-value>
+                    {r.value}
+                  </span>
+                </div>
+                <span className="text-[0.68rem] leading-snug text-muted [word-break:keep-all]">{r.note}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-[0.68rem] leading-relaxed text-muted [word-break:keep-all]">
+            ※ 길이는 서버(/api/video)가 실제로 검사합니다 — 가로 완곡 ①②는 {VIDEO_AUTO_MIN_SEC}초 미만이면 거절(too_short),{' '}
+            {VIDEO_AUTO_MAX_SEC}초를 넘으면 거절(too_long)하고, 완성본 ③은 길이 검사를 하지 않습니다({VIDEO_COMPLETE_MIN_SEC}초
+            미만 파일만 제외).
+          </p>
+        </div>
+      </section>
+    </div>
+  );
+}

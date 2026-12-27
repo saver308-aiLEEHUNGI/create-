@@ -8,6 +8,8 @@
  * 완성된 영상은 MP4 다운로드(강제 attachment) 또는 본인 유튜브 채널 자동 업로드(기본 비공개).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { SHORTFORM_MV_URL } from "@/lib/linked-apps";
 import {
   GRADIENT_LABEL,
   PRIVACY_LABEL,
@@ -31,8 +33,9 @@ import {
 } from "@/lib/video/video-lyrics";
 
 export const VIDEO_NOTICE = {
-  title: "3~5분 완곡 가사 영상 · 16:9 1920×1080 30fps MP4 · 한·영 2줄 자막",
+  title: "3~6분 완곡 가사 영상(180~360초) · 16:9 1920×1080 30fps MP4 · 한·영 2줄 자막",
   lines: [
+    "⏱ 시간 한도: 곡 길이 3분(180초) ~ 6분(360초)만 서버가 완곡 영상으로 만들어 줍니다(경로 ①·②). 완성본 MP4를 그대로 올리는 경로 ③은 길이 제한 없음 · 500MB 이하입니다(5초 미만 파일만 제외). 커버 이미지는 15MB 이하, 가사는 최대 120줄 · 한 줄 160자 · 전체 9,000자까지입니다.",
     "경로 ① 자동 생성(그라데이션·커버 배경) ② 내 배경 영상(최대 500MB)에 음원·가사를 입히기 ③ 완성본 MP4(최대 500MB) 그대로 — ②③은 짧으면 반복·길면 잘라 곡 길이에 맞추거나(②), 렌더 없이 가볍게 검증만 합니다(③).",
     "무료는 한 달 1곡(워터마크·유튜브 업로드 불가) · 일반(월 5곡) · 실버(월 10곡) · 골드(월 15곡). 오픈 베타에서도 하루 3곡·동시 1곡까지만 만들 수 있습니다(관리자 제외).",
     "실패하거나 30분이 넘으면 횟수는 돌려받습니다. 같은 곡을 같은 설정으로 다시 만들면 24시간 안에는 횟수 차감 없이 기존 결과를 다시 씁니다. 완성 영상은 30일 뒤 자동 삭제됩니다.",
@@ -54,8 +57,9 @@ const ERR: Record<string, string> = {
   need_consent: "아래 확인란에 체크해 주세요.",
   already_running: "지금 만들고 있는 완곡 영상이 있습니다. 끝난 뒤 다시 눌러 주세요.",
   not_found: "내가 올린 곡만 완곡 영상으로 만들 수 있습니다.",
-  too_short: "3분 이상 곡만 완곡 영상으로 만들 수 있습니다. 짧은 홍보 영상은 숏폼 MV 메이커를 이용해 주세요.",
-  too_long: "5분 이하 곡, 가사 한 줄 160자 이하만 가능합니다.",
+  too_short: "3분(180초) 이상 곡만 완곡 영상으로 만들 수 있습니다. 짧은 홍보 영상은 숏폼 MV 메이커를 이용해 주세요.",
+  too_long: "6분(360초) 이하 곡, 가사 한 줄 160자(전체 9,000자) 이하만 가능합니다.",
+  complete_too_short: "완성본 영상은 5초 이상이어야 합니다. 5초 이상 MP4 파일을 올려 주세요.",
   too_many_lines: "가사 줄이 너무 많습니다(줄당 최소 2초 · 최대 120줄).",
   bad_lyrics: "가사 시간이 올바르지 않습니다. 줄별 시작 시간을 순서대로(0초 ~ 곡 길이) 맞춰 주세요.",
   bad_source: "배경/완성본 영상을 다시 올려 주세요(업로드 주소가 만료되었을 수 있습니다).",
@@ -99,11 +103,13 @@ const YT_ERR: Record<string, string> = {
   server: "유튜브 업로드 서버에 문제가 생겼습니다. 잠시 뒤 다시 시도해 주세요.",
 };
 
-function errMsg(code: string | null | undefined, quota: VideoQuota | null): string {
+function errMsg(code: string | null | undefined, quota: VideoQuota | null, path?: "auto" | "bg_video" | "complete"): string {
   if (code === "no_quota") {
     return `이번 달 ${quota?.label ?? ""} 완곡 영상 ${quota?.limit ?? 1}곡을 모두 사용했습니다. 다음 달 1일에 다시 채워집니다.`;
   }
   if (code === "too_many") return "하루에 만들 수 있는 횟수(3곡)를 넘었습니다. 내일 다시 시도해 주세요.";
+  // 경로 ③(완성본)은 길이 제한 없음 — 5초 미만만 거절하므로 ①②의 3~6분 안내와 구분한다
+  if (code === "too_short" && path === "complete") return ERR.complete_too_short;
   return ERR[code ?? ""] ?? "잠시 문제가 생겼습니다. 횟수는 차감되지 않았습니다.";
 }
 
@@ -294,7 +300,7 @@ export default function VideoPanel({
         { method: "POST", body: JSON.stringify({ kind, filename: file.name, size: file.size }) },
       );
       if (!r.ok || !r.data?.url || !r.data.key || !r.data.token) {
-        setUpErr(errMsg(r.data?.code ?? "server", quota));
+        setUpErr(errMsg(r.data?.code ?? "server", quota, kind === "cover" ? undefined : kind));
         return;
       }
       await putFileToSignedUrl(r.data.url, file, r.data.contentType || file.type || "application/octet-stream", setUpPct);
@@ -364,7 +370,7 @@ export default function VideoPanel({
             : "🎬 완곡 영상을 만들기 시작했습니다. 보통 1~3분 걸립니다. 창을 닫아도 서버에서 계속 만듭니다.",
       );
     } else {
-      setErr(errMsg(r.data?.code, quota));
+      setErr(errMsg(r.data?.code, quota, path));
     }
     await load();
     setBusy(false);
@@ -436,7 +442,7 @@ export default function VideoPanel({
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-line bg-surface2 px-2.5 py-2" data-video-entry>
         <span className="text-[0.78rem] font-extrabold">
           🎬 완곡 영상 / 유튜브{" "}
-          <span className="text-[0.66rem] font-semibold text-muted">3~5분 · 1920×1080 · 한·영 2줄 자막 · 무료 월 {quota?.limit ?? 1}곡</span>
+          <span className="text-[0.66rem] font-semibold text-muted">3~6분(180~360초) · 1920×1080 · 한·영 2줄 자막 · 무료 월 {quota?.limit ?? 1}곡</span>
           {jobs.some((j) => j.status === "done") ? <span className="ml-1 text-[0.66rem] font-bold text-primary">· 만든 영상 있음</span> : null}
         </span>
         <button type="button" className="btn-sub shrink-0 px-2.5 py-1 text-[0.74rem]" onClick={() => setOpen(true)} data-video-open>
@@ -452,11 +458,25 @@ export default function VideoPanel({
 
   return (
     <section className="mt-2 grid min-w-0 gap-2 rounded-[12px] border border-line bg-surface2 p-2.5" data-video-panel data-video-auto={autoOpen ? "1" : undefined}>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
         <h3 className="text-[0.86rem] font-extrabold">🎬 완곡 가사 영상 / 유튜브</h3>
-        <button type="button" className="btn-sub px-2.5 py-1 text-[0.72rem]" onClick={() => setOpen(false)}>
-          접기
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Link href="/video" className="btn-sub px-2.5 py-1 text-[0.7rem]" data-video-hub-link>
+            📖 만드는 법
+          </Link>
+          <a
+            href={SHORTFORM_MV_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-sub px-2.5 py-1 text-[0.7rem]"
+            data-video-shortform-link
+          >
+            15초 숏폼으로 만들기 ↗
+          </a>
+          <button type="button" className="btn-sub px-2.5 py-1 text-[0.72rem]" onClick={() => setOpen(false)}>
+            접기
+          </button>
+        </div>
       </div>
 
       <aside
@@ -809,7 +829,7 @@ export default function VideoPanel({
                 <span className="rounded-full border border-line px-1.5 py-0.5 text-[0.64rem] font-bold text-muted">{VIDEO_PATH_LABEL[j.path] ?? j.path}</span>
                 <span className="text-[0.68rem] text-muted">{fmtDate(j.created_at)}</span>
                 {j.status === "queued" ? <span className="font-bold text-primary">만드는 중…</span> : null}
-                {j.status === "failed" ? <span className="font-bold text-danger">{errMsg(j.error_code, quota)}</span> : null}
+                {j.status === "failed" ? <span className="font-bold text-danger">{errMsg(j.error_code, quota, j.path)}</span> : null}
                 {j.status === "done" ? (
                   <span className="font-bold text-good">
                     완성{j.result?.width ? ` · ${j.result.width}×${j.result.height}` : ""}

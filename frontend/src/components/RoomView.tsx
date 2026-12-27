@@ -506,7 +506,7 @@ export function RoomView() {
   const [message, setMessage] = useState<string | null>(null);
   /* 🎼 홈 '무료 악보 생성' 딥링크(/room?score=1 또는 #score) — 첫 곡의 악보 패널을 바로 연다 */
   const [scoreDeep, setScoreDeep] = useState(false);
-  /* 🎬 완곡 가사 영상·유튜브 딥링크(/room?video=1&songId=… 또는 #video) — 해당 곡(없으면 최근 3~5분 곡)의 패널을 연다 */
+  /* 🎬 완곡 가사 영상·유튜브 딥링크(/room?video=1&songId=… 또는 #video) — 해당 곡(없으면 최근 3~6분 곡)의 패널을 연다 */
   const [videoDeep, setVideoDeep] = useState(false);
   const [videoSongParam, setVideoSongParam] = useState<string | null>(null);
 
@@ -595,7 +595,7 @@ export function RoomView() {
     return (ok ?? data.songs[0])?.song.id ?? null;
   })();
 
-  /* 완곡 영상: songId 파라미터가 있으면 그 곡, 없으면 3~5분 곡 중 가장 최근 곡, 없으면 첫 곡 */
+  /* 완곡 영상: songId 파라미터가 있으면 그 곡, 없으면 3~6분(180~360초) 곡 중 가장 최근 곡, 없으면 첫 곡 */
   const videoSongId = (() => {
     if (!videoDeep || !data || data.demo) return null;
     if (videoSongParam) {
@@ -603,7 +603,7 @@ export function RoomView() {
       if (hit) return hit.song.id;
     }
     const ok = data.songs.find(
-      ({ song }) => song.status !== "draft" && song.durationSec !== null && song.durationSec >= 180 && song.durationSec <= 300,
+      ({ song }) => song.status !== "draft" && song.durationSec !== null && song.durationSec >= 180 && song.durationSec <= 360,
     );
     return (ok ?? data.songs[0])?.song.id ?? null;
   })();
@@ -844,6 +844,8 @@ export function RoomView() {
             style={{ borderColor: "var(--gold)", background: "color-mix(in srgb, var(--gold) 12%, transparent)" }}
           >
             🎬 완곡 가사 영상·유튜브로 들어오셨어요. 로그인하면 바로 완곡 영상 칸이 열립니다.
+            <br />
+            ⏱ 시간 한도: 곡 길이 <b>3~6분(180~360초)</b>이면 자동 생성·내 배경영상(①②)으로 만들 수 있고, 완성본 MP4(③)는 길이 제한 없음(500MB 이하)입니다.
           </p>
         ) : null}
         <p className="mt-2 text-[0.82rem] leading-relaxed text-muted">
@@ -872,7 +874,7 @@ export function RoomView() {
       {videoDeep && data && !data.demo && data.songs.length === 0 && !open ? (
         <Card>
           <p role="status" className="text-[0.86rem] font-bold leading-relaxed" data-video-need-song>
-            🎬 완곡 가사 영상은 내 방에 올린 곡(3~5분)으로 만들어요. 먼저 완성 WAV를 올려 주세요.
+            🎬 완곡 가사 영상은 내 방에 올린 곡(3~6분 · 180~360초)으로 만들어요. 먼저 완성 WAV를 올려 주세요. (완성본 MP4는 길이 제한 없음 · 500MB 이하)
           </p>
           <button type="button" className="btn mt-2 w-full sm:w-auto" onClick={openForm}>
             📤 완성곡 업로드

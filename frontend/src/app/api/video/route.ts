@@ -1,5 +1,5 @@
 /**
- * /api/video — 완곡 가사 영상 (3~5분 · 16:9 1920×1080 · 한·영 2줄 자막)
+ * /api/video — 완곡 가사 영상 (3~6분 · 180~360초 · 16:9 1920×1080 · 한·영 2줄 자막)
  *   GET  : 남은 횟수(quota) + 내 최근 완곡 영상 작업 20건(다운로드 링크 포함) + 유튜브 연결 상태
  *          ?song=곡ID 를 주면 그 곡의 작업만
  *   POST : 새 완곡 영상 작업 접수 — 경로 ① 자동 생성 · ② 본인 배경영상+음원·가사 · ③ 완성본 MP4 그대로
@@ -27,6 +27,7 @@ import {
   verifyUploadToken,
 } from "@/lib/video/video-server";
 import { buildLyricSchedule, extOf, type LyricLine, type SyncMode } from "@/lib/video/video-lyrics";
+import { validateVideoDuration } from "@/lib/video/video-limits";
 import { quotaDayStartIso, youtubeConfig } from "@/lib/video/youtube-server";
 
 export const runtime = "nodejs";
@@ -212,10 +213,11 @@ export async function POST(req: Request) {
 
   const path: "auto" | "bg_video" | "complete" = b.path === "bg_video" || b.path === "complete" ? b.path : "auto";
   const duration = Number(song.duration_sec ?? 0);
+  // ①·②는 3~6분(180~360초) 곡만 접수 — 180초 미만은 숏폼 MV 메이커 안내, 360초 초과는 거절
+  // ③ 완성본(complete)은 길이 제한 없음(500MB 이하) — 길이 검사를 하지 않는다
   if (path !== "complete") {
-    // 3~5분 완곡만 접수 — 3분 미만은 숏폼 MV 메이커 안내, 5분 초과는 거절
-    if (!(duration >= 180)) return NextResponse.json({ code: "too_short" }, { status: 422 });
-    if (duration > 300) return NextResponse.json({ code: "too_long" }, { status: 422 });
+    const durCheck = validateVideoDuration(path, duration);
+    if (!durCheck.ok) return NextResponse.json({ code: durCheck.code }, { status: 422 });
   }
 
   const syncMode = b.syncMode === "lrc" || b.syncMode === "manual" || b.syncMode === "even" ? (b.syncMode as SyncMode) : null;

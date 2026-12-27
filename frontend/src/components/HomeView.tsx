@@ -11,7 +11,6 @@ import {
   isFreeBetaActive,
   positionCards,
 } from "@/lib/plans";
-import { SHORTFORM_MV_URL } from "@/lib/linked-apps";
 
 /**
  * 🧭 홈 전면 서비스 카테고리 — 카드 하나가 기능 하나.
@@ -29,7 +28,7 @@ const SERVICE_CATEGORIES: {
 }[] = [
   { id: "mix", emoji: "🎚️", title: "무료 믹싱·마스터링", short: "믹싱·마스터링", href: "/studio" },
   { id: "lyrics", emoji: "✍️", title: "무료 가사·프롬프트", short: "가사·프롬프트", href: "/studio?sph=1" },
-  { id: "mv", emoji: "🎬", title: "무료 숏폼영상 만들기", short: "숏폼영상 만들기", href: SHORTFORM_MV_URL, external: true },
+  { id: "mv", emoji: "🎬", title: "숏폼에서 롱폼까지", short: "숏폼에서 롱폼까지", href: "/video" },
   { id: "score", emoji: "🎼", title: "무료 악보 만들기", short: "악보 만들기", href: "/room?score=1" },
   { id: "chart", emoji: "📊", title: "공정차트", short: "공정차트", href: "/chart" },
   { id: "blind", emoji: "🎧", title: "블라인드 심사", short: "블라인드", href: "/blind" },
@@ -60,7 +59,7 @@ const FLOW_STEPS: FlowStep[] = [
 const GUIDE = [
   {
     title: "① 어떤 파일을 올릴 수 있나요?",
-    body: "무손실 WAV(16/24-bit, 44.1/48kHz)만 접수합니다. MP3·M4A·영상 파일은 받지 않으며, MP3·FLAC는 무손실 WAV로 변환해 올려 주세요. 영상은 유튜브 링크로만 등록합니다. 보컬곡 6분·경음악 10분, 150MB 이하입니다.",
+    body: "무손실 WAV(16/24-bit, 44.1/48kHz)만 접수합니다. MP3·M4A·영상 파일은 받지 않으며, MP3·FLAC는 무손실 WAV로 변환해 올려 주세요. 보컬곡 6분·경음악 10분, 150MB 이하입니다. 영상은 「숏폼에서 롱폼까지」(/video) 또는 내 방에서 만들고, 유튜브 링크도 등록할 수 있습니다 — 세로 숏폼 15초(무료)·30초·60초·곡 전체(패스), 가로 완곡 가사 영상 ①② 3~6분(180~360초), 완성본 ③ 길이 제한 없음(500MB 이하).",
   },
   {
     title: "② AI가 내 곡을 학습에 쓰나요?",
