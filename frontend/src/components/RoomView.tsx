@@ -847,6 +847,8 @@ export function RoomView() {
             🎬 완곡 가사 영상·유튜브로 들어오셨어요. 로그인하면 바로 완곡 영상 칸이 열립니다.
             <br />
             ⏱ 시간 한도: 곡 길이 <b>3~6분(180~360초)</b>이면 자동 생성·내 배경영상(①②)으로 만들 수 있고, 완성본 MP4(③)는 길이 제한 없음(500MB 이하)입니다.
+            <br />
+            🎟 유튜브 업로드 오픈 전까지 ③ 완성본 등록은 월 횟수에서 제외됩니다(하루 3곡 한도는 그대로).
           </p>
         ) : null}
         <p className="mt-2 text-[0.82rem] leading-relaxed text-muted">
@@ -875,7 +877,7 @@ export function RoomView() {
       {videoDeep && data && !data.demo && data.songs.length === 0 && !open ? (
         <Card>
           <p role="status" className="text-[0.86rem] font-bold leading-relaxed" data-video-need-song>
-            🎬 완곡 가사 영상은 내 방에 올린 곡(3~6분 · 180~360초)으로 만들어요. 먼저 완성 WAV를 올려 주세요. (완성본 MP4를 등록할 때도 그 곡의 WAV가 먼저 필요합니다 · 영상 길이 제한 없음 · 500MB 이하)
+            🎬 완곡 가사 영상은 내 방에 올린 곡(3~6분 · 180~360초)으로 만들어요. 먼저 완성 WAV를 올려 주세요. (완성본 MP4를 등록할 때도 그 곡의 WAV가 먼저 필요합니다 · 영상 길이 제한 없음 · 500MB 이하 · 유튜브 업로드 오픈 전까지 ③은 월 횟수 제외)
           </p>
           <button type="button" className="btn mt-2 w-full sm:w-auto" onClick={openForm}>
             📤 완성곡 업로드

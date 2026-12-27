@@ -356,6 +356,7 @@ python -m pytest tests -q        # 레퍼런스 매칭 품질·피치 엔진 분
 - 유튜브 OAuth 최소 스코프: `https://www.googleapis.com/auth/youtube.upload` (읽기·삭제·댓글 권한 없음).
 - Google OAuth 환경변수가 없으면 연결 버튼 대신 **‘설정 필요(미연결)’** 안내와 필요한 값·승인된 리디렉션 URI 를 보여 준다(가짜 토큰·거짓 성공 없음).
 - 한도: 무료 월 1곡(워터마크 · 유튜브 업로드 불가) / 일반 5 · 실버 10 · 골드 15(워터마크 없음 · 유튜브 가능) · 관리자 무제한 · 오픈 베타에서도 관리자 외 일 3곡·동시 1곡 · 실패/30분 초과 시 횟수 반환 · 같은 사양 24시간 캐시(차감 없음) · 유튜브 전역 소프트 캡 일 80곡(회원당 일 3곡·1분 1회).
+- **2026-12-27 임시 정책**: 유튜브 업로드 오픈 전까지 경로 ③ 완성본 MP4 등록은 **월 제작 횟수에서 제외**(`video_reserve` 의 `v_complete_exempt` · `VIDEO_COMPLETE_MONTHLY_EXEMPT`, `supabase/migrations/20261227_03_kaimusic_video_complete_free.sql`). 하루 3곡·동시 1건·500MB 상한·MP4/해상도/오디오 검증은 그대로.
 - 검증: `kaimusic-video/engine/test_video_engine.py`(ffmpeg 실렌더 포함), `frontend/tests/video-lyrics.test.mjs`·`frontend/tests/video-limits.test.mjs` (`node --test`), `tsc --noEmit`, `npm run build`.
 
 ---

@@ -31,14 +31,18 @@ import {
   splitLyricLines,
   type SyncMode,
 } from "@/lib/video/video-lyrics";
-import { YOUTUBE_UNVERIFIED_MAX_SEC, validateVideoDuration } from "@/lib/video/video-limits";
+import { VIDEO_COMPLETE_MONTHLY_EXEMPT, VIDEO_COMPLETE_QUOTA_NOTE, YOUTUBE_UNVERIFIED_MAX_SEC, validateVideoDuration } from "@/lib/video/video-limits";
 
 export const VIDEO_NOTICE = {
   title: "3~6분 완곡 가사 영상(180~360초) · 16:9 1920×1080 30fps MP4 · 한·영 2줄 자막",
   lines: [
     "⏱ 시간 한도: 곡 길이 3분(180초) ~ 6분(360초)만 서버가 완곡 영상으로 만들어 줍니다(경로 ①·②). 완성본 MP4를 그대로 올리는 경로 ③은 길이 제한 없음 · 500MB 이하입니다(5초 미만 파일만 제외). 커버 이미지는 15MB 이하, 가사는 최대 120줄 · 한 줄 160자 · 전체 9,000자까지입니다.",
-    "경로 ① 자동 생성(그라데이션·커버 배경) ② 내 배경 영상(최대 500MB)에 음원·가사를 입히기 ③ 완성본 MP4(최대 500MB) 그대로 — ②③은 짧으면 반복·길면 잘라 곡 길이에 맞추거나(②), 렌더 없이 가볍게 검증만 합니다(③). ③도 월 횟수 1회를 씁니다.",
-    "무료는 한 달 1곡(워터마크·유튜브 업로드 불가) · 일반(월 5곡) · 실버(월 10곡) · 골드(월 15곡). 오픈 베타에서도 하루 3곡·동시 1곡까지만 만들 수 있습니다(관리자 제외).",
+    `경로 ① 자동 생성(그라데이션·커버 배경) ② 내 배경 영상(최대 500MB)에 음원·가사를 입히기 ③ 완성본 MP4(최대 500MB) 그대로 — ②③은 짧으면 반복·길면 잘라 곡 길이에 맞추거나(②), 렌더 없이 가볍게 검증만 합니다(③). ${
+      VIDEO_COMPLETE_MONTHLY_EXEMPT ? `${VIDEO_COMPLETE_QUOTA_NOTE}(하루 3곡 한도는 그대로).` : "③도 월 횟수 1회를 씁니다."
+    }`,
+    `무료는 한 달 1곡(워터마크·유튜브 업로드 불가) · 일반(월 5곡) · 실버(월 10곡) · 골드(월 15곡)${
+      VIDEO_COMPLETE_MONTHLY_EXEMPT ? " — ①②가 셉니다" : ""
+    }. 오픈 베타에서도 하루 3곡(③ 포함)·동시 1곡까지만 만들 수 있습니다(관리자 제외).`,
     "실패하거나 30분이 넘으면 횟수는 돌려받습니다. 같은 곡을 같은 설정으로 다시 만들면 24시간 안에는 횟수 차감 없이 기존 결과를 다시 씁니다. 완성 영상은 30일 뒤 자동 삭제됩니다.",
     "가사 시간 기본값 ‘균등 자동 배분’은 곡 길이를 가사 줄 수로 똑같이 나누기만 해서 노래(전주·간주·박자)와 안 맞을 수 있습니다. 정확히 맞추려면 LRC 파일을 불러오거나 ‘줄별 시간 직접 입력’을 이용해 주세요.",
     "유튜브 자동 업로드는 내 유튜브 채널에만, 기본 ‘비공개’로 올라갑니다. AI 생성 음악 고지(containsSyntheticMedia)를 함께 보냅니다.",
@@ -359,7 +363,7 @@ export default function VideoPanel({
       ...(path === "auto" && bg === "cover" && cover ? { coverKey: cover.key, coverToken: cover.token } : {}),
       consent,
     };
-    const r = await videoFetch<{ ok?: boolean; code?: string; reuse?: boolean; charged?: boolean }>("/api/video", {
+    const r = await videoFetch<{ ok?: boolean; code?: string; reuse?: boolean; charged?: boolean; monthly_counted?: boolean }>("/api/video", {
       method: "POST",
       body: JSON.stringify(body),
     });
@@ -368,7 +372,9 @@ export default function VideoPanel({
         r.data.reuse
           ? "✅ 같은 설정으로 만든 완곡 영상이 있어 횟수 차감 없이 기존 결과를 다시 씁니다."
           : path === "complete"
-            ? "✅ 완성본 검증을 시작했습니다. 보통 10~60초면 끝납니다."
+            ? `✅ 완성본 검증을 시작했습니다. ${
+                r.data.monthly_counted === false ? "월 제작 횟수는 차감되지 않습니다(하루 3곡 한도에는 포함). " : ""
+              }보통 10~60초면 끝납니다.`
             : "🎬 완곡 영상을 만들기 시작했습니다. 보통 1~3분 걸립니다. 창을 닫아도 서버에서 계속 만듭니다.",
       );
     } else {
@@ -514,6 +520,7 @@ export default function VideoPanel({
           )}
           <span className="text-[0.68rem] text-muted">
             {quota.watermark ? "무료: 워터마크 · 유튜브 업로드 불가" : "워터마크 없음 · 유튜브 업로드 가능"}
+            {VIDEO_COMPLETE_MONTHLY_EXEMPT ? " · ③ 완성본은 월 횟수 제외" : ""}
           </span>
         </div>
       ) : null}

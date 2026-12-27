@@ -4,6 +4,9 @@
  *          ?song=곡ID 를 주면 그 곡의 작업만
  *   POST : 새 완곡 영상 작업 접수 — 경로 ① 자동 생성 · ② 본인 배경영상+음원·가사 · ③ 완성본 MP4 그대로
  *          횟수 차감은 서버 RPC video_reserve 로만 한다.
+ *          [임시 정책 · 2026-12-27] 유튜브 업로드가 열리기 전까지 경로 ③ 완성본 등록은 월 제작 횟수에서 제외한다
+ *          (video_reserve 가 p_path='complete' 일 때 월 한도 검사·차감을 건너뛴다. 하루 한도·동시 1건·
+ *           500MB 상한·MP4/해상도/오디오 검사는 그대로). 스위치: VIDEO_COMPLETE_MONTHLY_EXEMPT.
  * 로그인 확인은 Authorization: Bearer(검증된 Supabase 사용자)만 믿는다.
  */
 import { createHash } from "node:crypto";
@@ -27,7 +30,7 @@ import {
   verifyUploadToken,
 } from "@/lib/video/video-server";
 import { buildLyricSchedule, extOf, type LyricLine, type SyncMode } from "@/lib/video/video-lyrics";
-import { VIDEO_AUTO_MAX_SEC, validateVideoDuration } from "@/lib/video/video-limits";
+import { VIDEO_AUTO_MAX_SEC, countsTowardMonthlyQuota, validateVideoDuration } from "@/lib/video/video-limits";
 import { quotaDayStartIso, youtubeConfig } from "@/lib/video/youtube-server";
 
 export const runtime = "nodejs";
@@ -331,6 +334,8 @@ export async function POST(req: Request) {
     return NextResponse.json(res, { status });
   }
   if (res.reuse) return NextResponse.json(res);
+  // 이 작업이 이번 달 제작 횟수에 세어지는지 — ③ 완성본은 임시로 세지 않는다(false)
+  const monthlyCounted = countsTowardMonthlyQuota(path) && Boolean(q.unlimited) === false;
   const jobId = res.job_id as string;
   const keys = videoKeys(jobId);
 
@@ -371,5 +376,5 @@ export async function POST(req: Request) {
     await db().rpc("video_finish", { p_job: jobId, p_ok: false, p_result: null, p_error: "server" });
     return NextResponse.json({ code: "server" }, { status: 502 });
   }
-  return NextResponse.json(res);
+  return NextResponse.json({ ...res, monthly_counted: monthlyCounted });
 }

@@ -13,6 +13,8 @@ import {
   VIDEO_AUTO_MIN_SEC,
   VIDEO_AUTO_MAX_SEC,
   VIDEO_COMPLETE_MIN_SEC,
+  VIDEO_COMPLETE_MONTHLY_EXEMPT,
+  VIDEO_COMPLETE_QUOTA_NOTE,
 } from "@/lib/video/video-limits";
 
 const LIMIT_ROWS: { key: string; label: string; value: string; note: string }[] = [
@@ -38,13 +40,15 @@ const LIMIT_ROWS: { key: string; label: string; value: string; note: string }[] 
     key: "complete",
     label: "가로 완성본 ③ (그대로 올리기)",
     value: "500MB 이하 (길이 제한 없음)",
-    note: `MP4·MOV · ${VIDEO_COMPLETE_MIN_SEC}초 이상 · 15분 넘는 영상은 유튜브 채널 인증 필요`,
+    note: `MP4·MOV · ${VIDEO_COMPLETE_MIN_SEC}초 이상 · 15분 넘는 영상은 유튜브 채널 인증 필요${
+      VIDEO_COMPLETE_MONTHLY_EXEMPT ? ` · ${VIDEO_COMPLETE_QUOTA_NOTE}` : " · 월 횟수 1회 사용"
+    }`,
   },
   {
     key: "monthly",
-    label: "가로 영상 만들기 횟수 (①②③ 합산)",
+    label: VIDEO_COMPLETE_MONTHLY_EXEMPT ? "가로 영상 만들기 횟수 (①② 합산 · ③은 임시 제외)" : "가로 영상 만들기 횟수 (①②③ 합산)",
     value: "무료 월 1곡 · 일반 5 · 실버 10 · 골드 15",
-    note: "하루 3곡까지 · 무료는 ①②에 워터마크 · 실패하면 횟수를 돌려받습니다",
+    note: `${VIDEO_COMPLETE_MONTHLY_EXEMPT ? `${VIDEO_COMPLETE_QUOTA_NOTE} · ` : ""}하루 3곡까지(③ 포함) · 무료는 ①②에 워터마크 · 실패하면 횟수를 돌려받습니다`,
   },
   {
     key: "cover",
@@ -199,7 +203,8 @@ export function VideoHubView() {
             <b className="text-[0.84rem]">③ 완성본 MP4 그대로</b>
             <p className="mt-1 text-[0.76rem] leading-relaxed text-muted [word-break:keep-all]">
               이미 만든 영상(<b className="text-ink">500MB 이하 · 길이 제한 없음</b>)을 확인(소리·해상도)한 뒤 내 곡에
-              등록합니다. 새로 만들지 않아 가장 빠르며, 횟수는 1회로 셉니다. 유튜브 업로드가 열리면 바로 올릴 수 있습니다.
+              등록합니다. 새로 만들지 않아 가장 빠르며, 유튜브 업로드 오픈 전까지 ③ 완성본 등록은 월 횟수에서 제외됩니다(하루 3곡 한도는
+              그대로). 유튜브 업로드가 열리면 바로 올릴 수 있습니다.
             </p>
           </div>
         </div>
@@ -258,6 +263,7 @@ export function VideoHubView() {
           <p className="mt-2 text-[0.68rem] leading-relaxed text-muted [word-break:keep-all]">
             ※ 가로 완곡 ①②는 곡 길이가 {VIDEO_AUTO_MIN_SEC}초보다 짧거나 {VIDEO_AUTO_MAX_SEC}초보다 길면 만들 수 없습니다. 완성본 ③은{' '}
             {VIDEO_COMPLETE_MIN_SEC}초 이상이면 길이 제한이 없습니다.
+            {VIDEO_COMPLETE_MONTHLY_EXEMPT ? ` ${VIDEO_COMPLETE_QUOTA_NOTE}(하루 3곡 한도는 그대로).` : ""}
           </p>
         </div>
       </section>

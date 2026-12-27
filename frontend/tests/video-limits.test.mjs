@@ -7,6 +7,9 @@ import {
   VIDEO_AUTO_MIN_SEC,
   VIDEO_AUTO_MAX_SEC,
   VIDEO_COMPLETE_MIN_SEC,
+  VIDEO_COMPLETE_MONTHLY_EXEMPT,
+  VIDEO_COMPLETE_QUOTA_NOTE,
+  countsTowardMonthlyQuota,
   validateVideoDuration,
 } from "../src/lib/video/video-limits.ts";
 
@@ -47,4 +50,22 @@ test("소수 길이 — 360.00 통과 · 360.01 거절 · 179.99 거절(songs.du
 test("숫자가 아닌 길이(NaN·0) — ①②는 too_short", () => {
   assert.deepEqual(validateVideoDuration("auto", Number.NaN), { ok: false, code: "too_short" });
   assert.deepEqual(validateVideoDuration("auto", 0), { ok: false, code: "too_short" });
+});
+
+// 2026-12-27 임시 정책 — 유튜브 업로드 오픈 전까지 경로 ③ 완성본 등록은 월 제작 횟수에서 제외.
+test("③ 완성본 월 횟수 임시 제외 — 스위치와 경로별 차감 대상 판정", () => {
+  assert.equal(VIDEO_COMPLETE_MONTHLY_EXEMPT, true);
+  assert.equal(countsTowardMonthlyQuota("complete"), false); // ③ 제외
+  assert.equal(countsTowardMonthlyQuota("auto"), true); // ① 그대로 1회
+  assert.equal(countsTowardMonthlyQuota("bg_video"), true); // ② 그대로 1회
+});
+
+test("③ 완성본 제외 안내 문구 — 화면·AI 상담이 같은 문장을 쓴다", () => {
+  assert.equal(VIDEO_COMPLETE_QUOTA_NOTE, "유튜브 업로드 오픈 전까지 ③ 완성본 등록은 월 횟수에서 제외됩니다");
+  assert.ok(VIDEO_COMPLETE_QUOTA_NOTE.includes("③"));
+});
+
+test("③ 제외와 별개로 길이 한도는 그대로 — 길이 검사는 ③을 통과시킨다", () => {
+  assert.deepEqual(validateVideoDuration("complete", 361), { ok: true });
+  assert.equal(countsTowardMonthlyQuota("complete"), !VIDEO_COMPLETE_MONTHLY_EXEMPT);
 });
