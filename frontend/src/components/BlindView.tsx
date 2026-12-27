@@ -242,9 +242,9 @@ export function BlindView() {
                 ? "⏰ 배정 기한(72시간)이 지났습니다. 새로고침하면 만료 처리되고 새 곡이 배정됩니다."
                 : `⏰ 배정 후 ${BLIND_DUE_HOURS}시간 기한 · ${formatRemaining(dueAt, nowMs)}`}
             </span>
-            {remindedAt ? (
+            {remindedAt || dueSoon ? (
               <span data-testid="blind-reminded" className="text-[0.7rem] font-semibold text-gold">
-                🔔 마감 임박 — D-1 리마인드 발송됨
+                🔔 마감 임박 — 하루 안에 완료해 주세요
               </span>
             ) : null}
           </div>
@@ -509,7 +509,7 @@ export function BlindView() {
               trackSection
             ) : !paused ? (
               <Card>
-                <Alert tone="info">지금 평가할 수 있는 곡이 없습니다. 2차 심사 대기 곡이 배정되면 알려드립니다.</Alert>
+                <Alert tone="info">지금 평가할 수 있는 곡이 없습니다. 2차 심사 대기 곡이 배정되면 이 화면에 나타납니다.</Alert>
                 <button type="button" className="btn-sub mt-2" onClick={() => void load()}>
                   새로고침
                 </button>

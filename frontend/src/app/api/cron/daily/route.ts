@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { env, isDemoMode, isSupabaseConfigured } from "@/lib/env";
+import { isCronAuthorized } from "@/lib/cron-auth";
+import { isDemoMode, isSupabaseConfigured } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
 import { serverFail } from "@/lib/http";
 import { deleteVideoObject } from "@/lib/video/video-server";
@@ -13,24 +14,13 @@ export const maxDuration = 60;
  *  1) release_matured_points() — 7일 검증이 끝난 보류 포인트를 확정한다.
  *  2) dispatched/running 상태로 45분 넘게 머문 스튜디오 작업을 실패로 정리한다 (콜백 유실 대비).
  *
- * 인증: CRON_SECRET 이 설정돼 있으면 Authorization: Bearer <CRON_SECRET> 만 허용.
- *       미설정이면 Vercel Cron 이 붙이는 x-vercel-cron 헤더/에이전트만 허용한다.
+ * 인증: Authorization: Bearer <CRON_SECRET> 만 허용 (미설정이면 모두 401 — lib/cron-auth.ts).
  */
 const STALE_JOB_MINUTES = 45;
 const STALE_JOB_ERROR = "GPU 워커 응답이 없어 처리 시간 초과로 실패 처리되었습니다. 다시 시도해 주세요.";
 
-function authorized(req: Request): boolean {
-  const secret = env.cronSecret;
-  if (secret) {
-    const auth = req.headers.get("authorization") ?? "";
-    return auth === `Bearer ${secret}`;
-  }
-  const ua = (req.headers.get("user-agent") ?? "").toLowerCase();
-  return req.headers.get("x-vercel-cron") !== null || ua.includes("vercel-cron");
-}
-
 export async function GET(req: Request) {
-  if (!authorized(req)) {
+  if (!isCronAuthorized(req)) {
     return NextResponse.json({ error: { code: "unauthorized", message: "크론 호출 권한이 없습니다." } }, { status: 401 });
   }
   if (isDemoMode() || !isSupabaseConfigured()) {

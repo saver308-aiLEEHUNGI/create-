@@ -11,23 +11,22 @@ import { BLIND_QUORUM } from "@/lib/review-pipeline";
 import {
   BLIND_DUE_HOURS,
   HOUR_MS,
-  applyBlindReviewerEvent,
   isDueExpired,
   isReviewerAvailable,
 } from "@/lib/review-assignment";
 import {
-  expireOneBlindReview,
   expireOverdueBlindReviews,
   loadBlindReviewer,
   runBlindAutoAssignment,
   runExpertAutoAssignment,
-  saveBlindReviewerState,
 } from "@/lib/review-assignment-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const MIN_LISTEN_SEC = 90;
+/** 월 적립 상한 — 30곡 × 100P = 3,000P (화면 안내와 같은 값) */
+const MONTHLY_REWARD_LIMIT = 30;
 
 /** 평가단 신청 상태 (GET 응답의 reviewer) */
 interface ReviewerResponse {
@@ -99,6 +98,7 @@ export async function GET(req: Request) {
         .select("id,song_id,due_at,created_at,reminded_at,status")
         .eq("reviewer_id", session.user.id)
         .in("status", ["assigned", "in_progress"])
+        .order("due_at", { ascending: true })
         .order("created_at", { ascending: true })
         .limit(50);
       if (error) throw new Error(`blind_reviews 조회 실패: ${error.message}`);
@@ -114,10 +114,31 @@ export async function GET(req: Request) {
 
     let mine = await loadMyActive();
 
-    // 자동 배정 — 신청·활동 중이고 동시 배정 상한(기본 3곡) 미만이면 /blind 를 열 때 빈자리를 채운다.
+    // 이미 2단계를 벗어난 곡(승급·종결)의 배정은 벌점 없이 닫고, 남은 배정을 그대로 보여 준다
+    if (mine.length > 0) {
+      const { data: openSongs, error: openErr } = await db
+        .from("songs")
+        .select("id")
+        .in("id", mine.map((m) => m.song_id))
+        .eq("stage", 2)
+        .eq("status", "in_review");
+      if (openErr) throw new Error(`songs 조회 실패: ${openErr.message}`);
+      const open = new Set((openSongs ?? []).map((s) => String(s.id)));
+      const closed = mine.filter((m) => !open.has(String(m.song_id)));
+      if (closed.length > 0) {
+        await db
+          .from("blind_reviews")
+          .update({ status: "expired", expired_at: now.toISOString() })
+          .in("id", closed.map((m) => m.id))
+          .in("status", ["assigned", "in_progress"]);
+        mine = mine.filter((m) => open.has(String(m.song_id)));
+      }
+    }
+
+    // 자동 배정 — 신청·활동 중이고 동시 배정 상한(기본 3곡) 미만이면 /blind 를 열 때 "내 몫"만 채운다.
     //   · 본인 곡 제외 · 중복 평가 제외 · 곡당 5인 정원 · 마지막 배정이 오래된 순 공정 순환
     if (isReviewerAvailable(state, mine.length)) {
-      const assignedResult = await runBlindAutoAssignment(db, { now });
+      const assignedResult = await runBlindAutoAssignment(db, { now, reviewerIds: [session.user.id] });
       if (assignedResult.assigned > 0) mine = await loadMyActive();
     }
 
@@ -139,7 +160,7 @@ export async function GET(req: Request) {
       remindedAt,
     };
 
-    const baseStats = { submitted: submittedThisMonth ?? 0, limit: 30, pointsPending: session.user.pendingPoints };
+    const baseStats = { submitted: submittedThisMonth ?? 0, limit: MONTHLY_REWARD_LIMIT, pointsPending: session.user.pendingPoints };
     const songId = picked ? String(picked.song_id) : null;
 
     if (!songId) {
@@ -152,23 +173,9 @@ export async function GET(req: Request) {
       .eq("id", songId)
       .maybeSingle();
 
-    // 배정된 곡이 이미 2단계를 벗어났으면(승급·종결) 이 배정을 정리하고 곡 없음으로 돌려준다
-    if (!song || Number(song.stage) !== 2 || String(song.status) !== "in_review") {
-      await db
-        .from("blind_reviews")
-        .update({ status: "expired", expired_at: now.toISOString() })
-        .eq("id", String(picked!.id))
-        .in("status", ["assigned", "in_progress"]);
-      const remaining = await loadMyActive();
-      return json({
-        track: null,
-        criteria,
-        minListenSec: MIN_LISTEN_SEC,
-        rewardPoints: REWARD_POINTS.blindReview,
-        stats: baseStats,
-        reviewer: { ...reviewer, dueAt: null, remindedAt: null, activeCount: remaining.length },
-        demo: false,
-      });
+    // 위에서 확인한 직후 곡이 닫힌 드문 경우 — 다음 새로고침 때 정리된다
+    if (!song) {
+      return json({ track: null, criteria, minListenSec: MIN_LISTEN_SEC, rewardPoints: REWARD_POINTS.blindReview, stats: baseStats, reviewer, demo: false });
     }
 
     const audioUrl = await presignGet(String(song.wav_key), 3600).catch(() => null);
@@ -251,7 +258,7 @@ export async function POST(req: Request) {
     const now = new Date();
     const nowIso = now.toISOString();
 
-    const { data: song } = await db.from("songs").select("id,user_id").eq("id", body.songId).maybeSingle();
+    const { data: song } = await db.from("songs").select("id,user_id,stage,status").eq("id", body.songId).maybeSingle();
     if (!song) return fail(404, "song_not_found", "곡을 찾을 수 없습니다.");
     if (String(song.user_id) === session.user.id) {
       return fail(403, "own_song", "본인 곡은 블라인드 평가할 수 없습니다.");
@@ -279,8 +286,18 @@ export async function POST(req: Request) {
     }
     // 제출 시점에 기한(72시간)이 지났으면 만료 처리하고 거절한다
     if (existing.due_at && isDueExpired(String(existing.due_at), now)) {
-      await expireOneBlindReview(db, String(existing.id), now);
+      await expireOverdueBlindReviews(db, now, String(existing.id));
       return fail(409, "assignment_expired", "배정 기한(72시간)이 지나 만료되었습니다. 새로고침하면 새 곡이 배정됩니다.");
+    }
+
+    // 이미 5인 평가가 끝났거나 종결된 곡 — 확정된 점수를 바꾸지 않도록 받지 않는다 (벌점 없음)
+    if (Number(song.stage) !== 2 || String(song.status) !== "in_review") {
+      await db
+        .from("blind_reviews")
+        .update({ status: "expired", expired_at: nowIso })
+        .eq("id", String(existing.id))
+        .in("status", ["assigned", "in_progress"]);
+      return fail(409, "song_closed", "이미 평가가 마감된 곡입니다. 불이익은 없으며, 새로고침하면 다른 곡이 표시됩니다.");
     }
 
     const patch = body.skipped
@@ -311,35 +328,47 @@ export async function POST(req: Request) {
 
     let awarded = 0;
     let scoreRecomputeFailed = false;
+    let monthlyCapped = false;
     if (!body.skipped) {
       // 정상 완료 → 평가단 연속 만료 횟수 초기화
-      try {
-        const { row, state } = await loadBlindReviewer(db, session.user.id);
-        if (row && state.consecutiveExpiries > 0) {
-          await saveBlindReviewerState(db, session.user.id, applyBlindReviewerEvent(state, { type: "submitted" }), row);
-        }
-      } catch (e) {
-        console.error("[blind] reviewer reset failed:", (e as Error).message);
-      }
+      const { error: resetError } = await db
+        .from("blind_reviewers")
+        .update({ consecutive_expiries: 0 })
+        .eq("user_id", session.user.id)
+        .gt("consecutive_expiries", 0);
+      if (resetError) console.error("[blind] reviewer reset failed:", resetError.message);
 
-      const maturesAt = new Date(Date.now() + 7 * 864e5).toISOString();
-      // point_ledger_blind_once 유니크 인덱스(사용자·곡·blind_review)가 같은 곡의 중복 지급을 막는다.
-      const { error: ledgerError } = await db
+      // 월 적립 상한(3,000P) — 넘긴 평가는 점수에는 반영하되 포인트는 적립하지 않는다
+      const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+      const { count: rewarded, error: rewardedError } = await db
         .from("point_ledger")
-        .insert({
-          user_id: session.user.id,
-          delta: REWARD_POINTS.blindReview,
-          reason: "blind_review",
-          status: "pending",
-          matures_at: maturesAt,
-          ref_type: "song",
-          ref_id: body.songId,
-          note: "블라인드 평가 참여 (7일 검증 후 확정)",
-        })
-        .select("id")
-        .maybeSingle();
-      if (!ledgerError) awarded = REWARD_POINTS.blindReview;
-      else if (ledgerError.code !== "23505") console.warn("[blind] point_ledger insert failed:", ledgerError.message);
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", session.user.id)
+        .eq("reason", "blind_review")
+        .gte("created_at", monthStart);
+      if (rewardedError) console.warn("[blind] monthly reward count failed:", rewardedError.message);
+      monthlyCapped = !rewardedError && (rewarded ?? 0) >= MONTHLY_REWARD_LIMIT;
+
+      if (!monthlyCapped) {
+        const maturesAt = new Date(Date.now() + 7 * 864e5).toISOString();
+        // point_ledger_blind_once 유니크 인덱스(사용자·곡·blind_review)가 같은 곡의 중복 지급을 막는다.
+        const { error: ledgerError } = await db
+          .from("point_ledger")
+          .insert({
+            user_id: session.user.id,
+            delta: REWARD_POINTS.blindReview,
+            reason: "blind_review",
+            status: "pending",
+            matures_at: maturesAt,
+            ref_type: "song",
+            ref_id: body.songId,
+            note: "블라인드 평가 참여 (7일 검증 후 확정)",
+          })
+          .select("id")
+          .maybeSingle();
+        if (!ledgerError) awarded = REWARD_POINTS.blindReview;
+        else if (ledgerError.code !== "23505") console.warn("[blind] point_ledger insert failed:", ledgerError.message);
+      }
 
       // 곡의 블라인드 집계 갱신 (DB 함수: 5인 평균 → blind_score)
       // 실패해도 이미 저장된 평가·포인트는 되돌리지 않고, 원인을 로그·응답에 남긴다.
@@ -394,6 +423,8 @@ export async function POST(req: Request) {
       maturesAt: awarded ? new Date(Date.now() + 7 * 864e5).toISOString() : null,
       message: body.skipped
         ? "건너뛰었습니다. 감점은 없습니다."
+        : monthlyCapped
+          ? `평가 완료! 이번 달 적립 상한(${(MONTHLY_REWARD_LIMIT * REWARD_POINTS.blindReview).toLocaleString()}P)을 채워 추가 포인트는 없습니다.`
         : scoreRecomputeFailed
           ? `평가 완료! +${awarded}P 가 7일 검증 후 확정됩니다. (곡 점수 집계 갱신은 지연되었습니다)`
           : `평가 완료! +${awarded}P 가 7일 검증 후 확정됩니다.`,

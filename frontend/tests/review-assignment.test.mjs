@@ -311,3 +311,38 @@ test("전문가 대기 목록 — 정원이 안 찬 곡을 have/need 로 정직�
   const waiting0 = expertWaitingList(songs, []);
   assert.deepEqual(waiting0, [{ songId: "g1", title: "한 곡", have: 1, need: 2 }]);
 });
+
+test("새 곡이 계속 들어와도 4/5 에서 멈춘 오래된 곡이 먼저 채워진다", () => {
+  const songs = [
+    { songId: "new-1", ownerId: "o", createdAt: iso(NOW_MS - 3000), load: 0 },
+    { songId: "new-2", ownerId: "o", createdAt: iso(NOW_MS - 2000), load: 0 },
+    { songId: "new-3", ownerId: "o", createdAt: iso(NOW_MS - 1000), load: 0 },
+    { songId: "old", ownerId: "o", createdAt: iso(NOW_MS - 90 * HOUR_MS), load: 4 },
+  ];
+  const plan = planBlindAssignments({ songs, reviewers: [reviewer("a")], existing: [], now: NOW });
+  assert.deepEqual(plan.map((p) => p.songId), ["old", "new-1", "new-2"]);
+});
+
+test("만료 이력자 재기회 — 새 후보가 있으면 새 후보, 없을 때만 retryable 을 되살린다", () => {
+  const songs = [{ songId: "s1", ownerId: "o", createdAt: NOW, load: 4 }];
+  const existing = [
+    { songId: "s1", reviewerId: "expired-old", retryable: true },
+    { songId: "s1", reviewerId: "skipped", retryable: false },
+  ];
+  const withFresh = planBlindAssignments({ songs, reviewers: [reviewer("expired-old"), reviewer("fresh")], existing, now: NOW });
+  assert.deepEqual(withFresh.map((p) => [p.reviewerId, p.retry]), [["fresh", undefined]]);
+  const noFresh = planBlindAssignments({ songs, reviewers: [reviewer("expired-old"), reviewer("skipped")], existing, now: NOW });
+  assert.deepEqual(noFresh.map((p) => [p.reviewerId, p.retry]), [["expired-old", true]]);
+});
+
+test("전문가 — 1인 동시 10곡 상한 · 만료 이력자 재기회", () => {
+  const songs = Array.from({ length: 25 }, (_, i) => ({
+    songId: `g${i}`, ownerId: "o", submittedCount: 0, activeAssignedCount: 0, createdAt: iso(NOW_MS + i),
+  }));
+  const experts = [{ userId: "x", activeCount: 0, lastAssignedAt: null }];
+  assert.equal(planExpertAssignments({ songs, experts, existing: [], now: NOW }).length, 10);
+  const one = planExpertAssignments({
+    songs: songs.slice(0, 1), experts, existing: [{ songId: "g0", reviewerId: "x", retryable: true }], now: NOW,
+  });
+  assert.deepEqual(one.map((p) => [p.expertId, p.retry]), [["x", true]]);
+});

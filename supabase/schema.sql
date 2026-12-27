@@ -949,11 +949,24 @@ begin
     'public.video_finish(uuid, boolean, jsonb, text)', 'public.video_upload_issue(uuid, text, text, bigint)',
     'public.video_expire_jobs()', 'public.video_translate_claim(uuid)',
     'public.youtube_upload_claim(uuid, uuid, text, text)', 'public.youtube_upload_mark(uuid, text)',
-    'public.youtube_upload_finish(uuid, boolean, text, text, text)'
+    'public.youtube_upload_finish(uuid, boolean, text, text, text)',
+    'public.expire_overdue_blind_reviews(timestamptz, uuid)',
+    'public.submit_expert_review(uuid, uuid, smallint, smallint, smallint, smallint, public.expert_recommendation, text, integer, numeric, integer)'
   ] loop
     if to_regprocedure(fn) is not null then
       execute format('revoke execute on function %s from public, anon, authenticated', fn);
       execute format('grant execute on function %s to service_role', fn);
+    end if;
+  end loop;
+end $$;
+
+-- 5) 심사 배정 표(migrations/20261227_04 에서 생성)도 브라우저 쓰기 차단
+do $$
+declare t text;
+begin
+  foreach t in array array['public.blind_reviewers', 'public.expert_assignments'] loop
+    if to_regclass(t) is not null then
+      execute format('revoke insert, update, delete, truncate on %s from anon, authenticated', t);
     end if;
   end loop;
 end $$;

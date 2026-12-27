@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { env, isDemoMode, isSupabaseConfigured } from "@/lib/env";
+import { isCronAuthorized } from "@/lib/cron-auth";
+import { isDemoMode, isSupabaseConfigured } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
 import {
   expireOverdueBlindReviews,
@@ -20,23 +21,12 @@ export const maxDuration = 60;
  *   3) 빈자리 즉시 재배정 — 블라인드 정원 5명 / 전문가 정원 3명 (전문가가 없으면 대기)
  *   4) 24시간 내 마감 건 D-1 리마인드: reminded_at 마킹 + review_events 로그(인앱 "마감 임박" 표시)
  *
- * 인증: CRON_SECRET 이 설정돼 있으면 Authorization: Bearer <CRON_SECRET> 만 허용.
- *       미설정이면 Vercel Cron 이 붙이는 x-vercel-cron 헤더/에이전트만 허용한다 (daily 크론과 동일).
+ * 인증: Authorization: Bearer <CRON_SECRET> 만 허용 (미설정이면 모두 401 — lib/cron-auth.ts).
  *
  * Vercel Hobby 요금제는 크론이 하루 1회까지여서 vercel.json 에는 매일 1회로 등록한다.
  * 사용자가 /blind · /expert 를 열 때도 같은 만료·배정 로직이 가볍게 실행되므로,
  * 하루 1회 크론 + 화면 진입 시 점검의 이중 구조다.
  */
-function authorized(req: Request): boolean {
-  const secret = env.cronSecret;
-  if (secret) {
-    const auth = req.headers.get("authorization") ?? "";
-    return auth === `Bearer ${secret}`;
-  }
-  const ua = (req.headers.get("user-agent") ?? "").toLowerCase();
-  return req.headers.get("x-vercel-cron") !== null || ua.includes("vercel-cron");
-}
-
 function emptyResult(nowIso: string) {
   return {
     ok: true,
@@ -54,7 +44,7 @@ function emptyResult(nowIso: string) {
 }
 
 export async function GET(req: Request) {
-  if (!authorized(req)) {
+  if (!isCronAuthorized(req)) {
     return NextResponse.json({ error: { code: "unauthorized", message: "크론 호출 권한이 없습니다." } }, { status: 401 });
   }
   const now = new Date();

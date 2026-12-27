@@ -8,14 +8,20 @@
  *  · 배정 후 3일(72시간) 안에 완료하지 않으면 만료(expired) → 다른 평가자/전문가에게 재배정.
  *  · 블라인드 평가단은 동시에 최대 3곡(active: assigned/in_progress)만 배정된다.
  *  · 신청자(opted_in) 중 활동 중(!is_paused)인 사람을 마지막 배정이 오래된 순으로 공정 순환 배정.
- *  · 본인 곡 제외 · 같은 곡 중복 평가 제외 · 곡당 블라인드 정원 5명 / 전문가 정원 3명.
+ *  · 본인 곡 제외 · 같은 곡 중복 평가 제외 · 곡당 블라인드 정원 5명 / 전문가 정원 3명(1인 동시 10곡).
+ *  · 새로 받을 사람이 아무도 없을 때만, 만료 후 24시간이 지난 사람에게 다시 기회를 준다(영구 고착 방지).
  *  · 연속 2회 기한 초과(만료) 시 자동 휴식 모드(auto_expired_2)로 전환. 다시 활동하면 초기화.
  */
 
 export const BLIND_DUE_HOURS = 72;
 export const EXPERT_DUE_HOURS = 72;
 export const MAX_ACTIVE_BLIND_PER_USER = 3;
+export const MAX_ACTIVE_EXPERT_PER_USER = 10;
+/** 만료된 사람에게 같은 곡을 다시 배정하기까지 기다리는 시간 */
+export const RETRY_COOLDOWN_HOURS = 24;
 export const REMIND_BEFORE_HOURS = 24;
+/** 하루 1회 크론은 최대 59분 어긋날 수 있어 리마인드 조회 창을 2시간 넓힌다 */
+export const REMIND_CRON_WINDOW_HOURS = REMIND_BEFORE_HOURS + 2;
 export const AUTO_PAUSE_EXPIRY_COUNT = 2;
 export const BLIND_QUORUM = 5;
 export const EXPERT_QUORUM = 3;
@@ -144,12 +150,16 @@ export function isReviewerAvailable(state: BlindReviewerState, activeCount: numb
 export interface ExistingReviewPair {
   songId: string;
   reviewerId: string;
+  /** 만료 후 대기 시간이 지나, 다른 후보가 없으면 다시 배정해도 되는 이력 */
+  retryable?: boolean;
 }
 
 export interface PlannedAssignment {
   songId: string;
   reviewerId: string;
   dueAt: string;
+  /** true 면 새 행이 아니라 만료된 기존 행을 되살린다 */
+  retry?: boolean;
 }
 
 export interface BlindReviewerPoolItem {
@@ -169,7 +179,7 @@ export interface BlindSongPoolItem {
 
 /**
  * 블라인드 자동 배정 계획 — DB 쓰기 없이 "누가 어느 곡을 받을지"만 계산한다.
- *  · 배정이 적게 찬 곡 → 오래된 곡 순
+ *  · 오래된 곡 순(먼저 올린 곡 먼저) — 새 곡이 계속 들어와도 4/5 에서 멈춘 옛 곡이 밀리지 않는다
  *  · 평가자는 마지막 배정 시각이 오래된 순(없으면 최우선) → 진행 중 곡 수 적은 순 → id 순
  *  · 본인 곡 제외, 이미 평가(또는 만료·건너뜀)한 곡 제외, 진행 중 곡 수 < max_active, 곡 정원 5명
  */
@@ -186,6 +196,7 @@ export function planBlindAssignments(input: {
   const quorum = input.quorum ?? BLIND_QUORUM;
   const dueAt = new Date(nowMs + (input.dueHours ?? BLIND_DUE_HOURS) * HOUR_MS).toISOString();
   const pairs = new Set(input.existing.map((p) => `${p.songId}|${p.reviewerId}`));
+  const retryable = new Set(input.existing.filter((p) => p.retryable).map((p) => `${p.songId}|${p.reviewerId}`));
   const songLoad = new Map<string, number>(input.songs.map((s) => [s.songId, s.load]));
 
   const pool = input.reviewers.map((r) => ({
@@ -197,8 +208,6 @@ export function planBlindAssignments(input: {
   }));
 
   const order = [...input.songs].sort((a, b) => {
-    const diff = (songLoad.get(a.songId) ?? 0) - (songLoad.get(b.songId) ?? 0);
-    if (diff !== 0) return diff;
     const created = Date.parse(a.createdAt) - Date.parse(b.createdAt);
     if (created !== 0) return created;
     return a.songId.localeCompare(b.songId);
@@ -207,12 +216,14 @@ export function planBlindAssignments(input: {
   const plan: PlannedAssignment[] = [];
   for (const song of order) {
     let load = songLoad.get(song.songId) ?? 0;
+    let retry = false; // 새 후보가 없을 때만 만료 이력자를 다시 본다
     while (load < quorum) {
       let pick: (typeof pool)[number] | null = null;
       for (const r of pool) {
         if (!r.eligible || r.activeCount >= r.maxActive) continue;
         if (r.userId === song.ownerId) continue;
-        if (pairs.has(`${song.songId}|${r.userId}`)) continue;
+        const key = `${song.songId}|${r.userId}`;
+        if (retry ? !retryable.has(key) : pairs.has(key)) continue;
         if (pick === null) {
           pick = r;
           continue;
@@ -227,9 +238,14 @@ export function planBlindAssignments(input: {
         }
         if (r.userId < pick.userId) pick = r;
       }
-      if (!pick) break;
-      plan.push({ songId: song.songId, reviewerId: pick.userId, dueAt });
+      if (!pick) {
+        if (retry) break;
+        retry = true;
+        continue;
+      }
+      plan.push({ songId: song.songId, reviewerId: pick.userId, dueAt, ...(retry ? { retry } : {}) });
       pairs.add(`${song.songId}|${pick.userId}`);
+      retryable.delete(`${song.songId}|${pick.userId}`);
       pick.activeCount += 1;
       pick.lastAssignedMs = nowMs;
       load += 1;
@@ -264,12 +280,14 @@ export interface PlannedExpertAssignment {
   songId: string;
   expertId: string;
   dueAt: string;
+  retry?: boolean;
 }
 
 /**
  * 전문가 자동 배정 계획 — 곡마다 제출 + 진행 중 배정이 정원 3명이 될 때까지 채운다.
  *  · 본인 곡 제외
- *  · 그 곡에 배정 이력이 있는 전문가(제출·진행·만료 모두)는 제외 — 만료 후 같은 사람에게 다시 배정하지 않는다
+ *  · 그 곡에 배정 이력이 있는 전문가는 제외 — 단, 새 후보가 없으면 만료 24시간 뒤 다시 배정한다
+ *  · 전문가 1인 동시 상한 10곡
  *  · 전문가는 진행 중 배정이 적은 순 → 마지막 배정이 오래된 순 → id 순
  */
 export function planExpertAssignments(input: {
@@ -279,11 +297,14 @@ export function planExpertAssignments(input: {
   now: TimeInput;
   quorum?: number;
   dueHours?: number;
+  maxActive?: number;
 }): PlannedExpertAssignment[] {
   const nowMs = toMs(input.now);
   const quorum = input.quorum ?? EXPERT_QUORUM;
   const dueAt = new Date(nowMs + (input.dueHours ?? EXPERT_DUE_HOURS) * HOUR_MS).toISOString();
   const pairs = new Set(input.existing.map((p) => `${p.songId}|${p.reviewerId}`));
+  const retryable = new Set(input.existing.filter((p) => p.retryable).map((p) => `${p.songId}|${p.reviewerId}`));
+  const maxActive = input.maxActive ?? MAX_ACTIVE_EXPERT_PER_USER;
 
   const pool = input.experts.map((e) => ({
     userId: e.userId,
@@ -305,11 +326,13 @@ export function planExpertAssignments(input: {
   const plan: PlannedExpertAssignment[] = [];
   for (const song of order) {
     let have = filled.get(song.songId) ?? 0;
+    let retry = false;
     while (have < quorum) {
       let pick: (typeof pool)[number] | null = null;
       for (const e of pool) {
-        if (e.userId === song.ownerId) continue;
-        if (pairs.has(`${song.songId}|${e.userId}`)) continue;
+        if (e.userId === song.ownerId || e.activeCount >= maxActive) continue;
+        const key = `${song.songId}|${e.userId}`;
+        if (retry ? !retryable.has(key) : pairs.has(key)) continue;
         if (pick === null) {
           pick = e;
           continue;
@@ -324,9 +347,14 @@ export function planExpertAssignments(input: {
         }
         if (e.userId < pick.userId) pick = e;
       }
-      if (!pick) break;
-      plan.push({ songId: song.songId, expertId: pick.userId, dueAt });
+      if (!pick) {
+        if (retry) break;
+        retry = true;
+        continue;
+      }
+      plan.push({ songId: song.songId, expertId: pick.userId, dueAt, ...(retry ? { retry } : {}) });
       pairs.add(`${song.songId}|${pick.userId}`);
+      retryable.delete(`${song.songId}|${pick.userId}`);
       pick.activeCount += 1;
       pick.lastAssignedMs = nowMs;
       have += 1;

@@ -10,7 +10,6 @@ import {
   expertListenRuleLabel,
   formatListenClock,
 } from "@/lib/expert-listen";
-import { EXPERT_DUE_HOURS, HOUR_MS, isDueExpired } from "@/lib/review-assignment";
 import {
   expireOverdueExpertAssignments,
   listExpertWaiting,
@@ -42,9 +41,9 @@ export async function GET(req: Request) {
   try {
     const db = getServiceClient();
 
-    // 72시간 기한: 만료된 배정을 정리하고, 빈자리를 다시 채운다 (전문가 콘솔 진입 트리거)
+    // 72시간 기한: 만료된 배정을 정리하고, 내 몫의 빈자리를 채운다 (나머지 전문가는 승급·크론이 채운다)
     await expireOverdueExpertAssignments(db, now);
-    await runExpertAutoAssignment(db, { now });
+    await runExpertAutoAssignment(db, { now, expertIds: [session.user.id] });
 
     // 내게 배정되어 아직 기한이 남은 것만 — due_at 오래된 순
     const { data: mine, error: mineErr } = await db
@@ -196,63 +195,34 @@ export async function POST(req: Request) {
       );
     }
 
-    // 배정 확인 — 만료된 배정은 제출할 수 없다(다른 전문가에게 재배정된다).
-    const nowDate = new Date();
-    const nowIsoCheck = nowDate.toISOString();
-    const { data: assign } = await db
-      .from("expert_assignments")
-      .select("id,status,due_at")
-      .eq("song_id", body.songId)
-      .eq("expert_id", session.user.id)
-      .maybeSingle();
-    if (assign) {
-      if (assign.status === "expired") {
-        return fail(409, "assignment_expired", "배정 기한(72시간)이 지나 만료된 심사입니다. 새로 배정된 곡만 제출할 수 있습니다.");
-      }
-      if (assign.status === "assigned" && assign.due_at && isDueExpired(String(assign.due_at), nowDate)) {
-        await db
-          .from("expert_assignments")
-          .update({ status: "expired", expired_at: nowIsoCheck, updated_at: nowIsoCheck })
-          .eq("id", String(assign.id))
-          .eq("status", "assigned");
-        return fail(409, "assignment_expired", "배정 기한(72시간)이 지나 만료된 심사입니다. 새로 배정된 곡만 제출할 수 있습니다.");
-      }
-    }
-
-    const { error } = await db.from("expert_reviews").upsert(
-      {
-        song_id: body.songId,
-        expert_id: session.user.id,
-        mix_score: body.scores.mix,
-        musicality_score: body.scores.musicality,
-        originality_score: body.scores.originality,
-        market_score: body.scores.market,
-        recommendation: body.recommendation,
-        comment: body.comment ?? null,
-        status: "submitted",
-        listened_seconds: listenedSeconds,
-        duration_seconds: durationSec,
-        min_listen_seconds: minListenSeconds,
-        listen_completed_at: new Date().toISOString(),
-        submitted_at: new Date().toISOString(),
-      },
-      { onConflict: "song_id,expert_id" },
-    );
+    // 배정 확인·심사 저장·배정 완료를 DB 함수 한 트랜잭션으로 처리한다
+    // (심사만 저장되고 배정은 그대로 남거나, 배정 없이 4번째 심사가 들어가는 일을 막는다)
+    const { data: outcome, error } = await db.rpc("submit_expert_review", {
+      p_song_id: body.songId,
+      p_expert_id: session.user.id,
+      p_mix: body.scores.mix,
+      p_musicality: body.scores.musicality,
+      p_originality: body.scores.originality,
+      p_market: body.scores.market,
+      p_recommendation: body.recommendation,
+      p_comment: body.comment ?? null,
+      p_listened: listenedSeconds,
+      p_duration: durationSec,
+      p_min_listen: minListenSeconds,
+    });
     if (error) return serverFail("expert_review_failed", error);
-
-    // 배정 기록을 제출 완료로 바꾼다 (배정 행이 없으면 이 제출로 새로 만든다 — 관리자·기존 흐름 호환)
-    const nowIso = new Date().toISOString();
-    const { error: assignErr } = await db.from("expert_assignments").upsert(
-      {
-        song_id: body.songId,
-        expert_id: session.user.id,
-        status: "submitted",
-        ...(assign ? {} : { due_at: new Date(Date.now() + EXPERT_DUE_HOURS * HOUR_MS).toISOString() }),
-        updated_at: nowIso,
-      },
-      { onConflict: "song_id,expert_id" },
-    );
-    if (assignErr) console.error("[expert] assignment submit update failed:", assignErr.message);
+    if (outcome !== "ok") {
+      const rejected: Record<string, [number, string]> = {
+        song_not_found: [404, "곡을 찾을 수 없습니다."],
+        own_song: [403, "본인 곡은 심사할 수 없습니다."],
+        not_in_expert_stage: [409, "3차 전문가 심사 단계의 곡이 아닙니다."],
+        not_assigned: [403, "나에게 배정된 곡만 심사할 수 있습니다."],
+        already_submitted: [409, "이미 심사를 제출한 곡입니다."],
+        assignment_expired: [409, "배정 기한(72시간)이 지나 만료된 심사입니다. 새로 배정된 곡만 제출할 수 있습니다."],
+      };
+      const [status, message] = rejected[String(outcome)] ?? [409, "심사를 저장하지 못했습니다. 새로고침 후 다시 시도해 주세요."];
+      return fail(status, String(outcome), message);
+    }
 
     const { error: recomputeError } = await db.rpc("recompute_song_scores", { p_song_id: body.songId });
     if (recomputeError) console.error("[expert] recompute_song_scores failed:", recomputeError.message);

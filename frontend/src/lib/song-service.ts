@@ -4,6 +4,7 @@ import { presignGet } from "./r2";
 import { analyzeSong } from "./audio-engine";
 import { aiStageLabel } from "./scoring";
 import { mapSongRow } from "./mappers";
+import { runBlindAutoAssignment } from "./review-assignment-server";
 import type { Song } from "./types";
 
 /**
@@ -98,6 +99,13 @@ export async function runFirstPassAnalysis(song: Song): Promise<AnalysisOutcome>
     event: passed ? "ai_passed" : "ai_needs_rework",
     payload: { score, label },
   });
+
+  // 실제 1→2단계 승급은 여기서 일어난다(업로드 완료·스튜디오 제출·다시 분석 공통) → 평가단 자동 배정
+  if (passed) {
+    await runBlindAutoAssignment(db, { songIds: [song.id] }).catch((e) => {
+      console.error("[song-service] blind auto-assign failed:", (e as Error).message);
+    });
+  }
 
   return { ok: true, score, detail, stageLabel: label, demo, error: null };
 }
