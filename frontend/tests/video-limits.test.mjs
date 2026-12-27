@@ -38,6 +38,12 @@ test("경로 ③ 완성본 그대로 — 길이 제한 없음", () => {
   assert.deepEqual(validateVideoDuration("complete", 3600), { ok: true });
 });
 
+test("소수 길이 — 360.00 통과 · 360.01 거절 · 179.99 거절(songs.duration_sec 는 소수 2자리)", () => {
+  assert.deepEqual(validateVideoDuration("auto", 360.0), { ok: true });
+  assert.deepEqual(validateVideoDuration("auto", 360.01), { ok: false, code: "too_long" });
+  assert.deepEqual(validateVideoDuration("bg_video", 179.99), { ok: false, code: "too_short" });
+});
+
 test("숫자가 아닌 길이(NaN·0) — ①②는 too_short", () => {
   assert.deepEqual(validateVideoDuration("auto", Number.NaN), { ok: false, code: "too_short" });
   assert.deepEqual(validateVideoDuration("auto", 0), { ok: false, code: "too_short" });

@@ -27,7 +27,7 @@ import {
   verifyUploadToken,
 } from "@/lib/video/video-server";
 import { buildLyricSchedule, extOf, type LyricLine, type SyncMode } from "@/lib/video/video-lyrics";
-import { validateVideoDuration } from "@/lib/video/video-limits";
+import { VIDEO_AUTO_MAX_SEC, validateVideoDuration } from "@/lib/video/video-limits";
 import { quotaDayStartIso, youtubeConfig } from "@/lib/video/youtube-server";
 
 export const runtime = "nodejs";
@@ -224,11 +224,13 @@ export async function POST(req: Request) {
   const sched = buildLyricSchedule({
     lyrics: String(b.lyrics ?? ""),
     lyricsEn: String(b.lyricsEn ?? ""),
-    times: Array.isArray(b.times) ? (b.times as Array<number | null>) : null,
-    mode: syncMode,
-    duration: path === "complete" ? Math.max(duration, 1) : duration,
+    // ③ 완성본은 자막을 새기지 않는다(가사는 유튜브 설명용) — 곡 길이·줄별 시간 때문에 거절하지 않는다
+    times: path !== "complete" && Array.isArray(b.times) ? (b.times as Array<number | null>) : null,
+    mode: path === "complete" ? null : syncMode,
+    duration: path === "complete" ? Math.max(duration, VIDEO_AUTO_MAX_SEC) : duration,
   });
-  if (!sched.ok) return NextResponse.json({ code: sched.code }, { status: 400 });
+  // 가사 글자 수 초과는 곡 길이 초과(too_long)와 다른 코드로 알린다
+  if (!sched.ok) return NextResponse.json({ code: sched.code === "too_long" ? "lyrics_too_long" : sched.code }, { status: 400 });
 
   const o = (b.options ?? {}) as Record<string, unknown>;
   const bgOpt = typeof o.bg === "string" ? o.bg : "";

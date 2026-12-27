@@ -9,6 +9,9 @@ export const VIDEO_AUTO_MIN_SEC = 180; // 3분
 export const VIDEO_AUTO_MAX_SEC = 360; // 6분
 export const VIDEO_COMPLETE_MIN_SEC = 5; // 경로 ③ 최소 길이(그 아래는 파일 확인 불가로 거절)
 
+/** 유튜브 기본 업로드 길이 한도(15분) — 전화번호 인증을 하지 않은 채널은 이보다 긴 영상을 올릴 수 없다 */
+export const YOUTUBE_UNVERIFIED_MAX_SEC = 900;
+
 /** 세로 숏폼 MV 생성기(shortform-mv-maker)의 길이 한도 — 안내용 상수 */
 export const SHORTFORM_FREE_SEC = 15;
 export const SHORTFORM_PASS_SEC = [30, 60] as const; // + '곡 전체'

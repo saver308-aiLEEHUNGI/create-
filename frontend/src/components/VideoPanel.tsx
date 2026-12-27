@@ -31,12 +31,13 @@ import {
   splitLyricLines,
   type SyncMode,
 } from "@/lib/video/video-lyrics";
+import { YOUTUBE_UNVERIFIED_MAX_SEC, validateVideoDuration } from "@/lib/video/video-limits";
 
 export const VIDEO_NOTICE = {
   title: "3~6분 완곡 가사 영상(180~360초) · 16:9 1920×1080 30fps MP4 · 한·영 2줄 자막",
   lines: [
     "⏱ 시간 한도: 곡 길이 3분(180초) ~ 6분(360초)만 서버가 완곡 영상으로 만들어 줍니다(경로 ①·②). 완성본 MP4를 그대로 올리는 경로 ③은 길이 제한 없음 · 500MB 이하입니다(5초 미만 파일만 제외). 커버 이미지는 15MB 이하, 가사는 최대 120줄 · 한 줄 160자 · 전체 9,000자까지입니다.",
-    "경로 ① 자동 생성(그라데이션·커버 배경) ② 내 배경 영상(최대 500MB)에 음원·가사를 입히기 ③ 완성본 MP4(최대 500MB) 그대로 — ②③은 짧으면 반복·길면 잘라 곡 길이에 맞추거나(②), 렌더 없이 가볍게 검증만 합니다(③).",
+    "경로 ① 자동 생성(그라데이션·커버 배경) ② 내 배경 영상(최대 500MB)에 음원·가사를 입히기 ③ 완성본 MP4(최대 500MB) 그대로 — ②③은 짧으면 반복·길면 잘라 곡 길이에 맞추거나(②), 렌더 없이 가볍게 검증만 합니다(③). ③도 월 횟수 1회를 씁니다.",
     "무료는 한 달 1곡(워터마크·유튜브 업로드 불가) · 일반(월 5곡) · 실버(월 10곡) · 골드(월 15곡). 오픈 베타에서도 하루 3곡·동시 1곡까지만 만들 수 있습니다(관리자 제외).",
     "실패하거나 30분이 넘으면 횟수는 돌려받습니다. 같은 곡을 같은 설정으로 다시 만들면 24시간 안에는 횟수 차감 없이 기존 결과를 다시 씁니다. 완성 영상은 30일 뒤 자동 삭제됩니다.",
     "가사 시간 기본값 ‘균등 자동 배분’은 곡 길이를 가사 줄 수로 똑같이 나누기만 해서 노래(전주·간주·박자)와 안 맞을 수 있습니다. 정확히 맞추려면 LRC 파일을 불러오거나 ‘줄별 시간 직접 입력’을 이용해 주세요.",
@@ -58,7 +59,8 @@ const ERR: Record<string, string> = {
   already_running: "지금 만들고 있는 완곡 영상이 있습니다. 끝난 뒤 다시 눌러 주세요.",
   not_found: "내가 올린 곡만 완곡 영상으로 만들 수 있습니다.",
   too_short: "3분(180초) 이상 곡만 완곡 영상으로 만들 수 있습니다. 짧은 홍보 영상은 숏폼 MV 메이커를 이용해 주세요.",
-  too_long: "6분(360초) 이하 곡, 가사 한 줄 160자(전체 9,000자) 이하만 가능합니다.",
+  too_long: "6분(360초) 이하 곡만 서버가 영상으로 만들 수 있습니다. 더 긴 곡은 완성한 MP4를 ‘③ 완성본 그대로 올리기’로 등록해 주세요.",
+  lyrics_too_long: "가사가 너무 깁니다. 한 줄 160자, 전체 9,000자 이하로 줄여 주세요.",
   complete_too_short: "완성본 영상은 5초 이상이어야 합니다. 5초 이상 MP4 파일을 올려 주세요.",
   too_many_lines: "가사 줄이 너무 많습니다(줄당 최소 2초 · 최대 120줄).",
   bad_lyrics: "가사 시간이 올바르지 않습니다. 줄별 시작 시간을 순서대로(0초 ~ 곡 길이) 맞춰 주세요.",
@@ -71,7 +73,7 @@ const ERR: Record<string, string> = {
   too_soon: "잠시 뒤에 다시 시도해 주세요.",
   no_audio: "오디오 트랙이 없는 영상입니다. 소리가 들어 있는 MP4 파일을 올려 주세요.",
   no_video: "영상 트랙을 찾지 못했습니다. MP4 파일인지 확인해 주세요.",
-  bad_video: "영상 해상도가 너무 작거나 읽을 수 없습니다.",
+  bad_video: "영상 해상도가 맞지 않습니다(240×180 이상 · 8K 이하만 가능).",
   bad_file: "영상 파일을 읽을 수 없습니다. MP4 파일인지 확인해 주세요.",
   bad_duration: "곡 길이가 영상 제작 범위를 벗어났습니다.",
   ffmpeg: "영상 만드는 중 문제가 생겼습니다. 횟수는 차감되지 않았습니다.",
@@ -454,7 +456,10 @@ export default function VideoPanel({
 
   const srcOk = path === "auto" || (src !== null && src.kind === path);
   const coverOk = path !== "auto" || bg !== "cover" || cover !== null;
-  const submitDisabled = busy || running || upBusy || !consent || !srcOk || !coverOk;
+  // 서버(/api/video)와 같은 함수로 미리 확인한다 — 500MB 를 다 올린 뒤에야 거절되는 일을 막는다
+  const lengthCheck = durationSec === null ? null : validateVideoDuration(path, duration);
+  const lengthErr = lengthCheck && !lengthCheck.ok ? lengthCheck.code : null;
+  const submitDisabled = busy || running || upBusy || !consent || !srcOk || !coverOk || lengthErr !== null;
 
   return (
     <section className="mt-2 grid min-w-0 gap-2 rounded-[12px] border border-line bg-surface2 p-2.5" data-video-panel data-video-auto={autoOpen ? "1" : undefined}>
@@ -541,6 +546,14 @@ export default function VideoPanel({
           ))}
         </div>
       </fieldset>
+      {lengthErr ? (
+        <div role="alert" className="rounded-[10px] border border-danger bg-danger/10 px-2.5 py-2 text-[0.76rem] font-semibold leading-relaxed" data-video-length-block={lengthErr}>
+          이 곡은 {fmtClock(lengthErr === "too_long" ? Math.ceil(duration) : Math.floor(duration))}입니다. {ERR[lengthErr]}
+          <button type="button" className="btn-sub mt-1.5 px-2.5 py-1.5 text-[0.74rem]" onClick={() => setPath("complete")}>
+            ③ 완성본 올리기로 바꾸기
+          </button>
+        </div>
+      ) : null}
 
       {/* ② 배경·파일 */}
       {path === "auto" ? (
@@ -610,7 +623,7 @@ export default function VideoPanel({
               type="file"
               accept={path === "bg_video" ? "video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" : "video/mp4,video/quicktime,.mp4,.mov"}
               className="max-w-full text-[0.72rem]"
-              disabled={upBusy}
+              disabled={upBusy || lengthErr !== null}
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 e.target.value = "";
@@ -942,6 +955,12 @@ export default function VideoPanel({
             <div className="text-[0.72rem] text-muted">
               업로드 대상: <b>{selectedJob.title}</b> · {fmtDate(selectedJob.created_at)} 제작 · {fmtClock(selectedJob.result?.duration_sec)} · {fmtMB(selectedJob.result?.bytes)}
             </div>
+            {Number(selectedJob.result?.duration_sec) > YOUTUBE_UNVERIFIED_MAX_SEC ? (
+              <p role="note" className="rounded-[8px] border border-danger px-2 py-1.5 text-[0.74rem] font-semibold leading-relaxed" data-youtube-long-warning>
+                ⚠️ 15분이 넘는 영상입니다. 전화번호 인증을 하지 않은 유튜브 채널에는 15분까지만 올릴 수 있습니다. 먼저 유튜브에서 채널 인증을
+                마쳐 주세요(youtube.com/verify).
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center gap-2 text-[0.74rem] font-semibold">
               공개 범위(기본 비공개):
               {(["private", "unlisted", "public"] as const).map((p) => (

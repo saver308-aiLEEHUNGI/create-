@@ -9,6 +9,7 @@ import ScorePanel from "@/components/ScorePanel";
 import VideoPanel from "@/components/VideoPanel";
 import { apiFetch, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { planOf } from "@/lib/plans";
+import { validateVideoDuration } from "@/lib/video/video-limits";
 import { keyShiftLabel } from "@/lib/studio-params";
 import { GENRES, type Song, type StageStatus } from "@/lib/types";
 import { stageLabel } from "@/lib/review-pipeline";
@@ -603,7 +604,7 @@ export function RoomView() {
       if (hit) return hit.song.id;
     }
     const ok = data.songs.find(
-      ({ song }) => song.status !== "draft" && song.durationSec !== null && song.durationSec >= 180 && song.durationSec <= 360,
+      ({ song }) => song.status !== "draft" && song.durationSec !== null && validateVideoDuration("auto", song.durationSec).ok,
     );
     return (ok ?? data.songs[0])?.song.id ?? null;
   })();
@@ -874,7 +875,7 @@ export function RoomView() {
       {videoDeep && data && !data.demo && data.songs.length === 0 && !open ? (
         <Card>
           <p role="status" className="text-[0.86rem] font-bold leading-relaxed" data-video-need-song>
-            🎬 완곡 가사 영상은 내 방에 올린 곡(3~6분 · 180~360초)으로 만들어요. 먼저 완성 WAV를 올려 주세요. (완성본 MP4는 길이 제한 없음 · 500MB 이하)
+            🎬 완곡 가사 영상은 내 방에 올린 곡(3~6분 · 180~360초)으로 만들어요. 먼저 완성 WAV를 올려 주세요. (완성본 MP4를 등록할 때도 그 곡의 WAV가 먼저 필요합니다 · 영상 길이 제한 없음 · 500MB 이하)
           </p>
           <button type="button" className="btn mt-2 w-full sm:w-auto" onClick={openForm}>
             📤 완성곡 업로드

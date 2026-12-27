@@ -8,6 +8,8 @@
 import Link from "next/link";
 import { SHORTFORM_MV_URL } from "@/lib/linked-apps";
 import {
+  SHORTFORM_FREE_SEC,
+  SHORTFORM_PASS_SEC,
   VIDEO_AUTO_MIN_SEC,
   VIDEO_AUTO_MAX_SEC,
   VIDEO_COMPLETE_MIN_SEC,
@@ -17,26 +19,32 @@ const LIMIT_ROWS: { key: string; label: string; value: string; note: string }[] 
   {
     key: "shortform_free",
     label: "세로 숏폼 (무료)",
-    value: "15초 (720p)",
+    value: `${SHORTFORM_FREE_SEC}초 (720p)`,
     note: "9:16 · 720×1280 · 워터마크 표시",
   },
   {
     key: "shortform_pass",
     label: "세로 숏폼 (패스 체험)",
-    value: "30초 · 60초 · 곡 전체 (1080p)",
+    value: `${SHORTFORM_PASS_SEC.map((s) => `${s}초`).join(" · ")} · 곡 전체 (1080p)`,
     note: "9:16 · 1080p HD · 워터마크 제거",
   },
   {
     key: "longform_render",
     label: "가로 완곡 ①② (서버 렌더)",
     value: `3분 ~ 최대 6분 (${VIDEO_AUTO_MIN_SEC}~${VIDEO_AUTO_MAX_SEC}초)`,
-    note: "16:9 · 1920×1080 30fps MP4 · 한·영 2줄 자막",
+    note: "16:9 · 1920×1080 30fps MP4 · 한·영 2줄 자막 · 6분 넘는 경음악은 ③으로",
   },
   {
     key: "complete",
     label: "가로 완성본 ③ (그대로 올리기)",
     value: "500MB 이하 (길이 제한 없음)",
-    note: `5초 미만 파일만 제외 · 렌더 없이 가볍게 검증(오디오·해상도)`,
+    note: `MP4·MOV · ${VIDEO_COMPLETE_MIN_SEC}초 이상 · 15분 넘는 영상은 유튜브 채널 인증 필요`,
+  },
+  {
+    key: "monthly",
+    label: "가로 영상 만들기 횟수 (①②③ 합산)",
+    value: "무료 월 1곡 · 일반 5 · 실버 10 · 골드 15",
+    note: "하루 3곡까지 · 무료는 ①②에 워터마크 · 실패하면 횟수를 돌려받습니다",
   },
   {
     key: "cover",
@@ -139,7 +147,7 @@ export function VideoHubView() {
                 className="btn w-full sm:w-auto"
                 data-video-cta="shortform"
               >
-                숏폼 MV 생성기 열기 ↗
+                숏폼 MV 생성기 열기 ↗<span className="sr-only"> (새 탭)</span>
               </a>
             </div>
           </article>
@@ -153,7 +161,7 @@ export function VideoHubView() {
             <ul className="flex flex-col gap-1 pl-4 text-[0.76rem] leading-relaxed text-muted [word-break:keep-all]" style={{ listStyle: "disc" }}>
               <li>서버 렌더링 · 한·영 2줄 가사 · 16:9 1920×1080 30fps</li>
               <li>본인 유튜브 채널 업로드(준비 중 — 현재는 MP4 저장까지)</li>
-              <li>내 방에 올린 곡(보컬 6분 이하)으로 만듭니다 · 비로그인 시 로그인 안내</li>
+              <li>로그인 후 내 방에 올린 곡(WAV)으로 만듭니다 — ①②③ 모두 곡이 먼저 있어야 해요</li>
             </ul>
             <div className="mt-auto pt-1">
               <Link href="/room?video=1" className="btn w-full sm:w-auto" data-video-cta="longform">
@@ -174,24 +182,24 @@ export function VideoHubView() {
         </div>
         <div className="grid min-w-0 gap-2 sm:grid-cols-3">
           <div className="step-box min-w-0" data-video-method="auto">
-            <b className="text-[0.84rem]">A. 앱에서 자동 생성</b>
+            <b className="text-[0.84rem]">① 앱에서 자동 생성</b>
             <p className="mt-1 text-[0.76rem] leading-relaxed text-muted [word-break:keep-all]">
               마스터링 음원(WAV) + 커버/그라데이션 배경 + 한·영 2줄 자막을 서버가 한 번에 만듭니다. 곡 길이{' '}
               <b className="text-ink">3~6분({VIDEO_AUTO_MIN_SEC}~{VIDEO_AUTO_MAX_SEC}초)</b>.
             </p>
           </div>
           <div className="step-box min-w-0" data-video-method="bg_video">
-            <b className="text-[0.84rem]">B. 내 배경영상 + 음원·가사</b>
+            <b className="text-[0.84rem]">② 내 배경영상 + 음원·가사</b>
             <p className="mt-1 text-[0.76rem] leading-relaxed text-muted [word-break:keep-all]">
               본인 영상(<b className="text-ink">500MB 이하</b>)에 우리 음원·자막을 합성합니다. 배경이 짧으면 반복, 길면 잘라 곡 길이에
               맞춥니다. 곡 길이 <b className="text-ink">3~6분({VIDEO_AUTO_MIN_SEC}~{VIDEO_AUTO_MAX_SEC}초)</b>.
             </p>
           </div>
           <div className="step-box min-w-0" data-video-method="complete">
-            <b className="text-[0.84rem]">C. 완성본 MP4 그대로</b>
+            <b className="text-[0.84rem]">③ 완성본 MP4 그대로</b>
             <p className="mt-1 text-[0.76rem] leading-relaxed text-muted [word-break:keep-all]">
-              이미 만든 영상(<b className="text-ink">500MB 이하 · 길이 제한 없음</b>)을 가볍게 검증(오디오·해상도)한 뒤
-              업로드합니다. 렌더가 없어 가장 빠릅니다.
+              이미 만든 영상(<b className="text-ink">500MB 이하 · 길이 제한 없음</b>)을 확인(소리·해상도)한 뒤 내 곡에
+              등록합니다. 새로 만들지 않아 가장 빠르며, 횟수는 1회로 셉니다. 유튜브 업로드가 열리면 바로 올릴 수 있습니다.
             </p>
           </div>
         </div>
@@ -216,10 +224,10 @@ export function VideoHubView() {
           <div className="step-box min-w-0" data-video-save="youtube">
             <b className="text-[0.84rem]">📺 본인 유튜브 채널 업로드 (준비 중)</b>
             <p className="mt-1 text-[0.76rem] leading-relaxed text-muted [word-break:keep-all]">
-              기본 <b className="text-ink">비공개</b> · AI 음악 고지(containsSyntheticMedia) 포함 · 내 유튜브 채널에만 올라갑니다.
+              기본 <b className="text-ink">비공개</b> · AI 음악 고지 포함 · 내 유튜브 채널에만 올라갑니다.
             </p>
-            <p className="mt-1 text-[0.74rem] font-bold leading-relaxed text-gold [word-break:keep-all]">
-              준비 중 — 현재는 MP4 저장까지 바로 사용 가능 (Google OAuth 키 설정 전)
+            <p className="mt-1 text-[0.74rem] font-bold leading-relaxed text-ink [word-break:keep-all]">
+              🔧 준비 중 — 지금은 MP4 저장까지 쓸 수 있습니다. 무료 요금제는 유튜브 업로드가 포함되지 않습니다.
             </p>
           </div>
         </div>
@@ -232,7 +240,7 @@ export function VideoHubView() {
             <h2 id="video-limits-title" className="text-[0.95rem] font-black tracking-tight">
               ⏱ 길이 · 파일 · 가사 한도
             </h2>
-            <span className="text-[0.68rem] font-semibold text-muted">실제 코드 기준 수치</span>
+            <span className="text-[0.68rem] font-semibold text-muted">실제 적용 기준</span>
           </div>
           <ul className="mt-2 flex flex-col divide-y divide-line" data-video-limit-rows>
             {LIMIT_ROWS.map((r) => (
@@ -248,9 +256,8 @@ export function VideoHubView() {
             ))}
           </ul>
           <p className="mt-2 text-[0.68rem] leading-relaxed text-muted [word-break:keep-all]">
-            ※ 길이는 서버(/api/video)가 실제로 검사합니다 — 가로 완곡 ①②는 {VIDEO_AUTO_MIN_SEC}초 미만이면 거절(too_short),{' '}
-            {VIDEO_AUTO_MAX_SEC}초를 넘으면 거절(too_long)하고, 완성본 ③은 길이 검사를 하지 않습니다({VIDEO_COMPLETE_MIN_SEC}초
-            미만 파일만 제외).
+            ※ 가로 완곡 ①②는 곡 길이가 {VIDEO_AUTO_MIN_SEC}초보다 짧거나 {VIDEO_AUTO_MAX_SEC}초보다 길면 만들 수 없습니다. 완성본 ③은{' '}
+            {VIDEO_COMPLETE_MIN_SEC}초 이상이면 길이 제한이 없습니다.
           </p>
         </div>
       </section>

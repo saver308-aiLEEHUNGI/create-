@@ -4,7 +4,7 @@
 
 함수
   · submit        — 웹이 새 렌더 작업을 접수하는 서명된 엔드포인트(HTTP 200). render_video 를 spawn 하고 바로 응답.
-  · render_video  — 원곡+가사 → ASS 자막 번인 16:9 MP4·썸네일(CPU 4코어·8GiB, 최대 900초). 끝나면 callback_url 로 서명해 알린다.
+  · render_video  — 원곡+가사 → ASS 자막 번인 16:9 MP4·썸네일(CPU 4코어·8GiB, 최대 1200초). 끝나면 callback_url 로 서명해 알린다.
   · probe         — 경로 ③ 완성본 영상의 메타·해상도·길이·오디오를 가볍게 검증(CPU 1·1GiB, 동기). 렌더비 0원.
   · ytsubmit      — 유튜브 업로드 작업 접수(서명). upload_youtube 를 spawn.
   · upload_youtube— R2 MP4 → YouTube videos.insert(resumable). 끝나면 callback_url 로 서명해 알린다.
@@ -91,7 +91,7 @@ def _report(url: str, data: dict):
             
 
 
-@app.function(cpu=4, memory=8192, timeout=900, max_containers=4, secrets=[secret])
+@app.function(cpu=4, memory=8192, timeout=1200, max_containers=4, secrets=[secret])
 def render_video(job: dict):
     from video_engine import render_video as _render, VideoError
     out = {"job_id": job["job_id"], "type": "render", "ok": False}

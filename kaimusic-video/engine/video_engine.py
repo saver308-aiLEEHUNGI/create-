@@ -24,6 +24,10 @@ MAX_AUDIO_BYTES = 320 * 1024 * 1024
 MAX_COVER_BYTES = 20 * 1024 * 1024
 MAX_VIDEO_BYTES = 500 * 1024 * 1024
 MAX_YOUTUBE_BYTES = 600 * 1024 * 1024
+MAX_SRC_PIXELS = 8192 * 4320      # 회원 영상 해상도 상한(8K) — 초고해상도 한 장으로 메모리를 다 쓰는 것을 막는다
+ENCODE_TIMEOUT = 840              # 6분 곡 + 4K 60fps 배경까지 고려 (modal_app.py render_video timeout=1200 보다 짧아야 한다)
+# 회원이 올린 영상은 확장자만 믿지 않는다 — MP4/MOV·WEBM 만 열고, 파일 안에서 다른 주소·파일을 불러오지 못하게 한다
+SAFE_INPUT = ["-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm"]
 YOUTUBE_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
 YOUTUBE_THUMB_URL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId="
 
@@ -297,8 +301,13 @@ def render_video(job: dict, workdir: str, log=print) -> dict:
     if job.get("bg_video_url"):
         log("배경 영상 내려받는 중")
         download(job["bg_video_url"], os.path.join(workdir, "bg.bin"), MAX_VIDEO_BYTES)
+        bg_info = ffprobe_file(os.path.join(workdir, "bg.bin"))
+        if not bg_info["has_video"]:
+            raise VideoError("no_video", "배경 영상에 영상 트랙이 없습니다.")
+        if bg_info["width"] * bg_info["height"] > MAX_SRC_PIXELS:
+            raise VideoError("bad_video", "배경 영상 해상도가 너무 큽니다.")
         bg_mode = "video"
-        inputs = ["-stream_loop", "-1", "-i", "bg.bin", "-i", "song.bin"]
+        inputs = [*SAFE_INPUT, "-stream_loop", "-1", "-i", "bg.bin", "-i", "song.bin"]
         chain = (
             f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},setsar=1,format=yuv420p"
             + ("," + _sub_filter(has_subs, watermark) if _sub_filter(has_subs, watermark) else "")
@@ -336,7 +345,7 @@ def render_video(job: dict, workdir: str, log=print) -> dict:
         "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
         "-movflags", "+faststart", "out.mp4",
     ]
-    _run(args, cwd=workdir, timeout=540)
+    _run(args, cwd=workdir, timeout=ENCODE_TIMEOUT)
 
     info = ffprobe_file(os.path.join(workdir, "out.mp4"))
     if info["width"] != W or info["height"] != H or not info["has_audio"]:
@@ -392,10 +401,13 @@ def _sha256_file(path: str) -> str:
 
 
 def ffprobe_file(path: str) -> dict:
-    p = subprocess.run(
-        ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
-    )
+    try:
+        p = subprocess.run(
+            ["ffprobe", "-v", "error", *SAFE_INPUT, "-print_format", "json", "-show_format", "-show_streams", path],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        raise VideoError("bad_file", "영상 정보를 읽는 데 너무 오래 걸립니다.")
     if p.returncode != 0:
         raise VideoError("bad_file", "영상 파일을 읽을 수 없습니다.")
     try:
@@ -403,7 +415,8 @@ def ffprobe_file(path: str) -> dict:
     except Exception:
         raise VideoError("bad_file", "영상 정보를 해석할 수 없습니다.")
     streams = d.get("streams") or []
-    v = next((s for s in streams if s.get("codec_type") == "video"), None)
+    # 앨범 표지 그림(attached_pic)은 영상이 아니다 — 표지만 붙은 음원 파일이 '영상'으로 통과하지 않게 뺀다
+    v = next((s for s in streams if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic")), None)
     a = next((s for s in streams if s.get("codec_type") == "audio"), None)
     fmt = d.get("format") or {}
     try:
@@ -453,6 +466,9 @@ def probe_upload(src_url: str, workdir: str, thumb_url: str = None, log=print) -
         "video_codec": info["video_codec"], "audio_codec": info["audio_codec"],
         "format": info["format"], "bytes": os.path.getsize(path),
     }
+    if "mp4" not in info["format"].split(","):   # 이름만 .mp4 인 MKV·WEBM 은 내려받기·유튜브에 video/mp4 로 나가므로 거절
+        out["error"] = "bad_file"
+        return out
     if not info["has_video"]:
         out["error"] = "no_video"
         return out
@@ -463,13 +479,13 @@ def probe_upload(src_url: str, workdir: str, thumb_url: str = None, log=print) -
     if err:
         out["error"] = err
         return out
-    if info["width"] < 240 or info["height"] < 180:
+    if info["width"] < 240 or info["height"] < 180 or info["width"] * info["height"] > MAX_SRC_PIXELS:
         out["error"] = "bad_video"
         return out
     if thumb_url:
         try:
             _run(
-                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{min(2.0, info['duration'] / 2):.2f}",
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *SAFE_INPUT, "-ss", f"{min(2.0, info['duration'] / 2):.2f}",
                  "-i", path, "-frames:v", "1", "-q:v", "3", "thumb.jpg"],
                 cwd=workdir, timeout=120,
             )

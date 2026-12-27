@@ -182,6 +182,36 @@ class RenderTests(unittest.TestCase):
             self.assertAlmostEqual(res["duration_sec"], 30.0, delta=0.6, msg=name)
             self.assertGreater(os.path.getsize(out_mp4), 50_000)
 
+    def _probe(self, name, args):
+        src = os.path.join(self.tmp, name)
+        subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *args, src], check=True)
+        work = os.path.join(self.tmp, "p_" + name); os.makedirs(work, exist_ok=True)
+        self._patch_io({"mem://s": src}, {"mem://t": os.path.join(self.tmp, name + ".jpg")})
+        try:
+            return ve.probe_upload("mem://s", work, thumb_url="mem://t", log=lambda *a: None)
+        except ve.VideoError as e:
+            return {"ok": False, "error": e.code}
+
+    def test_probe_rejects_disguised_files(self):
+        av = ["-f", "lavfi", "-i", "color=c=black:s=320x240:r=10:d=6", "-f", "lavfi", "-i", "sine=440:d=6",
+              "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"]
+        self.assertTrue(self._probe("real.mp4", av)["ok"])
+        self.assertEqual(self._probe("avi.mp4", [*av, "-f", "avi"])["error"], "bad_file")
+        self.assertEqual(self._probe("mkv.mp4", [*av, "-f", "matroska"])["error"], "bad_file")
+
+    def test_probe_rejects_cover_art_only(self):
+        art = os.path.join(self.tmp, "art.jpg")
+        subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=600x600", "-frames:v", "1", art], check=True)
+        res = self._probe("cover_only.mp4", ["-f", "lavfi", "-i", "sine=440:d=6", "-i", art, "-map", "0:a", "-map", "1:v",
+                                             "-c:a", "aac", "-c:v", "copy", "-disposition:v", "attached_pic"])
+        self.assertEqual(res["error"], "no_video")
+
+    def test_probe_rejects_over_8k(self):
+        # 8K fixture: x264 multi-thread frame buffers can exceed a 2GB data ulimit, so keep this fixture single-threaded.
+        res = self._probe("huge.mp4", ["-f", "lavfi", "-i", "color=c=blue:s=8192x8192:r=1:d=6", "-f", "lavfi", "-i", "sine=440:d=6",
+                                       "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+        self.assertEqual(res["error"], "bad_video")
+
     def test_probe_rejects_silent_video(self):
         silent = os.path.join(self.tmp, "silent.mp4")
         subprocess.run(
