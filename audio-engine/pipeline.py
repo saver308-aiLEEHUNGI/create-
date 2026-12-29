@@ -506,6 +506,9 @@ def render(
     out_metrics = analyze_short(x, sr)
     report["input"] = input_metrics
     report["output"] = {**out_metrics, "sample_rate": sr, "bit_depth": bit_depth, "duration_sec": round(x.shape[-1] / sr, 2)}
+    # 음량 맞춤 A/B 클라이언트가 바로 쓰는 평탄한 음량 별칭 (input.lufs / output.lufs 와 같은 값)
+    report["input_lufs"] = input_metrics.get("lufs")
+    report["output_lufs"] = out_metrics.get("lufs")
     report["request"] = {
         "target_lufs": target_lufs,
         "true_peak_dbtp": ceiling,
@@ -520,6 +523,7 @@ def render(
 
 def verify_output(path: str, target_lufs: float, ceiling: float) -> dict[str, Any]:
     """결과물 검증 — LUFS/트루피크가 목표 범위에 들어왔는지 확인."""
+
     x, sr = _load(path)
     lufs = integrated_lufs(x, sr)
     tp = true_peak_db(x, sr)

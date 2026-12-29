@@ -432,6 +432,9 @@ export function StudioView() {
     | {
         input?: { lufs?: number; true_peak_dbtp?: number };
         output?: { lufs?: number; true_peak_dbtp?: number };
+        /** 서버 리포트의 평탄한 음량 별칭 — 음량 맞춤 A/B 가 우선 사용, 없으면 input/output.lufs */
+        input_lufs?: number | null;
+        output_lufs?: number | null;
         applied?: {
           pitch_engine?: "rubberband" | "fallback" | "none";
           reference_match?: { enabled?: boolean; tonal_distance_before_db?: number; tonal_distance_after_db?: number };
@@ -455,8 +458,8 @@ export function StudioView() {
       }
     | null;
 
-  const inLufs = report?.input?.lufs;
-  const outLufs = report?.output?.lufs;
+  const inLufs = report?.input_lufs ?? report?.input?.lufs;
+  const outLufs = report?.output_lufs ?? report?.output?.lufs;
   const beforeLabel = mode === "quick_pro" ? "원본(보컬 스템)" : "원본(전)";
   const appliedUpgrades = report?.applied;
   const breathing = appliedUpgrades?.dynamic_breathing;
