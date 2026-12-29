@@ -134,10 +134,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="app-bg min-h-dvh">
       <header ref={headerRef} className="glass sticky top-0 z-30 border-b border-line">
         <div className="mx-auto flex max-w-shell items-center justify-between gap-3 px-4 py-2.5">
-          <Link href="/" className="flex items-center gap-2.5">
+          <Link href="/" className="flex shrink-0 items-center gap-2.5">
             <LogoMark />
-            <span className="flex flex-col leading-none">
-              <span className="text-[1.06rem] font-black tracking-tight">K-AI MUSIC</span>
+            <span className="flex flex-col leading-none whitespace-nowrap">
+              <span className="whitespace-nowrap text-[1.06rem] font-black tracking-tight">K-AI MUSIC</span>
               <span className="mt-0.5 hidden text-[0.58rem] font-extrabold tracking-[0.2em] text-muted sm:block">
                 KOREA AI MUSIC
               </span>
@@ -147,20 +147,23 @@ export function AppShell({ children }: { children: ReactNode }) {
             </span>
           </Link>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <Link
               href={PRICING_NAV.href}
-              className={`btn-sub inline-flex items-center gap-1 px-2.5 py-1.5 text-[0.72rem] sm:px-3 sm:text-[0.74rem] ${isActive(pathname, PRICING_NAV.href) ? "border-primary text-primary" : ""}`}
+              className={`btn-sub inline-flex items-center gap-1 whitespace-nowrap px-2.5 py-1.5 text-[0.72rem] sm:px-3 sm:text-[0.74rem] ${isActive(pathname, PRICING_NAV.href) ? "border-primary text-primary" : ""}`}
               data-nav-pricing
             >
               💳 요금제
             </Link>
-            <Link
-              href="/cs"
-              className={`btn-sub hidden px-3 py-1.5 text-[0.74rem] sm:inline-flex ${isActive(pathname, "/cs") ? "border-primary text-primary" : ""}`}
-            >
-              💬 문의 · 의견
-            </Link>
+            {/* 모바일에서는 서브바의 💬 문의 · 의견 알약으로 대신한다 (btn-sub 의 display 가 hidden 유틸을 덮지 않게 바깥 span 으로 숨김) */}
+            <span className="hidden sm:inline-flex">
+              <Link
+                href="/cs"
+                className={`btn-sub whitespace-nowrap px-3 py-1.5 text-[0.74rem] ${isActive(pathname, "/cs") ? "border-primary text-primary" : ""}`}
+              >
+                💬 문의 · 의견
+              </Link>
+            </span>
             {demo ? <span className="tag tag-sel">체험 모드</span> : null}
             {user ? (
               <>
@@ -170,20 +173,20 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span className="hidden text-[0.74rem] font-semibold text-muted md:inline">
                   {user.name} · {plan?.label}
                 </span>
-                <button type="button" className="btn-sub px-3 py-1.5 text-[0.74rem]" onClick={() => void signOut()}>
+                <button type="button" className="btn-sub whitespace-nowrap px-3 py-1.5 text-[0.74rem]" onClick={() => void signOut()}>
                   로그아웃
                 </button>
               </>
             ) : loading ? (
               <span
-                className="btn-sub px-3 py-1.5 text-[0.74rem] opacity-70"
+                className="btn-sub whitespace-nowrap px-3 py-1.5 text-[0.74rem] opacity-70"
                 aria-live="polite"
                 data-session-loading
               >
                 세션 확인 중…
               </span>
             ) : (
-              <button type="button" className="btn px-4 py-2 text-[0.8rem]" onClick={openLogin}>
+              <button type="button" className="btn whitespace-nowrap px-4 py-2 text-[0.8rem]" onClick={openLogin}>
                 로그인
               </button>
             )}
