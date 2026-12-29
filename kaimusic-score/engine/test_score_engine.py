@@ -296,6 +296,84 @@ class HarmonyFixTest(unittest.TestCase):
         self.assertEqual(T2[0]["n"][0][2] % 12, 72 % 12)
 
 
+class MelodyOctaveTest(unittest.TestCase):
+    """주선율 옥타브 정규화 — 낮게 잡힌 멜로디(소프라노·단선 악보)를 높은음자리표/소프라노 음역으로 올린다."""
+
+    def _notes(self, pitches):
+        return [dict(c="가", n=[(i * 4, i * 4 + 4, p)]) for i, p in enumerate(pitches)]
+
+    def _chords(self, nbeats, tonic=11):
+        # B(11) / F#(6) 두 화음을 번갈아 4박씩
+        return {i: (tonic, 0) if (i // 4) % 2 == 0 else ((tonic + 7) % 12, 0) for i in range(nbeats)}
+
+    def test_low_satb_melody_lifted_and_cross_reduced(self):
+        # B2~G#3 수준의 낮게 잡힌 주선율 4마디 (B 장조)
+        pitches = [47, 49, 51, 52, 49, 51, 54, 56, 54, 51, 49, 47, 51, 54, 56, 54]
+        # (a) 옥타브를 그대로 둔 채 편곡하면 소프라노가 알토 아래로 내려가 성부 교차가 생긴다
+        g0 = se.Song(beats=4, tonic=11, minor=False, bpm=100)
+        g0.notes = self._notes(pitches); g0.chords = self._chords(16)
+        (A0, T0, B0), CH0 = se.arrange_satb(g0, 0, 4)
+        slots0 = se._chord_slot_map(CH0, g0, 0, 4)
+        grids0 = {v: se._voice_grid(n, 0, 64) for v, n in (("S", g0.notes), ("A", A0), ("T", T0), ("B", B0))}
+        cnt0, _ = se._harmony_scan(grids0, slots0, g0.bar)
+        self.assertGreater(cnt0["cross"], 0)
+        # (b) 혼성 4부 소프라노 정규화 → 중앙값이 C4(60) 이상으로 올라간다
+        g = se.Song(beats=4, tonic=11, minor=False, bpm=100)
+        g.notes = self._notes(pitches); g.chords = self._chords(16)
+        info = se.normalize_melody_octave(g.notes, satb=True)
+        ps = [p for o in g.notes for _, _, p in o["n"]]
+        self.assertEqual(info["octaves"], 1)
+        self.assertGreaterEqual(float(np.median(ps)), 60)             # 정상 소프라노 음역
+        self.assertLessEqual(max(ps), se.MELODY_MAX_NOTE)             # G5(79) 이탈 방어
+        self.assertEqual(ps, [p + 12 for p in pitches])
+        self.assertIn("낮게 잡힌 주선율을 혼성 4부 소프라노 음역에 맞게 +1옥타브 올렸습니다.", info["warnings"])
+        # (c) 옥타브를 올린 뒤 편곡·화성 교정 → S < A 성부 교차 0건
+        (A, T, Bs), CH = se.arrange_satb(g, 0, 4)
+        A, T, Bs, rep = se.fix_satb_harmony(g, A, T, Bs, CH, 0, 4)
+        self.assertEqual(rep["soprano_octave_lift"], 0)              # 이미 올라가 있으니 추가 이조 없음
+        self.assertGreaterEqual(rep["soprano_median"], 60)
+        self.assertEqual(rep["after_detail"]["cross"], 0)
+        self.assertLess(rep["after_detail"]["cross"], cnt0["cross"])
+
+    def test_low_melody_single_line_lifted_with_warning(self):
+        # A2~F#3 — 단선 멜로디가 높은음자리표 아래 덧줄로 계속 내려가는 경우
+        pitches = [45, 47, 49, 50, 47, 49, 52, 54, 52, 49, 47, 45, 49, 52, 54, 52]
+        notes = self._notes(pitches)
+        info = se.normalize_melody_octave(notes, satb=False)
+        ps = [p for o in notes for _, _, p in o["n"]]
+        self.assertEqual(info["octaves"], 1)
+        self.assertEqual(ps, [p + 12 for p in pitches])
+        self.assertGreaterEqual(float(np.median(ps)), se.MELODY_MIN_MEDIAN)   # A3(57) 이상
+        self.assertIn("낮게 잡힌 주선율을 높은음자리표에 맞게 +1옥타브 올려 표기했습니다.", info["warnings"])
+
+    def test_normal_range_melody_untouched(self):
+        # E4~C#5 정상 음역(중앙값 68.5) — 단선·혼성 4부 어느 쪽도 절대 건드리지 않는다
+        pitches = [64, 66, 68, 69, 66, 68, 71, 73, 71, 68, 66, 64, 68, 71, 73, 71]
+        for satb in (False, True):
+            notes = self._notes(pitches)
+            before = [tuple(x) for o in notes for x in o["n"]]
+            info = se.normalize_melody_octave(notes, satb=satb)
+            self.assertEqual([tuple(x) for o in notes for x in o["n"]], before)
+            self.assertEqual((info["octaves"], info["section_notes"], info["outlier_notes"]), (0, 0, 0))
+            self.assertEqual(info["warnings"], [])
+            self.assertEqual(info["before_median"], info["after_median"])
+
+    def test_low_section_lifted_while_normal_part_kept(self):
+        # 「주의 능력으로」처럼 절만 한 옥타브 낮게 잡힌 곡: 전체 중앙값은 60 이상이라 전체 이조는 안 하되 저음 절만 올린다
+        hi = [59, 61, 63, 61, 63, 66, 64, 63, 61, 59, 63, 61, 66, 63, 61, 59]   # B3~F#4
+        lo = [p - 12 for p in hi]                                               # B2~F#3 (한 옥타브 낮은 절)
+        pitches = lo * 2 + hi * 4
+        notes = self._notes(pitches)
+        info = se.normalize_melody_octave(notes, satb=True)
+        ps = [p for o in notes for _, _, p in o["n"]]
+        self.assertEqual(info["octaves"], 0)                       # 전체 중앙값 >= 60 이므로 전체 이조 없음
+        self.assertGreater(info["section_notes"], 0)
+        self.assertGreaterEqual(float(np.median(ps)), 60)
+        self.assertEqual(ps[:32], [p + 12 for p in pitches[:32]])   # 저음 절은 한 옥타브 위로
+        self.assertEqual(ps[32:], pitches[32:])                     # 정상 파트는 그대로
+        self.assertTrue(any("저음으로 잡힌 주선율" in w for w in info["warnings"]))
+
+
 class ApiCompatTest(unittest.TestCase):
     def test_transcribe_signature_keeps_old_args_and_adds_new(self):
         import inspect

@@ -3,7 +3,7 @@
 추가 산출물: MIDI(.mid), L/R 검산 음원(L=악보 피아노·R=원곡 보컬), 보컬/반주 스템 MP3, 가사+코드 요약 PDF.
 transcribe() 하나만 밖에서 부르면 된다.
 """
-import io, json, os, re, subprocess
+import copy, io, json, os, re, subprocess
 from dataclasses import dataclass, field
 import numpy as np, soundfile as sf, librosa, onnxruntime as ort
 
@@ -580,6 +580,85 @@ def arrange_satb(g, b0, b1):
 SATB_RANGE = {"S": (60, 79), "A": (55, 74), "T": (48, 67), "B": (40, 60)}   # S C4~G5, A G3~D5, T C3~G4, B E2~C4
 
 
+# ------------------------------------------------------------ 6-0. 주선율 옥타브 정규화 (낮게 잡힌 멜로디 → 높은음자리표·소프라노 음역)
+MELODY_MIN_MEDIAN = 57        # 단선 멜로디: 전체 중앙값이 A3(57) 미만이면 +1옥타브 (높은음자리표 가독성)
+SATB_S_MIN_MEDIAN = 60        # 혼성 4부 소프라노: C4(60) 미만이면 +1옥타브 (C4~G5)
+MELODY_MAX_NOTE = 79          # G5 — 옥타브를 올린 뒤 최고음이 이 높이를 넘지 않게 제한
+OCTAVE_BELOW_BAND = 6         # 테시투라(중앙값)보다 이만큼(반음) 넘게 낮은 구간은 한 옥타브 하향 오류로 본다
+OCTAVE_ABOVE_BAND = 10
+OCTAVE_SWITCH_PENALTY = 9.0   # 구간 옥타브 전환 벌점 (동적 계획법)
+
+
+def normalize_melody_octave(notes, satb=False):
+    """주선율(notes=[{'n': [(a, e, p), ...]}, ...])의 옥타브를 음역에 맞게 다듬는다. notes 의 n 을 직접 바꾼다.
+    ① 전체 중앙 음높이가 기준(satb: C4=60, 단선: A3=57)보다 낮으면 주선율 전체를 +12 반음 올린다(최고음이 G5=79를 넘지 않는 만큼만 반복).
+    ② 남성 저음 절·F0 옥타브 하향처럼 테시투라보다 한 옥타브 가까이 낮게 이어지는 저음 구간은 동적 계획법(상태 0 / +1옥타브, 전환 벌점)으로 구간째 한 옥타브 올린다.
+    ③ 밴드 아래에 남은 고립된 저음 음(앞뒤 음 중앙값에 +1옥타브 쪽이 더 가까움)도 한 옥타브 올린다.
+    반환: dict(octaves, section_notes, outlier_notes, before_median, after_median, lo, hi, warnings=[...])
+    """
+    out = dict(octaves=0, section_notes=0, outlier_notes=0, before_median=0.0, after_median=0.0, lo=None, hi=None, warnings=[])
+    if not notes: return out
+    pitches = lambda: [int(p) for o in notes for _, _, p in (o.get("n") or [])]
+    ps = pitches()
+    if not ps: return out
+    out["before_median"] = float(np.median(ps))
+    min_median = SATB_S_MIN_MEDIAN if satb else MELODY_MIN_MEDIAN
+    while out["octaves"] < 2 and float(np.median(ps)) < min_median:   # ① 전체 옥타브 올림
+        if float(np.percentile(ps, 95)) + 12 > MELODY_MAX_NOTE: break  # 최고음이 G5를 크게 넘어갈 만큼은 올리지 않는다
+        for o in notes: o["n"] = [(a, e, p + 12) for a, e, p in o["n"]]
+        ps = pitches(); out["octaves"] += 1
+    if out["octaves"]:
+        out["warnings"].append("낮게 잡힌 주선율을 혼성 4부 소프라노 음역에 맞게 +1옥타브 올렸습니다." if satb
+                               else "낮게 잡힌 주선율을 높은음자리표에 맞게 +1옥타브 올려 표기했습니다.")
+    # ② 저음 구간 되돌림 — 동적 계획법(상태 0: 그대로, 상태 1: +1옥타브)
+    M = float(np.median(ps)); lo = M - OCTAVE_BELOW_BAND; hi = M + OCTAVE_ABOVE_BAND
+    out["lo"], out["hi"] = lo, hi
+    n = len(notes); T = OCTAVE_SWITCH_PENALTY; INF = 1e18
+    def cost(o, k):
+        c = 0.0
+        for _, _, p in o["n"]:
+            q = p + 12 * k
+            if q > MELODY_MAX_NOTE: return INF
+            if q < lo: c += (lo - q) ** 2
+            elif q > hi: c += (q - hi) ** 2
+        return c
+    D = [cost(notes[0], 0), cost(notes[0], 1)]; back = []
+    for i in range(1, n):
+        row = []
+        for k in (0, 1):
+            a0 = D[0] + (T if k else 0.0); a1 = D[1] + (T if not k else 0.0)
+            row.append((a0, 0) if a0 <= a1 else (a1, 1))
+        back.append([r[1] for r in row]); D = [row[0][0] + cost(notes[i], 0), row[1][0] + cost(notes[i], 1)]
+    k = 0 if D[0] <= D[1] else 1; path = [k]
+    for bk in back[::-1]:
+        k = bk[k]; path.append(k)
+    path.reverse()
+    for i, k_ in enumerate(path):
+        if k_:
+            notes[i]["n"] = [(a, e, p + 12) for a, e, p in notes[i]["n"]]; out["section_notes"] += len(notes[i]["n"])
+    # ③ 밴드 아래에 남은 고립 저음 — 앞뒤 음 중앙값에 +1옥타브 쪽이 더 가까우면 올린다
+    flat = sorted(((a, i, j, p) for i, o in enumerate(notes) for j, (a, e, p) in enumerate(o["n"])), key=lambda x: x[0])
+    idx = 0
+    while idx < len(flat):
+        if flat[idx][3] < lo:
+            j = idx
+            while j < len(flat) and flat[j][3] < lo: j += 1
+            ctx = ([flat[idx - 1][3]] if idx > 0 else []) + ([flat[j][3]] if j < len(flat) else [])
+            if ctx:
+                nmed = float(np.median(ctx)); rp = float(np.median([x[3] for x in flat[idx:j]]))
+                if rp + 12 <= min(MELODY_MAX_NOTE, hi) and abs(rp + 12 - nmed) <= abs(rp - nmed) - 2:
+                    for (a, i, jj, p) in flat[idx:j]:
+                        notes[i]["n"][jj] = (a, notes[i]["n"][jj][1], p + 12); out["outlier_notes"] += 1
+            idx = j
+        else: idx += 1
+    if out["section_notes"]:
+        out["warnings"].append(f"저음으로 잡힌 주선율 {out['section_notes']}음을 한 옥타브 올려 음역에 맞췄습니다.")
+    if out["outlier_notes"]:
+        out["warnings"].append(f"옥타브가 낮게 잡힌 주선율 {out['outlier_notes']}음을 한 옥타브 올렸습니다.")
+    out["after_median"] = float(np.median(pitches()))
+    return out
+
+
 def _chord_pcs(ch):
     r = int(ch[0]) % 12; mi = bool(ch[1])
     return {r, (r + (3 if mi else 4)) % 12, (r + 7) % 12}
@@ -644,10 +723,16 @@ def _harmony_scan(grids, chord_slots, B, ranges=SATB_RANGE):
 
 
 def fix_satb_harmony(g, A, T, Bs, CH, b0, b1, max_rounds=3):
-    """혼성 4부(A/T/B)를 화성학 규칙으로 자동 검사·교정한다. 소프라노(원곡 멜로디, g.notes)는 절대 건드리지 않는다.
+    """혼성 4부(A/T/B)를 화성학 규칙으로 자동 검사·교정한다. 소프라노(원곡 멜로디, g.notes)는 옥타브 정규화(낮을 때만) 밖에는 건드리지 않는다.
     규칙: 음역 보호 · 성부 교차 금지 · 반음/장7도 불협화음 회피 · 병행 5도·8도 완화 → 안 풀리면 S 유니즌/옥타브 폴백.
     (규칙 기반 충돌·교차·병행 자동 교정이며 바흐급 예술적 대위법이 아니다.)
     반환: (A, T, Bs, harmony_report)."""
+    # 소프라노 음역 검증(안전망) — 호출부에서 옥타브를 맞추지 못한 낮은 주선율(중앙값 < C4)이 있으면 여기서 한 옥타브 올린다
+    sp_now = [p for o in g.notes for _, _, p in (o.get("n") or [])]
+    soprano_octave_lift = 0
+    while sp_now and float(np.median(sp_now)) < SATB_RANGE["S"][0] and float(np.percentile(sp_now, 95)) + 12 <= MELODY_MAX_NOTE:
+        for o in g.notes: o["n"] = [(a, e, p + 12) for a, e, p in o["n"]]
+        sp_now = [p + 12 for p in sp_now]; soprano_octave_lift += 1
     lo, hi = b0 * g.bar, b1 * g.bar; B = g.bar
     chord_slots = _chord_slot_map(CH, g, b0, b1)
     notes_ref = {"A": A, "T": T, "B": Bs}
@@ -788,9 +873,11 @@ def fix_satb_harmony(g, A, T, Bs, CH, b0, b1, max_rounds=3):
                 if moved: break
             if not moved: break
     after_cnt, after_bars = _harmony_scan(grids, chord_slots, B); after_issues = sum(after_cnt.values())
+    sp_now = [p for o in g.notes for _, _, p in o["n"]]
     report = dict(before_issues=int(before_issues), after_issues=int(after_issues), fixed_count=int(max(0, before_issues - after_issues)),
                   remaining_bars=[int(x) for x in after_bars], unison_fallbacks=int(unison_fallbacks),
-                  before_detail={k: int(v) for k, v in before_cnt.items()}, after_detail={k: int(v) for k, v in after_cnt.items()})
+                  before_detail={k: int(v) for k, v in before_cnt.items()}, after_detail={k: int(v) for k, v in after_cnt.items()},
+                  soprano_octave_lift=int(soprano_octave_lift), soprano_median=round(float(np.median(sp_now)), 1) if sp_now else None)
     return A, T, Bs, report
 
 
@@ -980,9 +1067,10 @@ def transcribe(audio, lyrics, title, out_dir, bpm=None, key=None, feel=None, sat
     c, b, chroma, first = beat_grid(inst, g, bpm, feel, meter=meter_hint); find_key(chroma, m[ok] - g.tuning, g, key); find_chords(c, b, first, g)
     find_notes(v16, G, al, words, f0, g, timed=lyrics_timed)
     if lyrics_timed and getattr(g, "timed_used", False): g.warnings.append("타임코드 가사(.lrc/.srt)의 시각을 가사 위치에 함께 반영했습니다.")
-    if np.median([o["n"][0][2] for o in g.notes]) < 59:
-        for o in g.notes: o["n"] = [(a, e, p + 12) for a, e, p in o["n"]]
-        g.warnings.append("낮은 목소리라 실제보다 한 옥타브 높게 적었습니다.")
+    # 주선율 옥타브 정규화 — 낮게 잡힌 주선율(중앙값 < A3)은 높은음자리표에 맞게 +1옥타브 올려 적는다
+    mel_norm = normalize_melody_octave(g.notes, satb=False)
+    g.warnings.extend(w for w in mel_norm["warnings"] if w not in g.warnings)
+    S_raw = [dict(o, n=list(o["n"])) for o in g.notes] if satb else None   # 소프라노는 정규화 전 원본에서 따로 맞춘다(기준이 다르다)
     progress("악보 그리기"); B = g.bar; b0 = g.notes[0]["n"][0][0] // B; b1 = (g.notes[-1]["n"][-1][1] + B - 1) // B
     p = os.path.join(out_dir, "melody"); _save([_part(g.notes, b0, b1, g, clef.TrebleClef(), "", g.chords)], p, title)
     files = {"melody_pdf": p + ".pdf", "melody_xml": p + ".musicxml"}
@@ -990,17 +1078,22 @@ def transcribe(audio, lyrics, title, out_dir, bpm=None, key=None, feel=None, sat
               fifths=g.fifths, bars=_events_for(g.notes, b0, b1, g, g.chords), satb=None, style_mode=style_mode)
     satb_notes = None
     if satb:
-        (A, T, Bs), CH = arrange_satb(g, b0, b1)
-        A, T, Bs, harmony_report = fix_satb_harmony(g, A, T, Bs, CH, b0, b1)   # 화성학 규칙 기반 자동 검산·교정
+        # 소프라노는 멜로디와 별도 사본 — 기준이 다르다(소프라노 C4=60 미만이면 +1옥타브, C4~G5)
+        S_notes = S_raw
+        sop_norm = normalize_melody_octave(S_notes, satb=True)
+        g.warnings.extend(w for w in sop_norm["warnings"] if w not in g.warnings)
+        gs = copy.copy(g); gs.notes = S_notes
+        (A, T, Bs), CH = arrange_satb(gs, b0, b1)
+        A, T, Bs, harmony_report = fix_satb_harmony(gs, A, T, Bs, CH, b0, b1)   # 화성학 규칙 기반 자동 검산·교정
         p = os.path.join(out_dir, "satb")
-        _save([_part(g.notes, b0, b1, g, clef.TrebleClef(), "S", CH, voice="소프라노"), _part(A, b0, b1, g, clef.TrebleClef(), "A", first=False, voice="알토"),
+        _save([_part(S_notes, b0, b1, g, clef.TrebleClef(), "S", CH, voice="소프라노"), _part(A, b0, b1, g, clef.TrebleClef(), "A", first=False, voice="알토"),
                _part(T, b0, b1, g, clef.Treble8vbClef(), "T", first=False, voice="테너"), _part(Bs, b0, b1, g, clef.BassClef(), "B", first=False, voice="베이스")], p, title + " (혼성 4부)", True)
         files.update(satb_pdf=p + ".pdf", satb_xml=p + ".musicxml"); g.warnings.append("4부의 알토·테너·베이스는 AI가 새로 붙인 편곡입니다.")
-        sj["satb"] = dict(S=_events_for(g.notes, b0, b1, g, CH), A=_events_for(A, b0, b1, g, {}), T=_events_for(T, b0, b1, g, {}), B=_events_for(Bs, b0, b1, g, {}))
+        sj["satb"] = dict(S=_events_for(S_notes, b0, b1, g, CH), A=_events_for(A, b0, b1, g, {}), T=_events_for(T, b0, b1, g, {}), B=_events_for(Bs, b0, b1, g, {}))
         sj["harmony_report"] = harmony_report
         if harmony_report.get("fixed_count", 0) > 0:
             g.warnings.append(f"4부 화성 자동 검사로 {harmony_report['fixed_count']}곳을 고쳤습니다(화성학 규칙 기반 · 예술적 대위법 아님). 남은 확인 {len(harmony_report.get('remaining_bars', []))}마디.")
-        satb_notes = dict(S=g.notes, A=A, T=T, B=Bs)
+        satb_notes = dict(S=S_notes, A=A, T=T, B=Bs)
     sj["review_summary"] = compute_review_summary(sj)
     # 추가 산출물 — 하나가 실패해도 악보 본체는 성공시킨다
     offset = float(g.t0 + b0 * B * g.u); u = float(g.u)
