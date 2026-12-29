@@ -92,6 +92,107 @@ export function isLrcText(text: string): boolean {
   return /\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/.test(String(text ?? ""));
 }
 
+// ------------------------------------------------------------- SRT·파일 불러오기 ----
+const SRT_TIME = /(\d{1,3}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,3}):(\d{2}):(\d{2})[,.](\d{1,3})/;
+
+/** SRT 자막 텍스트인가 (00:00:12,300 --> 00:00:15,000) */
+export function isSrtText(text: string): boolean {
+  return SRT_TIME.test(String(text ?? ""));
+}
+
+const srtSec = (h: string, m: string, s: string, f: string) =>
+  round2(Number(h) * 3600 + Number(m) * 60 + Number(s) + Number(f) / Math.pow(10, f.length));
+
+/** SRT → [{t, end, text}] (시간 오름차순). 번호 줄·HTML 태그(<i>)·ASS 태그({\an8})는 걷어낸다. */
+export function parseSrt(input: string): Array<{ t: number; end: number; text: string }> {
+  const raw = String(input ?? "").replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "");
+  const out: Array<{ t: number; end: number; text: string }> = [];
+  for (const block of raw.split(/\n{2,}/)) {
+    const rows = block.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
+    if (!rows.length) continue;
+    const ti = rows.findIndex((l) => SRT_TIME.test(l));
+    if (ti < 0) continue;
+    const m = SRT_TIME.exec(rows[ti]);
+    if (!m) continue;
+    const t = srtSec(m[1], m[2], m[3], m[4]);
+    const end = srtSec(m[5], m[6], m[7], m[8]);
+    const text = rows
+      .slice(ti + 1)
+      .join(" ")
+      .replace(/<[^>]+>/g, "")
+      .replace(/\{[^}]*\}/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!text || !Number.isFinite(t)) continue;
+    out.push({ t, end: Number.isFinite(end) && end > t ? end : t, text });
+  }
+  out.sort((a, b) => a.t - b.t);
+  return out;
+}
+
+/** 초 → LRC 타임코드 [mm:ss.xx] */
+export function formatLrcTime(sec: number): string {
+  const cs = Math.max(0, Math.round((Number(sec) || 0) * 100));
+  const m = Math.floor(cs / 6000);
+  const s = Math.floor((cs % 6000) / 100);
+  const c = cs % 100;
+  return `[${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(c).padStart(2, "0")}]`;
+}
+
+/** SRT → LRC 텍스트 (기존 LRC 타임코드 파이프라인을 그대로 재사용한다) */
+export function srtToLrc(input: string): string {
+  return parseSrt(input)
+    .map((p) => `${formatLrcTime(p.t)}${p.text}`)
+    .join("\n");
+}
+
+export type LyricsFormat = "lrc" | "srt" | "text";
+
+export function detectLyricsFormat(text: string): LyricsFormat {
+  if (isSrtText(text)) return "srt";
+  if (isLrcText(text)) return "lrc";
+  return "text";
+}
+
+/**
+ * 가사 파일 바이트 → 문자열. UTF-8 우선(엄격) → 실패하면 EUC-KR/CP949 자동 폴백.
+ * 어르신·초보자가 메모장 기본 저장(ANSI/CP949)으로 올린 .txt 도 읽히게 한다.
+ */
+export function decodeLyricsBuffer(buf: ArrayBuffer): { text: string; encoding: "utf-8" | "euc-kr" } {
+  const bytes = new Uint8Array(buf);
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return { text: text.replace(/^\uFEFF/, ""), encoding: "utf-8" };
+  } catch {
+    /* UTF-8 이 아니면 EUC-KR(CP949) 로 */
+  }
+  try {
+    const text = new TextDecoder("euc-kr").decode(bytes);
+    return { text: text.replace(/^\uFEFF/, ""), encoding: "euc-kr" };
+  } catch {
+    return { text: new TextDecoder("utf-8").decode(bytes).replace(/^\uFEFF/, ""), encoding: "utf-8" };
+  }
+}
+
+/** 불러온 가사 글 → 화면·API 가 쓰는 형식으로 정리 (.srt 는 LRC 타임코드로 바꿔 넣는다) */
+export function importLyricsText(raw: string): { lyrics: string; mode: SyncMode; format: LyricsFormat; count: number } {
+  const fmt = detectLyricsFormat(raw);
+  if (fmt === "srt") {
+    const lrc = srtToLrc(raw);
+    return { lyrics: lrc, mode: "lrc", format: "srt", count: parseLrc(lrc).length };
+  }
+  if (fmt === "lrc") {
+    return { lyrics: String(raw ?? "").trim(), mode: "lrc", format: "lrc", count: parseLrc(raw).length };
+  }
+  const text = String(raw ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+    .join("\n");
+  return { lyrics: text, mode: "even", format: "text", count: splitLyricLines(text).length };
+}
+
 /**
  * 가사 + (선택) 영어 병행 + (선택) 줄별 시간 → 최종 자막 스케줄.
  * mode 를 주지 않으면 LRC 태그가 있을 때만 LRC 로, 아니면 even 으로 처리한다.

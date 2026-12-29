@@ -7,12 +7,12 @@
  * 가사는 LRC 불러오기 / 줄별 시간 직접 입력 / 균등 자동 배분(폴백) + 영어 병행 열(+AI 번역).
  * 완성된 영상은 MP4 다운로드(강제 attachment) 또는 본인 유튜브 채널 자동 업로드(기본 비공개).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { SHORTFORM_MV_URL } from "@/lib/linked-apps";
 import {
-  GRADIENT_LABEL,
   PRIVACY_LABEL,
+  SYNC_SOURCE_LABEL,
   VIDEO_PATH_LABEL,
   putFileToSignedUrl,
   videoFetch,
@@ -22,10 +22,24 @@ import {
   type YoutubeInfo,
 } from "@/lib/video/client";
 import {
+  BG_CATEGORIES,
+  DEFAULT_BG,
+  DEFAULT_LEAD_SEC,
+  LEAD_OPTIONS,
+  backgroundLabel,
+  backgroundThumbStyle,
+  backgroundsByCategory,
+  getBackground,
+  scrimAlpha,
+  type BgCategoryId,
+} from "@/lib/video/video-backgrounds";
+import {
   alignEnglishLines,
+  decodeLyricsBuffer,
   defaultYoutubeDescription,
   defaultYoutubeTitle,
   evenTimes,
+  importLyricsText,
   isLrcText,
   parseLrc,
   splitLyricLines,
@@ -34,20 +48,21 @@ import {
 import { VIDEO_COMPLETE_MONTHLY_EXEMPT, VIDEO_COMPLETE_QUOTA_NOTE, YOUTUBE_UNVERIFIED_MAX_SEC, validateVideoDuration } from "@/lib/video/video-limits";
 
 export const VIDEO_NOTICE = {
-  title: "3~6분 완곡 가사 영상(180~360초) · 16:9 1920×1080 30fps MP4 · 한·영 2줄 자막",
+  title: "3~6분 완곡 가사 영상(180~360초) · 16:9 1920×1080 30fps MP4 · 한·영 2줄 자막 · 배경 80종",
   lines: [
     "⏱ 시간 한도: 곡 길이 3분(180초) ~ 6분(360초)만 서버가 완곡 영상으로 만들어 줍니다(경로 ①·②). 완성본 MP4를 그대로 올리는 경로 ③은 길이 제한 없음 · 500MB 이하입니다(5초 미만 파일만 제외). 커버 이미지는 15MB 이하, 가사는 최대 120줄 · 한 줄 160자 · 전체 9,000자까지입니다.",
-    `경로 ① 자동 생성(그라데이션·커버 배경) ② 내 배경 영상(최대 500MB)에 음원·가사를 입히기 ③ 완성본 MP4(최대 500MB) 그대로 — ②③은 짧으면 반복·길면 잘라 곡 길이에 맞추거나(②), 렌더 없이 가볍게 검증만 합니다(③). ${
+    `경로 ① 자동 생성(배경 80종·커버 배경) ② 내 배경 영상(최대 500MB)에 음원·가사를 입히기 ③ 완성본 MP4(최대 500MB) 그대로 — ②③은 짧으면 반복·길면 잘라 곡 길이에 맞추거나(②), 렌더 없이 가볍게 검증만 합니다(③). ${
       VIDEO_COMPLETE_MONTHLY_EXEMPT ? `${VIDEO_COMPLETE_QUOTA_NOTE}(하루 3곡 한도는 그대로).` : "③도 월 횟수 1회를 씁니다."
     }`,
     `무료는 한 달 1곡(워터마크·유튜브 업로드 불가) · 일반(월 5곡) · 실버(월 10곡) · 골드(월 15곡)${
       VIDEO_COMPLETE_MONTHLY_EXEMPT ? " — ①②가 셉니다" : ""
     }. 오픈 베타에서도 하루 3곡(③ 포함)·동시 1곡까지만 만들 수 있습니다(관리자 제외).`,
     "실패하거나 30분이 넘으면 횟수는 돌려받습니다. 같은 곡을 같은 설정으로 다시 만들면 24시간 안에는 횟수 차감 없이 기존 결과를 다시 씁니다. 완성 영상은 30일 뒤 자동 삭제됩니다.",
-    "가사 시간 기본값 ‘균등 자동 배분’은 곡 길이를 가사 줄 수로 똑같이 나누기만 해서 노래(전주·간주·박자)와 안 맞을 수 있습니다. 정확히 맞추려면 LRC 파일을 불러오거나 ‘줄별 시간 직접 입력’을 이용해 주세요.",
+    "가사가 없어도 괜찮아요 — 음원만 올리면 AI가 듣고 가사를 받아쓰고(틀릴 수 있음), 가사 글자만 붙여 넣으면 노래에 맞춰 자동으로 시간을 맞춥니다(보컬 분리 정렬 → 안 되면 전주·간주를 건너뛰어 에너지 구간에만 배치). .txt · .lrc · .srt 파일을 불러오면 적힌 타임코드를 그대로 씁니다.",
+    "노래가 나오기 직전에 자막이 먼저 뜨게 ‘선행 표시’(기본 0.5초 먼저)와 현재 줄 아래에 다음 줄을 작고 은은하게 미리 보여 주는 ‘다음 줄 미리보기’(기본 켜짐)를 쓸 수 있습니다.",
     "유튜브 자동 업로드는 내 유튜브 채널에만, 기본 ‘비공개’로 올라갑니다. AI 생성 음악 고지(containsSyntheticMedia)를 함께 보냅니다.",
   ],
-  credit: "한글 글꼴: Pretendard · 나눔명조(OFL) · 자막은 libass(ASS)로 영상에 직접 새깁니다.",
+  credit: "한글 글꼴: Pretendard · 나눔명조(OFL) · 자막은 libass(ASS)로 영상에 직접 새깁니다 · 자동 싱크: UVR 보컬 분리 + SenseVoice(오픈소스) + 에너지 VAD",
 };
 
 const DEFAULT_TAGS = "AI음악, 가사영상, AIMusic, KAI_MUSIC";
@@ -156,7 +171,11 @@ export default function VideoPanel({
   const [loadErr, setLoadErr] = useState("");
 
   const [path, setPath] = useState<"auto" | "bg_video" | "complete">("auto");
-  const [bg, setBg] = useState<string>("gradient1");
+  const [bg, setBg] = useState<string>(DEFAULT_BG);
+  const [bgCat, setBgCat] = useState<BgCategoryId>(() => (getBackground(DEFAULT_BG)?.cat ?? "space") as BgCategoryId);
+  const [leadSec, setLeadSec] = useState<number>(DEFAULT_LEAD_SEC);
+  const [showNext, setShowNext] = useState<boolean>(true);
+  const [lyricsFileMsg, setLyricsFileMsg] = useState("");
   const [font, setFont] = useState<string>("pretendard");
   const [lyrics, setLyrics] = useState("");
   const [lyricsEn, setLyricsEn] = useState("");
@@ -283,7 +302,13 @@ export default function VideoPanel({
   useEffect(() => {
     if (!selectedJob) return;
     setYtTitle(defaultYoutubeTitle(selectedJob.title || title, selectedJob.artist || artist));
-    setYtDesc(defaultYoutubeDescription(selectedJob.title || title, selectedJob.artist || artist, lyrics));
+    setYtDesc(
+      defaultYoutubeDescription(
+        selectedJob.title || title,
+        selectedJob.artist || artist,
+        lyrics || (selectedJob.result?.auto_lyrics ?? []).map((x) => x.text).join("\n"),
+      ),
+    );
     setYtTags(DEFAULT_TAGS);
     setYtPrivacy("private");
     setYtConsent(false);
@@ -323,6 +348,30 @@ export default function VideoPanel({
     }
   }
 
+  async function loadLyricsFile(f: File) {
+    setLyricsFileMsg("");
+    if (f.size > 512 * 1024) {
+      setLyricsFileMsg("가사 파일이 너무 큽니다(512KB 이하).");
+      return;
+    }
+    try {
+      const buf = await f.arrayBuffer();
+      const { text, encoding } = decodeLyricsBuffer(buf);
+      const imp = importLyricsText(text);
+      if (!imp.count) {
+        setLyricsFileMsg(`${f.name}: 가사 줄을 찾지 못했습니다. .txt · .lrc · .srt 파일인지 확인해 주세요.`);
+        return;
+      }
+      setLyrics(imp.lyrics);
+      setSyncMode(imp.mode);
+      const fmtLabel = imp.format === "srt" ? "SRT → 타임코드 변환" : imp.format === "lrc" ? "LRC 타임코드" : "일반 텍스트(노래에 자동으로 맞춤)";
+      const encNote = encoding === "euc-kr" ? " · EUC-KR(CP949) 자동 인식" : "";
+      setLyricsFileMsg(`📄 ${f.name} — ${imp.count}줄 (${fmtLabel}${encNote}) 불러왔습니다.`);
+    } catch {
+      setLyricsFileMsg("가사 파일을 읽지 못했습니다. 다시 시도해 주세요.");
+    }
+  }
+
   async function translate() {
     setTranslateMsg("");
     if (!koLines.length) {
@@ -358,7 +407,7 @@ export default function VideoPanel({
       lyricsEn,
       times: syncMode === "manual" ? times.map((v) => (Number.isFinite(v) ? v : null)) : null,
       syncMode,
-      options: { bg: path === "auto" ? bg : "video", font },
+      options: { bg: path === "auto" ? bg : "video", font, lead_sec: leadSec, show_next_line: showNext },
       ...(path !== "auto" && src && src.kind === path ? { sourceKey: src.key, uploadToken: src.token } : {}),
       ...(path === "auto" && bg === "cover" && cover ? { coverKey: cover.key, coverToken: cover.token } : {}),
       consent,
@@ -564,32 +613,72 @@ export default function VideoPanel({
 
       {/* ② 배경·파일 */}
       {path === "auto" ? (
-        <div className="grid gap-1.5">
-          <div className="text-[0.78rem] font-extrabold">2. 배경 선택</div>
-          <div className="flex flex-wrap gap-1.5">
-            {(["gradient1", "gradient2", "gradient3", "gradient4"] as const).map((g) => (
+        <div className="grid min-w-0 gap-1.5" data-video-bg-picker>
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="text-[0.78rem] font-extrabold">
+              2. 배경 선택 <span className="text-[0.68rem] font-semibold text-muted">80종 · 8개 카테고리 × 10종</span>
+            </div>
+            <span className="text-[0.68rem] font-bold text-primary" data-video-bg-selected>
+              {bg === "cover" ? `🖼️ 커버 이미지${cover ? `: ${cover.name.slice(0, 18)}` : ""}` : backgroundLabel(bg)}
+            </span>
+          </div>
+          <div
+            className="-mx-0.5 flex min-w-0 gap-1 overflow-x-auto px-0.5 pb-1"
+            role="tablist"
+            aria-label="배경 카테고리"
+            data-video-bg-cats
+          >
+            {BG_CATEGORIES.map((c) => (
               <button
-                key={g}
+                key={c.id}
                 type="button"
-                className={`rounded-full border px-2.5 py-1 text-[0.72rem] font-bold ${bg === g ? "border-primary bg-primary-soft" : "border-line bg-surface"}`}
-                onClick={() => setBg(g)}
-                data-video-bg={g}
+                role="tab"
+                aria-selected={bgCat === c.id}
+                className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[0.72rem] font-bold ${
+                  bgCat === c.id ? "border-primary bg-primary-soft" : "border-line bg-surface"
+                }`}
+                onClick={() => setBgCat(c.id)}
+                data-video-bg-cat={c.id}
               >
-                {GRADIENT_LABEL[g]}
+                {c.emoji} {c.label}
               </button>
             ))}
-            {cover ? (
-              <button
-                type="button"
-                className={`rounded-full border px-2.5 py-1 text-[0.72rem] font-bold ${bg === "cover" ? "border-primary bg-primary-soft" : "border-line bg-surface"}`}
-                onClick={() => setBg("cover")}
-              >
-                🖼️ 커버: {cover.name.slice(0, 18)}
-              </button>
-            ) : null}
+          </div>
+          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5" data-video-bg-grid={bgCat}>
+            {backgroundsByCategory(bgCat).map((b) => {
+              const selected = bg === b.id;
+              return (
+                <button
+                  key={b.id}
+                  type="button"
+                  aria-pressed={selected}
+                  title={`${b.name}`}
+                  className={`flex min-w-0 flex-col gap-1 rounded-[10px] border p-1 text-left ${
+                    selected ? "border-primary bg-primary-soft" : "border-line bg-surface"
+                  }`}
+                  onClick={() => setBg(b.id)}
+                  data-video-bg={b.id}
+                  data-video-bg-selected-flag={selected ? "1" : undefined}
+                >
+                  <span
+                    className="relative block h-12 w-full overflow-hidden rounded-[7px] sm:h-14"
+                    style={backgroundThumbStyle(b) as CSSProperties}
+                  >
+                    <span
+                      className="absolute inset-x-0 bottom-0 block h-1/2"
+                      style={{ background: `linear-gradient(to top, rgba(0,0,0,${(0.55 * scrimAlpha(b)).toFixed(2)}), transparent)` }}
+                    />
+                    {selected ? (
+                      <span className="absolute right-1 top-1 rounded-full bg-primary px-1 text-[0.58rem] font-black leading-4 text-white">✓</span>
+                    ) : null}
+                  </span>
+                  <span className="truncate text-[0.66rem] font-bold leading-tight">{b.name}</span>
+                </button>
+              );
+            })}
           </div>
           <label className="flex flex-wrap items-center gap-2 text-[0.74rem] font-semibold">
-            🖼️ 커버 이미지 올리기(선택 · JPG/PNG/WEBP 15MB 이하)
+            🖼️ 커버 이미지 올리기(선택 · JPG/PNG/WEBP 15MB 이하 · 올리면 그 사진을 배경으로 씁니다)
             <input
               type="file"
               accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
@@ -602,6 +691,18 @@ export default function VideoPanel({
               }}
               data-video-cover-input
             />
+            {cover ? (
+              <button
+                type="button"
+                className={`rounded-full border px-2.5 py-1 text-[0.72rem] font-bold ${
+                  bg === "cover" ? "border-primary bg-primary-soft" : "border-line bg-surface"
+                }`}
+                onClick={() => setBg("cover")}
+                data-video-bg-cover
+              >
+                {bg === "cover" ? "✓ " : ""}🖼️ 커버: {cover.name.slice(0, 18)}
+              </button>
+            ) : null}
           </label>
           {upBusy ? (
             <div className="text-[0.72rem] text-muted" role="status">
@@ -665,13 +766,17 @@ export default function VideoPanel({
           </span>
           <span className="text-[0.68rem] text-muted" data-video-lyric-meta>
             가사 {koLines.length}줄 ·{" "}
-            {syncMode === "lrc" ? "LRC 시간" : syncMode === "manual" ? "직접 입력" : "균등 자동 배분(노래와 안 맞을 수 있음)"}
+            {syncMode === "lrc" ? "LRC/SRT 타임코드" : syncMode === "manual" ? "직접 입력" : "🎯 자동 싱크(노래에 맞춤)"}
             {duration ? ` (총 ${fmtClock(duration)})` : ""} · 영어 병행 {enLines.length}줄
           </span>
         </div>
+        <p className="text-[0.72rem] leading-snug text-muted" data-video-lyrics-help>
+          💡 가사 파일 없어도 괜찮아요 — 음원만 올리거나 글자만 붙여 넣어도 전주·간주를 피해 노래에 맞춰 자동으로 맞춥니다. (.txt · .lrc · .srt 파일
+          불러오기 · UTF-8/EUC-KR 자동 인식)
+        </p>
         <div className="grid gap-1.5 sm:grid-cols-2">
           <label className="flex flex-col gap-1 text-[0.74rem] font-semibold">
-            한국어 가사 (한 줄 = 자막 한 줄)
+            한국어 가사 (한 줄 = 자막 한 줄 · 비워 두면 AI가 받아씀)
             <textarea
               className="field"
               rows={6}
@@ -711,33 +816,22 @@ export default function VideoPanel({
             {translateMsg}
           </p>
         ) : null}
+        {lyricsFileMsg ? (
+          <p role="status" className="text-[0.72rem] font-semibold text-muted" data-video-lyrics-file-msg>
+            {lyricsFileMsg}
+          </p>
+        ) : null}
         <div className="flex flex-wrap items-center gap-1.5">
           <label className="btn-sub cursor-pointer px-2.5 py-1 text-[0.72rem]">
-            📄 LRC 파일 불러오기
+            📄 가사 파일 불러오기 (.txt · .lrc · .srt)
             <input
               type="file"
-              accept=".lrc,.txt,text/plain"
+              accept=".lrc,.txt,.srt,text/plain,application/x-subrip"
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 e.target.value = "";
-                if (!f) return;
-                if (f.size > 512 * 1024) {
-                  setTranslateMsg("LRC 파일이 너무 큽니다(512KB 이하).");
-                  return;
-                }
-                const rd = new FileReader();
-                rd.onload = () => {
-                  const text = String(rd.result ?? "");
-                  if (!isLrcText(text)) {
-                    setTranslateMsg("LRC에서 [mm:ss.xx] 형식의 가사 줄을 찾지 못했습니다.");
-                    return;
-                  }
-                  setLyrics(text);
-                  setSyncMode("lrc");
-                  setTranslateMsg(`🎵 LRC ${parseLrc(text).length}줄을 불러왔습니다.`);
-                };
-                rd.readAsText(f, "utf-8");
+                if (f) void loadLyricsFile(f);
               }}
               data-video-lrc-file
             />
@@ -760,15 +854,44 @@ export default function VideoPanel({
             disabled={koLines.length === 0 || !duration}
             data-video-even
           >
-            ⏱ 균등 자동 배분 (노래와 안 맞을 수 있음)
+            🎯 자동 싱크 (노래에 맞춤)
           </button>
         </div>
         {syncMode === "even" ? (
           <p className="text-[0.7rem] leading-snug text-muted" data-video-even-note>
-            ※ 균등 자동 배분은 곡 길이를 가사 줄 수로 똑같이 나누기만 해서 전주·간주·박자와 안 맞을 수 있습니다. 노래에 맞추려면 LRC 파일을
-            불러오거나 ‘줄별 시간 직접 입력’으로 줄마다 시작 초를 넣어 주세요.
+            ※ 자동 싱크: 서버가 보컬을 분리해 가사와 노래를 정렬합니다. 정렬이 어려우면 전주·간주를 건너뛰고 소리가 있는 구간에만 가사를
+            배치합니다. 가사를 비워 두면 AI가 듣고 받아씁니다(틀릴 수 있음). 정확히 맞추려면 .lrc·.srt 파일을 불러오거나 ‘줄별 시간 직접 입력’을
+            쓰세요.
           </p>
         ) : null}
+        <div className="grid gap-1.5 rounded-[10px] border border-line bg-surface p-2 sm:grid-cols-2" data-video-timing-opts>
+          <label className="flex flex-wrap items-center gap-2 text-[0.74rem] font-semibold">
+            ⏱ 선행 표시 (노래보다 먼저 뜸)
+            <select
+              className="score-ctl text-[0.74rem]"
+              value={leadSec}
+              onChange={(e) => setLeadSec(Number(e.target.value))}
+              data-video-lead
+            >
+              {LEAD_OPTIONS.map((o) => (
+                <option key={o} value={o}>
+                  {o === 0 ? "0초 (노래와 동시에)" : `-${o}초 먼저`}
+                </option>
+              ))}
+            </select>
+            <span className="text-[0.66rem] font-normal text-muted">기본 -0.5초</span>
+          </label>
+          <label className="flex items-center gap-1.5 text-[0.74rem] font-semibold">
+            <input
+              type="checkbox"
+              checked={showNext}
+              onChange={(e) => setShowNext(e.target.checked)}
+              data-video-next-line
+            />
+            다음 줄 미리보기
+            <span className="text-[0.66rem] font-normal text-muted">(현재 줄 아래에 다음 가사를 작고 은은하게 · 기본 켜짐)</span>
+          </label>
+        </div>
         {showSync && koLines.length > 0 ? (
           <div className="grid max-h-64 gap-1 overflow-auto rounded-[10px] border border-line bg-surface p-2" data-video-sync-list>
             {koLines.map((line, i) => (
@@ -864,8 +987,34 @@ export default function VideoPanel({
               </div>
               {j.lines > 0 ? (
                 <div className="mt-0.5 text-[0.68rem] text-muted">
-                  가사 {j.lines}줄{j.english_lines ? ` · 영어 병행 ${j.english_lines}줄` : ""} · 싱크 {j.sync_mode === "lrc" ? "LRC" : j.sync_mode === "manual" ? "직접 입력" : "균등"}
+                  가사 {j.lines}줄{j.english_lines ? ` · 영어 병행 ${j.english_lines}줄` : ""} · 싱크{" "}
+                  {SYNC_SOURCE_LABEL[j.result?.sync_source ?? j.sync_mode ?? ""] ??
+                    (j.sync_mode === "lrc" ? "LRC" : j.sync_mode === "manual" ? "직접 입력" : "자동")}
                 </div>
+              ) : null}
+              {j.result?.auto_lyrics && j.result.auto_lyrics.length > 0 ? (
+                <details className="mt-1 rounded-[8px] border border-line bg-surface2 px-2 py-1.5 text-[0.7rem]" data-video-auto-lyrics>
+                  <summary className="cursor-pointer font-bold">🎤 AI가 받아쓴 가사 보기 ({j.result.auto_lyrics.length}줄 · 틀릴 수 있어요)</summary>
+                  <ol className="mt-1 grid max-h-48 gap-0.5 overflow-auto pl-4 text-[0.68rem] leading-snug text-muted" style={{ listStyle: "decimal" }}>
+                    {j.result.auto_lyrics.map((l, i) => (
+                      <li key={i}>
+                        <span className="mr-1 font-mono text-[0.62rem]">{fmtClock(l.t)}</span>
+                        {l.text}
+                      </li>
+                    ))}
+                  </ol>
+                  <button
+                    type="button"
+                    className="btn-sub mt-1 px-2 py-0.5 text-[0.66rem]"
+                    onClick={() => {
+                      setLyrics(j.result?.auto_lyrics?.map((x) => x.text).join("\n") ?? "");
+                      setSyncMode("even");
+                    }}
+                    data-video-use-auto-lyrics
+                  >
+                    받아쓴 가사를 가사칸에 넣어 고치기
+                  </button>
+                </details>
               ) : null}
               {j.status === "done" ? (
                 <div className="mt-1.5 flex flex-wrap gap-1.5">

@@ -78,7 +78,7 @@ export interface VideoJobItem {
   status: "queued" | "done" | "failed";
   error_code: string | null;
   charged: boolean;
-  options: { bg?: string; font?: string; watermark?: boolean };
+  options: { bg?: string; font?: string; watermark?: boolean; lead_sec?: number; show_next_line?: boolean };
   sync_mode: "lrc" | "manual" | "even" | null;
   lines: number;
   english_lines: number;
@@ -93,6 +93,13 @@ export interface VideoJobItem {
     seconds: number | null;
     probe: boolean;
     watermark: boolean;
+    bg_id?: string | null;
+    lead_sec?: number | null;
+    show_next_line?: boolean | null;
+    /** 실제로 쓴 자동 싱크 방법 — lrc | manual | align | energy | even | asr | none */
+    sync_source?: string | null;
+    /** 가사 없이 AI가 받아쓰기를 만든 경우 그 가사 줄 [{t, text}] */
+    auto_lyrics?: Array<{ t: number; text: string }> | null;
   } | null;
   download_url: string | null;
   thumb_url: string | null;
@@ -145,10 +152,21 @@ export const PRIVACY_LABEL: Record<string, string> = {
 };
 
 export const GRADIENT_LABEL: Record<string, string> = {
-  gradient1: "🌌 밤하늘 블루",
-  gradient2: "🌅 노을 핑크",
+  gradient1: "🌌 미드나잇 블루",
+  gradient2: "🌇 노을 핑크",
   gradient3: "🌊 딥 틸 블루",
   gradient4: "✨ 골드 스튜디오",
   cover: "🖼️ 커버 이미지",
   video: "🎬 내 배경 영상",
+};
+
+/** 완곡 영상 자동 싱크 방법 표시 이름 — 작업 카드에 어느 방법으로 맞췄는지 보여 준다 */
+export const SYNC_SOURCE_LABEL: Record<string, string> = {
+  lrc: "LRC 타임코드",
+  manual: "줄별 직접 입력",
+  align: "🎯 노래 자동 정렬(보컬)",
+  energy: "🎵 에너지 자동 배분(전주·간주 건너뜀)",
+  even: "균등 자동 배분",
+  asr: "🎤 가사 자동 받아쓰기(AI)",
+  none: "자막 없음",
 };

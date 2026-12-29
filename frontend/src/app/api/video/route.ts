@@ -14,7 +14,6 @@ import { NextResponse } from "next/server";
 import { getOwnedSong, getUserId } from "@/lib/video/video-adapter";
 import {
   FONTS,
-  GRADIENTS,
   MAX_COVER_UPLOAD_BYTES,
   MAX_VIDEO_UPLOAD_BYTES,
   YOUTUBE_DAILY_CAP,
@@ -30,6 +29,7 @@ import {
   verifyUploadToken,
 } from "@/lib/video/video-server";
 import { buildLyricSchedule, extOf, type LyricLine, type SyncMode } from "@/lib/video/video-lyrics";
+import { DEFAULT_BG, isVideoBackground, normalizeLeadSec } from "@/lib/video/video-backgrounds";
 import { VIDEO_AUTO_MAX_SEC, countsTowardMonthlyQuota, validateVideoDuration } from "@/lib/video/video-limits";
 import { quotaDayStartIso, youtubeConfig } from "@/lib/video/youtube-server";
 
@@ -63,7 +63,7 @@ interface JobRow {
   title: string;
   artist: string;
   path: "auto" | "bg_video" | "complete";
-  options: { bg?: string; font?: string; watermark?: boolean } | null;
+  options: { bg?: string; font?: string; watermark?: boolean; lead_sec?: number; show_next_line?: boolean } | null;
   sync: { mode?: SyncMode; lines?: LyricLine[] } | null;
   status: "queued" | "done" | "failed";
   error_code: string | null;
@@ -77,6 +77,11 @@ interface JobRow {
     duration_sec?: number | null;
     seconds?: number | null;
     probe?: boolean;
+    bg_id?: string | null;
+    sync_source?: string | null;
+    lead_sec?: number | null;
+    show_next_line?: boolean | null;
+    auto_lyrics?: Array<{ t: number; text: string }> | null;
   } | null;
   created_at: string;
   finished_at: string | null;
@@ -171,6 +176,11 @@ export async function GET(req: Request) {
               seconds: res?.seconds ?? null,
               probe: Boolean(res?.probe),
               watermark: Boolean(row.options?.watermark),
+              bg_id: res?.bg_id ?? (row.options?.bg && isVideoBackground(String(row.options.bg)) ? row.options.bg : null),
+              lead_sec: res?.lead_sec ?? row.options?.lead_sec ?? null,
+              show_next_line: res?.show_next_line ?? row.options?.show_next_line ?? null,
+              sync_source: res?.sync_source ?? null,
+              auto_lyrics: Array.isArray(res?.auto_lyrics) ? res!.auto_lyrics : null,
             }
           : null,
         download_url: downloadUrl,
@@ -239,10 +249,13 @@ export async function POST(req: Request) {
   const bgOpt = typeof o.bg === "string" ? o.bg : "";
   const fontOpt = typeof o.font === "string" ? o.font : "";
   const options = {
-    bg: path === "bg_video" ? "video" : bgOpt === "cover" ? "cover" : (GRADIENTS as readonly string[]).includes(bgOpt) ? bgOpt : "gradient1",
+    bg: path === "bg_video" ? "video" : bgOpt === "cover" ? "cover" : isVideoBackground(bgOpt) ? bgOpt : DEFAULT_BG,
     font: (FONTS as readonly string[]).includes(fontOpt) ? fontOpt : "pretendard",
     preset: "medium",
     watermark: false,
+    // 선행 표시(초) · 다음 줄 미리보기 — 기본 0.5초·켜짐
+    lead_sec: normalizeLeadSec(o.lead_sec),
+    show_next_line: o.show_next_line !== false,
   };
   const title = (typeof b.title === "string" && b.title.trim() ? b.title.trim() : song.title).slice(0, 120);
   const artist = (song.artist || "").slice(0, 120);
@@ -292,7 +305,7 @@ export async function POST(req: Request) {
       : createHash("sha256")
           .update(
             JSON.stringify({
-              v: 2,
+              v: 3,
               song: song.id,
               wav: song.wav_key,
               dur: duration,
@@ -300,6 +313,8 @@ export async function POST(req: Request) {
               bg: options.bg,
               font: options.font,
               watermark: options.watermark,
+              lead_sec: options.lead_sec,
+              show_next_line: options.show_next_line,
               lines: sched.lines,
               sourceKey,
               coverKey,
@@ -361,6 +376,8 @@ export async function POST(req: Request) {
         lines: sched.lines,
         lyrics: lyricsText,
         lyrics_en: lyricsEnText,
+        // 자동 싱크 3단 사다리 — lrc/manual 은 적힌 시각 그대로, even 은 엔진이 노래에 맞춘다
+        sync_mode: sched.mode,
         options,
         audio_url: await presignGetVideo(song.wav_key, 3600),
         ...(coverKey ? { cover_url: await presignGetVideo(coverKey, 3600) } : {}),

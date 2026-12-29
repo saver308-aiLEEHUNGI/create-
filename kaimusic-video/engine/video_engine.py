@@ -1,9 +1,15 @@
 """kaimusic-video — 완곡 가사 영상(16:9 1920×1080 30fps) 렌더 · 완성본 검증 · 유튜브 업로드 엔진.
 
-이 파일은 Modal 컨테이너 안에서 실행된다. 순수 파이썬 표준 라이브러리 + ffmpeg/ffprobe 만 쓴다.
+이 파일은 Modal 컨테이너 안에서 실행된다. 기본은 파이썬 표준 라이브러리 + ffmpeg/ffprobe,
+배경 80종 PNG 캔버스(np)와 에너지 기반 자동 싱크(np)·SenseVoice 정렬(lyric_align)만 무거운 의존성을 쓴다.
 - render_video(job, workdir)  : 원곡(R2 presigned GET) + 한·영 2줄 ASS 자막 → MP4 + 썸네일 → presigned PUT
 - probe_upload(src_url, ...)  : 완성본 MP4 메타·해상도·길이·오디오 트랙 검증(+썸네일)
 - upload_youtube(payload, …)  : YouTube Data API v3 videos.insert (resumable) + 썸네일(선택)
+
+자동 싱크 3단 사다리(경로 ①②):
+  1단 가사 없음      → 보컬 분리 + SenseVoice 받아쓰기로 가사·시각 자동 생성(실패 시 자막 없음)
+  2단 글자만 있음    → 보컬 강제 정렬(가사↔노래) → 안 되면 에너지/저음량 구간(VAD) 배분 → 안 되면 균등 배분
+  3단 LRC·SRT·직접  → 적어 준 시각을 그대로 사용
 """
 import hashlib
 import http.client
@@ -17,6 +23,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from backgrounds import (
+    BACKGROUNDS,
+    DEFAULT_BG,
+    GRADIENTS,
+    H as BG_H,
+    W as BG_W,
+    make_background_png,
+    motion_filter,
+    normalize_bg_id,
+)
+
 W, H, FPS = 1920, 1080, 30
 FONTS_DIR = os.environ.get("VIDEO_FONTS_DIR", "/fonts")
 ALLOWED_HOSTS = ("r2.cloudflarestorage.com",)
@@ -25,20 +42,20 @@ MAX_COVER_BYTES = 20 * 1024 * 1024
 MAX_VIDEO_BYTES = 500 * 1024 * 1024
 MAX_YOUTUBE_BYTES = 600 * 1024 * 1024
 MAX_SRC_PIXELS = 8192 * 4320      # 회원 영상 해상도 상한(8K) — 초고해상도 한 장으로 메모리를 다 쓰는 것을 막는다
-ENCODE_TIMEOUT = 840              # 6분 곡 + 4K 60fps 배경까지 고려 (modal_app.py render_video timeout=1200 보다 짧아야 한다)
+ENCODE_TIMEOUT = 840              # 6분 곡 + 4K 60fps 배경까지 고려 (modal_app.py render_video timeout 보다 짧아야 한다)
+SMART_SYNC_MAX_SEC = 420          # 자동 싱크(보컬 분리+받아쓰기)는 이 길이까지만 시도 — 렌더 상한 360초 + 여유
 # 회원이 올린 영상은 확장자만 믿지 않는다 — MP4/MOV·WEBM 만 열고, 파일 안에서 다른 주소·파일을 불러오지 못하게 한다
 SAFE_INPUT = ["-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm"]
 YOUTUBE_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
 YOUTUBE_THUMB_URL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId="
 
-# 단색·그라데이션 4종 (경로 ① 자동 생성 기본 배경)
-GRADIENTS = {
-    "gradient1": ("0x0b1026", "0x3a1c71"),   # 미드나잇 블루
-    "gradient2": ("0x2b1055", "0xc45a6a"),   # 노을 핑크
-    "gradient3": ("0x051923", "0x0582ca"),   # 딥 틸 블루
-    "gradient4": ("0x1a1408", "0xb08d2b"),   # 골드 스튜디오
-}
+# 배경 80종(8 카테고리 × 10종, 예전 gradient1~4 포함) — backgrounds.py 가 정본
+#   BACKGROUNDS[id] = {name, cat, colors, angle, glows, vignette, effects, motion, scrim}
+DEFAULT_LEAD_SEC = 0.5
+MAX_LEAD_SEC = 1.5
 FONT_KO = {"pretendard": "Pretendard", "myeongjo": "NanumMyeongjo"}
+NEXT_FONT_SIZE = 40
+NEXT_STYLE_COLOR = "&H59FFFFFF"   # 다음 줄 미리보기 — 약 35% 불투명 흰색(은은하게)
 
 
 class VideoError(Exception):
@@ -206,10 +223,36 @@ def normalize_lines(lines, duration: float):
     return out
 
 
-def build_ass(lines, duration: float, font: str = "pretendard") -> str:
-    """한·영 2줄 병행 자막 ASS. 한글은 크게 아래쪽(위 줄), 영어는 작은 반투명(아래 줄)."""
+def single_row(text: str, size: int, max_px: int = W - 300) -> str:
+    """다음 줄 미리보기용 — 한 줄에 맞추고 넘치면 말줄임(…)."""
+    rows = wrap_text(text, size, max_px)
+    if len(rows) <= 1:
+        return rows[0] if rows else ""
+    s = rows[0].rstrip()
+    if len(s) < len(text):
+        return (s[:-1].rstrip() if len(s) > 1 else s) + "…"
+    return s
+
+
+def _lead_times(t: float, end: float, duration: float, lead: float):
+    """선행 표시(lead) — 노래보다 lead 초 먼저 뜨고 lead 초 먼저 사라진다(줄 간격은 그대로)."""
+    if lead <= 0:
+        return t, end
+    s = max(0.0, t - lead)
+    e = min(float(duration), max(s + 0.25, end - lead))
+    return s, e
+
+
+def build_ass(lines, duration: float, font: str = "pretendard", lead_sec: float = 0.0, show_next: bool = False) -> str:
+    """한·영 2줄 병행 자막 ASS.
+    · 한글은 크게 아래쪽(위 줄), 영어는 작은 반투명(아래 줄).
+    · lead_sec>0 이면 그만큼 먼저 뜬다(선행 표시).
+    · show_next=True 면 현재 줄 아래에 다음에 나올 줄을 작고 은은하게 미리 보여 준다(노래방 스타일).
+      한·영 2줄과 겹치지 않게 영어·미리보기·현재 줄을 아래에서 위로 차곡차곡 쌓는다.
+    """
     ko_font = FONT_KO.get(font, "Pretendard")
     norm = normalize_lines(lines, duration)
+    lead = max(0.0, min(MAX_LEAD_SEC, float(lead_sec or 0.0)))
     head = (
         "[Script Info]\n"
         "ScriptType: v4.00+\n"
@@ -225,37 +268,245 @@ def build_ass(lines, duration: float, font: str = "pretendard") -> str:
         f"Style: Ko,{ko_font},62,&H00FFFFFF,&H000000FF,&H66000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,150,150,195,1\n"
         # 영어 병행 가사: 38px · 반투명(약 69% 불투명) · 한글 아래 줄
         "Style: En,Pretendard,38,&H50FFFFFF,&H000000FF,&H66000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0,2,150,150,118,1\n"
+        # 다음 줄 미리보기: 40px · 은은한 흰색(약 35%) · 가는 외곽선 2
+        f"Style: Next,{ko_font},{NEXT_FONT_SIZE},{NEXT_STYLE_COLOR},&H000000FF,&H80000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0,2,150,150,112,1\n"
         "\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     rows = []
-    for ln in norm:
-        s, e = fmt_ass_time(ln["t"]), fmt_ass_time(ln["end"])
+    for idx, ln in enumerate(norm):
+        s_t, e_t = _lead_times(ln["t"], ln["end"], duration, lead)
+        s, e = fmt_ass_time(s_t), fmt_ass_time(e_t)
         if s == e:
             continue
-        fade = min(300, int((ln["end"] - ln["t"]) * 1000 / 4))   # 짧은 줄은 페이드도 짧게
+        fade = min(300, int((e_t - s_t) * 1000 / 4))   # 짧은 줄은 페이드도 짧게
         en_rows, en_sz = fit_text(ln["text_en"], 38) if ln["text_en"] else ([], 38)
+        has_en = bool(en_rows)
+        nxt = norm[idx + 1]["text"] if (show_next and idx + 1 < len(norm)) else ""
+        nxt_txt = single_row(nxt, NEXT_FONT_SIZE) if clean_text(nxt) else ""
+        if nxt_txt:
+            # 아래에서 위로: [영어] → [다음 줄 미리보기] → [현재 줄]
+            en_mv = 84 if has_en else 0
+            next_mv = (84 + len(en_rows) * 46 + 12) if has_en else 112
+            ko_mv = next_mv + 46 + 12
+            en_field = str(en_mv) if has_en else "0"
+        else:
+            # 미리보기 없을 때는 기존 배치 그대로(한글 195 · 영어 118)
+            en_field = "0"
+            next_mv = 0
+            ko_mv = 195 + (len(en_rows) - 1) * 46 if len(en_rows) > 1 else 0
+        if nxt_txt:
+            rows.append(f"Dialogue: 0,{s},{e},Next,,0,0,{next_mv},,{{\\fad({fade},{fade})}}" + nxt_txt)
         if ln["text"]:
             ko_rows, ko_sz = fit_text(ln["text"], 62)
-            # 영어가 두 줄 이상이면 한글을 그만큼 위로 올려 겹치지 않게 한다 (0 = 스타일 기본값 195)
-            mv = 195 + (len(en_rows) - 1) * 46 if len(en_rows) > 1 else 0
             tag = f"\\fad({fade},{fade})" + (f"\\fs{ko_sz}" if ko_sz != 62 else "")
-            rows.append(f"Dialogue: 0,{s},{e},Ko,,0,0,{mv},,{{{tag}}}" + "\\N".join(ko_rows))
+            rows.append(f"Dialogue: 0,{s},{e},Ko,,0,0,{ko_mv},,{{{tag}}}" + "\\N".join(ko_rows))
         if en_rows:
             tag = f"\\fad({fade},{fade})" + (f"\\fs{en_sz}" if en_sz != 38 else "")
-            rows.append(f"Dialogue: 1,{s},{e},En,,0,0,0,,{{{tag}}}" + "\\N".join(en_rows))
+            rows.append(f"Dialogue: 1,{s},{e},En,,0,0,{en_field},,{{{tag}}}" + "\\N".join(en_rows))
     return head + "\n".join(rows) + ("\n" if rows else "")
 
 
 # ------------------------------------------------------------- ffmpeg 렌더 ---------
 def make_gradient_png(style: str, dest: str) -> None:
-    c0, c1 = GRADIENTS.get(style or "", GRADIENTS["gradient1"])
-    # ffmpeg 의 gradients 필터는 부를 때마다 방향·범위가 무작위로 바뀐다 → 왼쪽 위에서 오른쪽 아래로 고정해 직접 계산
-    a, b = (tuple(int(c[i:i + 2], 16) for i in (2, 4, 6)) for c in (c0, c1))
-    ch = ":".join(f"{n}='{x}+({y - x})*(X/W+Y/H)/2'" for n, x, y in zip("rgb", a, b))
-    src = f"nullsrc=s={W}x{H}:d=1:r=1,format=gbrp,geq={ch}"
-    _run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", src, "-frames:v", "1", dest], timeout=120)
+    """옛 이름 호환 — 이제 배경 80종 캔버스 그리기로 보낸다(같은 ID·같은 그림)."""
+    make_background_png(normalize_bg_id(style), dest)
+
+
+# ------------------------------------------- 자동 싱크: 에너지/침묵 구간(VAD) ----
+def energy_envelope(audio_path: str, hop_sec: float = 0.05):
+    """음원 → 50ms 프레임 RMS(dB) 배열(numpy). ffmpeg 로 16k 모노 PCM 만 뽑아 쓴다."""
+    import numpy as np
+    try:
+        p = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", audio_path, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+            capture_output=True, timeout=180,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    if p.returncode != 0 or len(p.stdout) < 16000 * 4:
+        return None
+    x = np.frombuffer(p.stdout, "f4").astype("f4")
+    hop = int(16000 * hop_sec)
+    n = len(x) // hop
+    if n < 4:
+        return None
+    fr = x[: n * hop].reshape(n, hop)
+    rms = np.sqrt((fr ** 2).mean(1) + 1e-12)
+    return 20 * np.log10(rms)
+
+
+def energy_regions(db, hop_sec: float = 0.05):
+    """에너지 dB 배열 → 노래가 실제로 나오는 구간 [(start_sec, end_sec)].
+    전주(인트로)·간주(브레이크)·아웃트로처럼 소리가 작은 구간을 건너뛴다."""
+    import numpy as np
+    if db is None or len(db) < 20:
+        return []
+    hi = float(np.percentile(db, 90))
+    lo = float(np.percentile(db, 10))
+    thr = (hi - 20.0) if (hi - lo) < 6.0 else max(lo + 0.35 * (hi - lo), hi - 22.0)
+    active = db > thr
+    max_gap = int(round(0.35 / hop_sec))     # 0.35초 이하 짬은 이어 붙인다
+    min_len = int(round(0.5 / hop_sec))      # 0.5초 미만 짧은 소리는 버린다
+    regs = []
+    i, n = 0, len(active)
+    while i < n:
+        if not active[i]:
+            i += 1
+            continue
+        j = i
+        while j < n and active[j]:
+            j += 1
+        if regs and i - regs[-1][1] <= max_gap:
+            regs[-1][1] = j
+        else:
+            regs.append([i, j])
+        i = j
+    regs = [r for r in regs if r[1] - r[0] >= min_len]
+    return [(round(r[0] * hop_sec, 2), round(r[1] * hop_sec, 2)) for r in regs]
+
+
+def energy_schedule(texts, duration: float, regions):
+    """노래가 나오는 구간에만 가사 줄을 배치한다 — 구간 길이에 비례해 줄 수를 나누고, 구간 안에서는 글자 길이에 비례.
+    구간과 구간 사이(간주)에는 자막이 비도록 줄 end 를 구간 끝으로 둔다. 배치가 안 되면 None(→ 균등 폴백)."""
+    n = len(texts)
+    if n == 0 or not regions:
+        return None
+    total = sum(e - s for s, e in regions)
+    if total < max(4.0, n * 0.7):
+        return None
+    counts = [max(1, int(round(n * (e - s) / total))) for s, e in regions]
+    while sum(counts) > n:
+        k = max(range(len(counts)), key=lambda i: (counts[i] - n * (regions[i][1] - regions[i][0]) / total, counts[i]))
+        if counts[k] > 1:
+            counts[k] -= 1
+        else:
+            break
+    while sum(counts) < n:
+        k = max(range(len(counts)), key=lambda i: (regions[i][1] - regions[i][0]) / max(1, counts[i]))
+        counts[k] += 1
+    out, idx = [], 0
+    for (s0, e0), k in zip(regions, counts):
+        chunk = texts[idx: idx + k]
+        idx += k
+        if not chunk:
+            continue
+        avg = max(1.0, sum(len(t) for t in chunk) / len(chunk))
+        w = [0.55 + 0.45 * (len(t) / avg) for t in chunk]
+        tot = sum(w)
+        span = e0 - s0
+        acc = 0.0
+        for j in range(len(chunk)):
+            st = s0 + span * (acc / tot)
+            acc += w[j]
+            en = s0 + span * (acc / tot) if j < len(chunk) - 1 else e0
+            out.append((round(st, 2), round(en, 2)))
+    return out[:n] if len(out) >= n else None
+
+
+def energy_vad_schedule(audio_path: str, texts, duration: float):
+    db = energy_envelope(audio_path)
+    regs = energy_regions(db)
+    if not regs:
+        return None
+    return energy_schedule(texts, duration, regs)
+
+
+def _lines_from_schedule(base_lines, sched):
+    out = []
+    for i, ln in enumerate(base_lines):
+        t, end = sched[i]
+        out.append({"t": round(float(t), 2), "end": round(float(end), 2), "text": ln.get("text", ""), "text_en": ln.get("text_en", "")})
+    return out
+
+
+def plan_lyric_sync(job: dict, audio_path: str, dur: float, log=print):
+    """가사 자동 싱크 3단 사다리 — 자막 줄과 시각, 어떤 방법을 썼는지(sync_source)를 돌려준다.
+    반환: (lines, sync_source, auto_lyrics)
+      sync_source: 'lrc' | 'manual' | 'align'(보컬 강제 정렬) | 'energy'(에너지 VAD) | 'even' | 'asr'(자동 받아쓰기) | 'none'
+    """
+    raw_lines = job.get("lines") or []
+    lyrics = str(job.get("lyrics") or "").strip()
+    sync_mode = job.get("sync_mode")
+    lines = []
+    for ln in raw_lines:
+        if not isinstance(ln, dict):
+            continue
+        text = clean_text(ln.get("text"))
+        text_en = clean_text(ln.get("text_en"))
+        if not text and not text_en:
+            continue
+        try:
+            t = float(ln.get("t", 0))
+        except (TypeError, ValueError):
+            t = 0.0
+        end = ln.get("end")
+        try:
+            end = float(end) if end is not None else None
+        except (TypeError, ValueError):
+            end = None
+        lines.append({"t": t, "end": end, "text": text, "text_en": text_en})
+
+    if not lines and job.get("lyrics"):
+        texts = [clean_text(x) for x in str(job.get("lyrics")).splitlines() if clean_text(x)]
+        ens = [clean_text(x) for x in str(job.get("lyrics_en") or "").splitlines() if clean_text(x)]
+        sched = even_schedule(len(texts), dur)
+        lines = [
+            {"t": sched[i][0], "end": sched[i][1], "text": texts[i], "text_en": ens[i] if i < len(ens) else ""}
+            for i in range(len(texts))
+        ]
+        if sync_mode is None:
+            sync_mode = "even"
+
+    # 3단 — LRC·직접 입력 시각은 손대지 않는다
+    if lines and sync_mode in ("lrc", "manual"):
+        return lines, sync_mode, None
+
+    # 1단 — 가사가 아예 없다: 보컬 분리 + SenseVoice 받아쓰기
+    if not lines and not lyrics:
+        if dur <= SMART_SYNC_MAX_SEC:
+            try:
+                from lyric_align import transcribe_lines
+                gen = transcribe_lines(audio_path, dur, log=log)
+                if gen:
+                    log(f"가사 자동 받아쓰기 {len(gen)}줄")
+                    out = [{"t": g["t"], "end": g["end"], "text": clean_text(g["text"]), "text_en": ""} for g in gen]
+                    return out, "asr", [{"t": g["t"], "text": clean_text(g["text"])} for g in gen]
+            except Exception as e:   # 모델·메모리·시간 문제 → 가사 없는 영상으로 정직하게
+                log("가사 자동 받아쓰기 실패:", type(e).__name__, str(e)[:140])
+        return [], "none", None
+
+    if not lines:
+        return [], sync_mode or "none", None
+
+    # 옛 페이로드(sync_mode 없음)는 적힌 시각을 그대로 믿는다
+    if sync_mode is None:
+        return lines, "manual", None
+    if sync_mode != "even":
+        return lines, sync_mode, None
+
+    # 2단 — 글자만 있는 가사(even): 보컬 강제 정렬 → 에너지 VAD → 균등
+    texts = [ln["text"] for ln in lines]
+    if dur <= SMART_SYNC_MAX_SEC:
+        try:
+            from lyric_align import align_lines
+            starts, med = align_lines(audio_path, texts, dur, log=log)
+            sched = [(starts[i], (starts[i + 1] if i + 1 < len(starts) else dur)) for i in range(len(starts))]
+            out = _lines_from_schedule(lines, sched)
+            log(f"가사 자동 정렬 완료 {len(out)}줄 (신뢰도 {med:.2f})")
+            return out, "align", None
+        except Exception as e:
+            log("가사 자동 정렬 실패 — 에너지 배분으로:", type(e).__name__, str(e)[:140])
+    try:
+        sched = energy_vad_schedule(audio_path, texts, dur)
+        if sched:
+            out = _lines_from_schedule(lines, sched)
+            log(f"에너지 기반 자동 배분 완료 {len(out)}줄")
+            return out, "energy", None
+    except Exception as e:
+        log("에너지 배분 실패 — 균등 배분으로:", type(e).__name__)
+    return lines, "even", None
 
 
 def _sub_filter(with_subs: bool, watermark: bool) -> str:
@@ -279,23 +530,25 @@ def render_video(job: dict, workdir: str, log=print) -> dict:
     opts = job.get("options") or {}
     font = opts.get("font") if opts.get("font") in FONT_KO else "pretendard"
     watermark = bool(opts.get("watermark"))
-    lines = job.get("lines") or []
-    if not lines and job.get("lyrics"):
-        texts = [clean_text(x) for x in str(job.get("lyrics")).splitlines() if clean_text(x)]
-        ens = [clean_text(x) for x in str(job.get("lyrics_en") or "").splitlines() if clean_text(x)]
-        sched = even_schedule(len(texts), dur)
-        lines = [
-            {"t": sched[i][0], "end": sched[i][1], "text": texts[i], "text_en": ens[i] if i < len(ens) else ""}
-            for i in range(len(texts))
-        ]
+    try:
+        lead_sec = float(opts.get("lead_sec", DEFAULT_LEAD_SEC))
+    except (TypeError, ValueError):
+        lead_sec = DEFAULT_LEAD_SEC
+    lead_sec = max(0.0, min(MAX_LEAD_SEC, lead_sec))
+    show_next = opts.get("show_next_line")
+    show_next = True if show_next is None else bool(show_next)
+    bg_id = normalize_bg_id(str(opts.get("bg") or DEFAULT_BG))
+
+    log("원곡 내려받는 중")
+    audio_path = os.path.join(workdir, "song.bin")
+    download(job["audio_url"], audio_path, MAX_AUDIO_BYTES)
+
+    lines, sync_source, auto_lyrics = plan_lyric_sync(job, audio_path, dur, log=log)
 
     ass_name = "lyrics.ass"
     with open(os.path.join(workdir, ass_name), "w", encoding="utf-8") as f:
-        f.write(build_ass(lines, dur, font))
+        f.write(build_ass(lines, dur, font, lead_sec=lead_sec, show_next=show_next))
     has_subs = bool(normalize_lines(lines, dur))
-
-    log("원곡 내려받는 중")
-    download(job["audio_url"], os.path.join(workdir, "song.bin"), MAX_AUDIO_BYTES)
 
     bg_mode = "cover" if job.get("cover_url") else "gradient"
     if job.get("bg_video_url"):
@@ -324,15 +577,16 @@ def render_video(job: dict, workdir: str, log=print) -> dict:
             + "[v]"
         )
     else:
-        log("그라데이션 배경 준비 중")
-        make_gradient_png(str(opts.get("bg") or "gradient1"), os.path.join(workdir, "cover.png"))
+        log(f"배경 준비 중 ({bg_id} · {BACKGROUNDS.get(bg_id, {}).get('name', '')})")
+        make_background_png(bg_id, os.path.join(workdir, "cover.png"))
         inputs = ["-loop", "1", "-framerate", str(FPS), "-i", "cover.png", "-i", "song.bin"]
-        chain = (
-            f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
-            f"zoompan=z='min(zoom+0.00012,1.05)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={FPS},setsar=1,format=yuv420p"
-            + ("," + _sub_filter(has_subs, watermark) if _sub_filter(has_subs, watermark) else "")
-            + "[v]"
-        )
+        mf = motion_filter(bg_id, int(round(dur * FPS)))
+        base = f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
+        if mf:
+            base += "," + mf + f",setsar=1,format=yuv420p"
+        else:
+            base += f",fps={FPS},setsar=1,format=yuv420p"
+        chain = base + ("," + _sub_filter(has_subs, watermark) if _sub_filter(has_subs, watermark) else "") + "[v]"
 
     log("인코딩 시작 (" + bg_mode + ")")
     args = [
@@ -371,6 +625,7 @@ def render_video(job: dict, workdir: str, log=print) -> dict:
         put_file(uploads["thumb"], os.path.join(workdir, "thumb.jpg"), "image/jpeg")
 
     keys = job.get("result_keys") or {}
+    norm = normalize_lines(lines, dur)
     return {
         "mp4_key": keys.get("mp4_key"),
         "thumb_key": keys.get("thumb_key"),
@@ -385,10 +640,15 @@ def render_video(job: dict, workdir: str, log=print) -> dict:
         "seconds": round(time.time() - t0),
         "sha256": sha,
         "bg": bg_mode,
+        "bg_id": bg_id if bg_mode == "gradient" else None,
         "font": font,
         "watermark": watermark,
-        "lines": len(normalize_lines(lines, dur)),
-        "english_lines": sum(1 for x in normalize_lines(lines, dur) if x["text_en"]),
+        "lead_sec": lead_sec,
+        "show_next_line": show_next,
+        "sync_source": sync_source,
+        "auto_lyrics": auto_lyrics,
+        "lines": len(norm),
+        "english_lines": sum(1 for x in norm if x["text_en"]),
     }
 
 

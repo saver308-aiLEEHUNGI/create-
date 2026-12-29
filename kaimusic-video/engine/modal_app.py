@@ -4,8 +4,10 @@
 
 함수
   · submit        — 웹이 새 렌더 작업을 접수하는 서명된 엔드포인트(HTTP 200). render_video 를 spawn 하고 바로 응답.
-  · render_video  — 원곡+가사 → ASS 자막 번인 16:9 MP4·썸네일(CPU 4코어·8GiB, 최대 1200초). 끝나면 callback_url 로 서명해 알린다.
-  · probe         — 경로 ③ 완성본 영상의 메타·해상도·길이·오디오를 가볍게 검증(CPU 1·1GiB, 동기). 렌더비 0원.
+  · render_video  — 원곡+가사 → ASS 자막 번인 16:9 MP4·썸네일(CPU 4코어·8GiB, 최대 1500초).
+                    배경 80종 PNG 캔버스 + 가사 자동 싱크(보컬 분리·SenseVoice·에너지 VAD)는 render_image 에서만 쓴다.
+                    끝나면 callback_url 로 서명해 알린다.
+  · probe         — 경로 ③ 완성본 영상의 메타·해상도·길이·오디오를 가볍게 검증(CPU 1·1GiB, 동기, 가벼운 이미지). 렌더비 0원.
   · ytsubmit      — 유튜브 업로드 작업 접수(서명). upload_youtube 를 spawn.
   · upload_youtube— R2 MP4 → YouTube videos.insert(resumable). 끝나면 callback_url 로 서명해 알린다.
 """
@@ -29,8 +31,16 @@ SHA = {
 PRETENDARD_ZIP = "https://github.com/orioncactus/pretendard/releases/download/v1.3.9/Pretendard-1.3.9.zip"
 NANUM_BOLD = "https://raw.githubusercontent.com/google/fonts/main/ofl/nanummyeongjo/NanumMyeongjo-Bold.ttf"
 NANUM_REG = "https://raw.githubusercontent.com/google/fonts/main/ofl/nanummyeongjo/NanumMyeongjo-Regular.ttf"
+# 가사 자동 싱크 모델 — kaimusic-score 와 같은 파일·같은 SHA-256
+VOC_URL = "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Voc_FT.onnx"
+SV_DIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
+SV_URL = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{SV_DIR}.tar.bz2"
+VOC_SHA = "534b2070fcc7df514b13ef660dc8cbb328679c2374d04354a5c42bb14ecce111"
+SV_MODEL_SHA = "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"
+SV_TOK_SHA = "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"
 
-image = (
+# 기본 빌드 단계 — 모든 함수 공통(가볍게)
+base = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("ffmpeg", "curl", "ca-certificates", "fonts-noto-cjk")   # 기본 글꼴에 없는 한자·가나 대체용
     .run_commands(
@@ -47,7 +57,27 @@ image = (
     )
     .pip_install("fastapi[standard]")
     .env({"VIDEO_FONTS_DIR": "/fonts"})
+)
+# 기본 이미지 — 모든 함수(가볍게 유지): ffmpeg + 글꼴 + video_engine · backgrounds  (add_local_* 는 항상 마지막에)
+image = (
+    base
     .add_local_file(HERE / "video_engine.py", "/root/video_engine.py")
+    .add_local_file(HERE / "backgrounds.py", "/root/backgrounds.py")
+)
+# 렌더 전용 이미지 — 배경 80종 캔버스(numpy) + 가사 자동 싱크(보컬 분리 UVR · SenseVoice · librosa·onnxruntime)
+render_image = (
+    base.apt_install("bzip2")
+    .run_commands(
+        "mkdir -p /models/lyric/sensevoice",
+        f"curl -fsSL -o /models/lyric/voc.onnx {VOC_URL}",
+        f"curl -fsSL {SV_URL} | tar xj -C /tmp && mv /tmp/{SV_DIR}/model.int8.onnx /tmp/{SV_DIR}/tokens.txt /models/lyric/sensevoice/ && rm -rf /tmp/{SV_DIR}",
+        f"echo '{VOC_SHA}  /models/lyric/voc.onnx' | sha256sum -c && echo '{SV_MODEL_SHA}  /models/lyric/sensevoice/model.int8.onnx' | sha256sum -c && echo '{SV_TOK_SHA}  /models/lyric/sensevoice/tokens.txt' | sha256sum -c",
+    )
+    .pip_install("numpy", "librosa", "onnxruntime", "kaldi_native_fbank")
+    .env({"LYRIC_MODEL_DIR": "/models/lyric"})
+    .add_local_file(HERE / "video_engine.py", "/root/video_engine.py")
+    .add_local_file(HERE / "backgrounds.py", "/root/backgrounds.py")
+    .add_local_file(HERE / "lyric_align.py", "/root/lyric_align.py")
 )
 app = modal.App("kaimusic-video", image=image)
 try:
@@ -91,7 +121,7 @@ def _report(url: str, data: dict):
             
 
 
-@app.function(cpu=4, memory=8192, timeout=1200, max_containers=4, secrets=[secret])
+@app.function(image=render_image, cpu=4, memory=8192, timeout=1500, max_containers=4, secrets=[secret])
 def render_video(job: dict):
     from video_engine import render_video as _render, VideoError
     out = {"job_id": job["job_id"], "type": "render", "ok": False}

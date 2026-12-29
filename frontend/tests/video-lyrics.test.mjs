@@ -7,6 +7,13 @@ import {
   splitLyricLines,
   evenTimes,
   isLrcText,
+  parseSrt,
+  srtToLrc,
+  isSrtText,
+  detectLyricsFormat,
+  importLyricsText,
+  decodeLyricsBuffer,
+  formatLrcTime,
   buildLyricSchedule,
   defaultYoutubeTitle,
   defaultYoutubeDescription,
@@ -150,4 +157,71 @@ test("유튜브 설명 — 5,000바이트 이하 · 꺾쇠 제거 · 가수명�
   assert.ok(Buffer.byteLength(desc) <= 5000);
   assert.doesNotMatch(desc, /[<>]/);
   assert.doesNotMatch(desc, /MUZITONG/);
+});
+
+// ---------------------------------------------------------- .srt · .txt · EUC-KR ----
+const SRT_SAMPLE = [
+  "1",
+  "00:00:12,300 --> 00:00:15,000",
+  "첫 번째 줄",
+  "같은 블록 둘째 줄",
+  "",
+  "2",
+  "00:01:02,500 --> 00:01:05,000",
+  "<i>둘째 자막</i>",
+  "",
+  "3",
+  "00:00:05,000 --> 00:00:08,000",
+  "{\\an8}순서가 뒤바뀐 자막",
+].join("\n");
+
+test("parseSrt — 시작·끝 시각 · 여러 줄 블록 · 태그 제거 · 시간순 정렬", () => {
+  const p = parseSrt(SRT_SAMPLE);
+  assert.equal(p.length, 3);
+  assert.deepEqual(p.map((x) => x.t), [5, 12.3, 62.5]);
+  assert.equal(p[0].text, "순서가 뒤바뀐 자막");
+  assert.equal(p[1].text, "첫 번째 줄 같은 블록 둘째 줄");
+  assert.equal(p[1].end, 15);
+  assert.equal(p[2].text, "둘째 자막");
+  assert.equal(isSrtText(SRT_SAMPLE), true);
+  assert.equal(detectLyricsFormat(SRT_SAMPLE), "srt");
+  assert.equal(detectLyricsFormat("[00:01.00]ㅇ"), "lrc");
+  assert.equal(detectLyricsFormat("그냥 가사\n둘째 줄"), "text");
+});
+
+test("srtToLrc · importLyricsText — SRT 를 LRC 타임코드로 바꿔 기존 시간표 파이프라인에 태운다", () => {
+  assert.equal(formatLrcTime(12.3), "[00:12.30]");
+  assert.equal(formatLrcTime(62.5), "[01:02.50]");
+  const lrc = srtToLrc(SRT_SAMPLE);
+  assert.equal(lrc.split("\n").length, 3);
+  assert.match(lrc, /^\[00:05\.00\]순서가 뒤바뀐 자막/);
+  const imp = importLyricsText(SRT_SAMPLE);
+  assert.equal(imp.mode, "lrc");
+  assert.equal(imp.format, "srt");
+  assert.equal(imp.count, 3);
+  const sched = buildLyricSchedule({ lyrics: imp.lyrics, mode: imp.mode, duration: 100 });
+  assert.equal(sched.ok, true);
+  if (sched.ok) {
+    assert.equal(sched.mode, "lrc");
+    assert.deepEqual(sched.lines.map((l) => l.t), [5, 12.3, 62.5]);
+  }
+  const txt = importLyricsText("봄바람 불어\n\n꽃잎이 흩날려\r\n그대가 떠올라");
+  assert.equal(txt.format, "text");
+  assert.equal(txt.mode, "even");
+  assert.equal(txt.count, 3);
+  assert.equal(txt.lyrics, "봄바람 불어\n꽃잎이 흩날려\n그대가 떠올라");
+});
+
+test("decodeLyricsBuffer — UTF-8 우선(엄격) → EUC-KR/CP949 자동 폴백 · BOM 제거", () => {
+  const utf8 = new TextEncoder().encode("\uFEFF봄바람 불어\n꽃잎이 흩날려");
+  const a = decodeLyricsBuffer(utf8.buffer.slice(utf8.byteOffset, utf8.byteOffset + utf8.byteLength));
+  assert.equal(a.encoding, "utf-8");
+  assert.equal(a.text, "봄바람 불어\n꽃잎이 흩날려");
+  // '가을이 너를 데려오면\n둘째 줄' 을 CP949 로 인코딩한 바이트
+  const cp949 = Buffer.from("b0a1c0bbc0cc20b3cab8a620b5a5b7c1bfc0b8e90ab5d1c2b020c1d9", "hex");
+  const b = decodeLyricsBuffer(cp949.buffer.slice(cp949.byteOffset, cp949.byteOffset + cp949.byteLength));
+  assert.equal(b.encoding, "euc-kr");
+  assert.equal(b.text, "가을이 너를 데려오면\n둘째 줄");
+  const imp = importLyricsText(b.text);
+  assert.equal(imp.count, 2);
 });

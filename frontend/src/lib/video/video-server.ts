@@ -41,7 +41,9 @@ export const VIDEO_TTL_DAYS = 30; // R2 videos/ 30일 보관
 export const YOUTUBE_DAILY_CAP = 80; // 전역 소프트 캡 — 기본 쿼터 100곡의 80%
 export const UPLOAD_URL_EXPIRES = 900;
 
-export const GRADIENTS = ["gradient1", "gradient2", "gradient3", "gradient4"] as const;
+// 배경 80종 ID(8 카테고리 × 10종 · 예전 gradient1~4 포함) — 정본은 video-backgrounds.ts
+import { VIDEO_BACKGROUND_IDS } from "@/lib/video/video-backgrounds";
+export const GRADIENTS = VIDEO_BACKGROUND_IDS;
 export const FONTS = ["pretendard", "myeongjo"] as const;
 
 export const siteUrl = (): string =>

@@ -34,7 +34,7 @@ const LIMIT_ROWS: { key: string; label: string; value: string; note: string }[] 
     key: "longform_render",
     label: "가로 완곡 ①② (서버 렌더)",
     value: `3분 ~ 최대 6분 (${VIDEO_AUTO_MIN_SEC}~${VIDEO_AUTO_MAX_SEC}초)`,
-    note: "16:9 · 1920×1080 30fps MP4 · 한·영 2줄 자막 · 6분 넘는 경음악은 ③으로",
+    note: "16:9 · 1920×1080 30fps MP4 · 한·영 2줄 자막 · 배경 80종(8 카테고리 × 10종) · 자동 싱크 · 6분 넘는 경음악은 ③으로",
   },
   {
     key: "complete",
@@ -60,7 +60,7 @@ const LIMIT_ROWS: { key: string; label: string; value: string; note: string }[] 
     key: "lyrics",
     label: "가사",
     value: "최대 120줄 · 한 줄 160자 · 전체 9,000자",
-    note: "한국어 + 영어 병행(선택) 2줄 자막",
+    note: "한국어 + 영어 병행(선택) 2줄 자막 · .txt/.lrc/.srt 업로드(UTF-8/EUC-KR 자동) · 가사 없이 AI 받아쓰기 · 선행 표시(기본 0.5초) · 다음 줄 미리보기",
   },
   {
     key: "song_upload",
@@ -188,8 +188,9 @@ export function VideoHubView() {
           <div className="step-box min-w-0" data-video-method="auto">
             <b className="text-[0.84rem]">① 앱에서 자동 생성</b>
             <p className="mt-1 text-[0.76rem] leading-relaxed text-muted [word-break:keep-all]">
-              마스터링 음원(WAV) + 커버/그라데이션 배경 + 한·영 2줄 자막을 서버가 한 번에 만듭니다. 곡 길이{' '}
-              <b className="text-ink">3~6분({VIDEO_AUTO_MIN_SEC}~{VIDEO_AUTO_MAX_SEC}초)</b>.
+              마스터링 음원(WAV) + 배경 80종(자연·계절 … 미니멀·종이 8개 카테고리 × 10종)·커버 배경 + 한·영 2줄 자막을 서버가 한 번에
+              만듭니다. 가사 파일·타임코드가 없어도 노래에 맞춰 자동으로 맞춥니다(보컬 분리 정렬 → 전주·간주를 건너뛰는 에너지 배분 → 가사가
+              아예 없으면 AI 받아쓰기). 곡 길이 <b className="text-ink">3~6분({VIDEO_AUTO_MIN_SEC}~{VIDEO_AUTO_MAX_SEC}초)</b>.
             </p>
           </div>
           <div className="step-box min-w-0" data-video-method="bg_video">
