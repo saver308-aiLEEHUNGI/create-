@@ -166,6 +166,178 @@ def clean_lyrics(t):
     return words
 
 
+# ------------------------------------------------------------ 3-1. 가사 띄어쓰기 복원 · AI 받아쓰기(ASR) 맞춤법 보정
+_KIWI = None
+_KIWI_TRIED = False
+ASR_PROOF_MODEL_CLAUDE = "claude-haiku-4-5-20251001"
+ASR_PROOF_MODEL_OPENAI = "gpt-4o-mini"
+ASR_PROOF_SYSTEM = (
+    "당신은 한국어 찬양(CCM) 노래 가사의 받아쓰기(ASR) 결과를 교정하는 편집자입니다. "
+    "규칙: (1) 문맥상 명백히 잘못 들린 글자만 비슷한 발음의 올바른 단어로 고치고, 확실하지 않으면 원래 글자를 그대로 둡니다. "
+    "(2) 띄어쓰기를 한국어 맞춤법에 맞게 복원합니다. "
+    "(3) 노래 가사는 음절 수가 악보와 맞아야 하므로, 공백을 뺀 전체 글자 수를 원문과 똑같이 유지하세요(글자를 더하거나 빼지 마세요). "
+    "(4) 없는 내용을 지어내거나 줄을 추가·삭제하지 마세요. "
+    "(5) [Verse]·[Chorus] 같은 구간 태그와 영어·숫자는 그대로 둡니다. "
+    "(6) 설명이나 따옴표 없이, 교정한 가사 본문만 한 줄로 출력하세요.\n"
+    "예) 입력 '어둠이아을가리고찬바람불러울때' → 출력 '어둠이 앞을 가리고 찬바람 불러올 때'\n"
+    "예) 입력 '예수이름으로선포할때경고한지무너지네' → 출력 '예수 이름으로 선포할 때 경배한 지 무너지네'"
+)
+
+
+def _get_kiwi():
+    """한국어 띄어쓰기 교정기 kiwipiepy(Kiwi) 를 한 번만 불러온다. 없으면 None(예외 금지)."""
+    global _KIWI, _KIWI_TRIED
+    if not _KIWI_TRIED:
+        _KIWI_TRIED = True
+        try:
+            from kiwipiepy import Kiwi
+            _KIWI = Kiwi()
+        except Exception:
+            _KIWI = None
+    return _KIWI
+
+
+def _kiwi_space_recursive(kiwi, text, depth=0):
+    """Kiwi.space 로 띄어쓰기를 복원한다. 긴 글에서 일부가 통째로 붙어 나오면 그 구간을 반으로 나눠 다시 시도한다."""
+    out = kiwi.space(text)
+    if not out or out.replace(" ", "") != text.replace(" ", ""):
+        return text
+    runs = out.split(" ")
+    longest, pos, best = 0, 0, (0, 0)
+    for r in runs:
+        if len(r) > longest: longest, best = len(r), (len(r), pos)
+        pos += len(r) + 1
+    if longest > 18 and len(text) > 18 and depth < 8:
+        mid = best[1] + best[0] // 2
+        mid = min(max(mid, 1), len(text) - 1)
+        return _kiwi_space_recursive(kiwi, text[:mid], depth + 1) + _kiwi_space_recursive(kiwi, text[mid:], depth + 1)
+    return out
+
+
+def restore_lyrics_spacing(text):
+    """붙어 있는 한국어 가사에 띄어쓰기를 복원한다. 글자(공백 제외 문자)는 절대 바꾸지 않는다.
+    이미 공백이 있거나 한글이 없으면 그대로 돌려준다. kiwipiepy 가 없으면 원문 그대로. 예외를 던지지 않는다."""
+    s = str(text or "").strip()
+    if not s or not re.search(r"[가-힣]", s) or re.search(r"\s", s):
+        return str(text or "")
+    kiwi = _get_kiwi()
+    if kiwi is None:
+        return str(text or "")
+    try:
+        out = _kiwi_space_recursive(kiwi, s)
+        if out.replace(" ", "") != s.replace(" ", ""):
+            return str(text or "")
+        return out
+    except Exception:
+        return str(text or "")
+
+
+def _clean_llm_lyrics(out):
+    t = str(out or "").strip()
+    t = re.sub(r"^```[a-zA-Z]*\s*", "", t); t = re.sub(r"\s*```$", "", t)
+    t = t.strip().strip("\"'“”‘’").strip()
+    return re.sub(r"\s+", " ", t)
+
+
+def _llm_lyrics_acceptable(old, new):
+    """LLM 교정문 검증: 음절(공백 제외 글자) 수가 거의 같고, 구간 태그·영문/숫자는 그대로여야 한다."""
+    if not new: return False
+    a = re.sub(r"\s+", "", str(old or "")); b = re.sub(r"\s+", "", str(new or ""))
+    if not b: return False
+    if abs(len(b) - len(a)) > max(2, int(round(len(a) * 0.05))): return False
+    for tag in re.findall(r"\[[^\]]*\]", str(old or "")):
+        if tag not in new: return False
+    for tok in re.findall(r"[0-9A-Za-z]+", str(old or "")):
+        if tok.lower() not in new.lower(): return False
+    return True
+
+
+def _post_json(url, payload, headers, timeout):
+    import urllib.request
+    req = urllib.request.Request(url, json.dumps(payload).encode("utf-8"), headers)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def _llm_proofread_lyrics(text, timeout=10.0):
+    """LLM(Anthropic Claude → OpenAI)으로 ASR 가사를 문맥 교정한다. 키가 없으면 None.
+    타임아웃은 짧게(기본 10초) — 실패는 호출부(proofread_asr_lyrics)에서 내장 규칙으로 폴백한다."""
+    anth = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
+    oai = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    errs = []
+    if anth:
+        try:
+            d = _post_json("https://api.anthropic.com/v1/messages",
+                           {"model": os.environ.get("SCORE_PROOF_MODEL_CLAUDE") or ASR_PROOF_MODEL_CLAUDE, "max_tokens": 2000,
+                            "system": ASR_PROOF_SYSTEM, "messages": [{"role": "user", "content": text}]},
+                           {"content-type": "application/json", "x-api-key": anth, "anthropic-version": "2023-06-01"}, timeout)
+            t = "".join(str(p.get("text") or "") for p in (d.get("content") or []) if isinstance(p, dict))
+            if t.strip(): return dict(text=_clean_llm_lyrics(t), provider="anthropic", errors=errs)
+            errs.append("anthropic:empty")
+        except Exception as e:
+            errs.append("anthropic:" + type(e).__name__)
+    if oai:
+        try:
+            d = _post_json("https://api.openai.com/v1/chat/completions",
+                           {"model": os.environ.get("SCORE_PROOF_MODEL_OPENAI") or ASR_PROOF_MODEL_OPENAI, "temperature": 0, "max_tokens": 2000,
+                            "messages": [{"role": "system", "content": ASR_PROOF_SYSTEM}, {"role": "user", "content": text}]},
+                           {"content-type": "application/json", "authorization": "Bearer " + oai}, timeout)
+            t = str(((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+            if t.strip(): return dict(text=_clean_llm_lyrics(t), provider="openai", errors=errs)
+            errs.append("openai:empty")
+        except Exception as e:
+            errs.append("openai:" + type(e).__name__)
+    return None if not errs else dict(text="", provider=None, errors=errs)
+
+
+def proofread_asr_lyrics(text, timeout=10.0):
+    """AI 받아쓰기(ASR) 가사의 문맥 기반 맞춤법·띄어쓰기 교정. 절대 예외를 던지지 않는다.
+    ① 환경에 ANTHROPIC_API_KEY / OPENAI_API_KEY 가 있으면 LLM 으로 교정(타임아웃 10초, 음절 수 거의 유지).
+    ② 키가 없거나 실패하면 내장 띄어쓰기 규칙(kiwipiepy)으로 폴백 — 글자는 그대로 두고 공백만 넣는다.
+    ③ 그것도 안 되면 원본 ASR 텍스트 그대로.
+    반환: dict(text, applied, method('llm:anthropic'|'llm:openai'|'rule:kiwi'|'none'), label, llm_error)"""
+    raw = str(text or "").strip()
+    res = dict(text=raw, applied=False, method="none", label="교정 미적용", llm_error=None)
+    if not raw: return res
+    llm = None
+    try:
+        llm = _llm_proofread_lyrics(raw, timeout=timeout)
+    except Exception as e:
+        res["llm_error"] = type(e).__name__
+    if isinstance(llm, dict):
+        if llm.get("text") and _llm_lyrics_acceptable(raw, llm["text"]):
+            prov = str(llm.get("provider") or "anthropic")
+            res.update(text=llm["text"], applied=True, method="llm:" + prov,
+                       label="LLM 문맥 교정(" + ("Claude" if prov == "anthropic" else "OpenAI") + ")")
+            return res
+        res["llm_error"] = ";".join(llm.get("errors") or []) or "음절 수·형식 검증 탈락"
+    try:
+        spaced = restore_lyrics_spacing(raw)
+    except Exception:
+        spaced = raw
+    if spaced and spaced != raw:
+        res.update(text=spaced, applied=True, method="rule:kiwi", label="내장 띄어쓰기 규칙")
+    return res
+
+
+def resolve_lyrics_text(lyrics, asr_text=None, proofreader=None):
+    """회원이 입력한 가사는 100% 원문 그대로 쓴다(자동 교정 금지).
+    가사가 비어 있을 때만 AI 받아쓰기(asr_text)를 proofread_asr_lyrics 로 교정해 쓴다.
+    반환: dict(text, source='user'|'asr'|'none', proof=dict|None, warnings=[...])"""
+    if clean_lyrics(lyrics):
+        return dict(text=lyrics, source="user", proof=None, warnings=[])
+    if not asr_text or not str(asr_text).strip():
+        return dict(text="", source="none", proof=None, warnings=[])
+    pr = (proofreader or proofread_asr_lyrics)(str(asr_text)) or {}
+    t = str(pr.get("text") or asr_text)
+    w = ["가사가 없어 AI가 듣고 적었습니다. 가사를 꼭 확인하세요."]
+    if pr.get("applied"):
+        w.append("AI 받아쓰기 맞춤법·띄어쓰기 자동 보정 적용됨 (" + str(pr.get("label") or pr.get("method") or "내장 규칙") + ")")
+    else:
+        w.append("AI 받아쓰기 자동 보정 미적용 — 원본 받아쓰기 그대로입니다.")
+    return dict(text=t, source="asr", proof=pr, warnings=w)
+
+
 # ------------------------------------------------------------ 4. 박자·조·코드
 MAJ = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
 MIN = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
@@ -967,6 +1139,7 @@ def _events_for(notes, b0, b1, g, chords):
                 if len(sp) > 1: tie = "start" if k == 0 else "stop" if k == len(sp) - 1 else "continue"
                 add(m, q, d, dict(rest=False, step=nm[0], alter=nm.count("#") - nm.count("-"), octave=oc, midi=int(p),
                                   lyric=o["c"] if (j == 0 and k == 0) else None, tie=tie,
+                                  **({'space_after': bool(o.get("we"))} if (j == 0 and k == 0) else {}),
                                   **({'confidence': round(float(o['conf']), 3), 'issue': o.get('issue', 'ok')} if o.get('conf') is not None else {})))
             cur = e
     if cur < b1 * B: rest(cur, b1 * B)
@@ -1074,9 +1247,10 @@ def transcribe(audio, lyrics, title, out_dir, bpm=None, key=None, feel=None, sat
         vocal44, inst44 = separate(y)
     del y
     v16 = librosa.resample(vocal44, orig_sr=44100, target_sr=16000).astype("f4"); inst = librosa.resample(inst44, orig_sr=44100, target_sr=22050)
-    progress("가사 맞추기"); al = Aligner(); G = al.song(v16); words = clean_lyrics(lyrics)
-    if not words:
-        words = clean_lyrics(al.greedy(G)); g.warnings.append("가사가 없어 AI가 듣고 적었습니다. 가사를 꼭 확인하세요.")
+    progress("가사 맞추기"); al = Aligner(); G = al.song(v16); words = clean_lyrics(lyrics); lyric_text = lyrics
+    if not words:                                         # 가사가 없을 때만 AI 받아쓰기 → 맞춤법·띄어쓰기 교정
+        lyr = resolve_lyrics_text(lyrics, al.greedy(G))
+        words = clean_lyrics(lyr["text"]); lyric_text = lyr["text"]; g.warnings.extend(lyr["warnings"])
     if not 4 <= sum(map(len, words)) <= 1500: raise ScoreError("bad_lyrics", "가사가 너무 짧거나 깁니다.")
     progress("음 높이와 박자 찾기"); f0 = swift_f0.SwiftF0().detect(v16, 16000); m = 69 + 12 * np.log2(np.maximum(f0.pitch_hz, 1) / 440); ok = f0.confidence > .9
     if ok.sum() < 200: raise ScoreError("no_vocal", "노래하는 목소리를 찾지 못했습니다.")
@@ -1093,7 +1267,8 @@ def transcribe(audio, lyrics, title, out_dir, bpm=None, key=None, feel=None, sat
     p = os.path.join(out_dir, "melody"); _save([_part(g.notes, b0, b1, g, clef.TrebleClef(), "", g.chords)], p, title)
     files = {"melody_pdf": p + ".pdf", "melody_xml": p + ".musicxml"}
     sj = dict(v=1, title=title, bpm=round(g.bpm), beats=g.beats, key=NN[g.tonic] + ("m" if g.minor else ""), tonic=g.tonic, minor=g.minor,
-              fifths=g.fifths, bars=_events_for(g.notes, b0, b1, g, g.chords), satb=None, style_mode=style_mode)
+              fifths=g.fifths, bars=_events_for(g.notes, b0, b1, g, g.chords), satb=None, style_mode=style_mode,
+              lyrics=lyric_text)
     satb_notes = None
     if satb:
         # 소프라노는 멜로디와 별도 사본 — 기준이 다르다(소프라노 C4=60 미만이면 +1옥타브, C4~G5)
@@ -1762,22 +1937,100 @@ def _guitar_intro_svg(sj, W=595, ML=34, MR=34):
     return box + "".join(out), cur + 6.0
 
 
+def _wrap_lyric_units(text, max_units):
+    """띄어쓰기된 가사 한 줄을 어절(공백) 우선으로 줄바꿈한다. 어절 하나가 칸보다 길면 글자 단위로 나눈다."""
+    if not text: return [""]
+    lines, cur, w = [], "", 0.0
+    for word in str(text).split(" "):
+        if not word: continue
+        ww = sum(_unit_len(c) for c in word)
+        if ww > max_units:
+            if cur: lines.append(cur); cur, w = "", 0.0
+            lines.extend(_wrap_units(word, max_units)); continue
+        sw = 1.0 if cur else 0.0
+        if cur and w + sw + ww > max_units:
+            lines.append(cur); cur, w = word, ww
+        elif cur: cur += " " + word; w += sw + ww
+        else: cur, w = word, ww
+    if cur: lines.append(cur)
+    return lines or [""]
+
+
+def _token_spacing_from_spaced(tokens, spaced):
+    """토큰(음절 또는 영문 단어) 목록 뒤에 공백이 있는지 → list[bool]. spaced 의 비공백 문자열이 tokens 과 같을 때만."""
+    if spaced.replace(" ", "") != "".join(tokens): return None
+    after, ci = set(), 0
+    for ch in spaced:
+        if ch == " ": after.add(ci - 1)
+        else: ci += 1
+    flags, idx = [], 0
+    for t in tokens:
+        idx += len(t)
+        flags.append((idx - 1) in after)
+    return flags
+
+
+def _lyric_spacing_flags(bars, lyrics_text=None):
+    """가사 토큰 목록과 토큰 뒤 공백 여부(flags)를 만든다.
+    우선순위: ① score_json.lyrics 원문 정렬(원문 공백 그대로) ② 이벤트 space_after 플래그
+              ③ 내장 띄어쓰기 복원(kiwipiepy) ④ 없음(붙여 씀)
+    반환: (tokens, flags, method) — method 는 'lyrics' | 'event' | 'kiwi' | 'none'"""
+    evs = [ev for bar in (bars or []) for ev in (bar.get("events") or [])]
+    tokens = [str(ev.get("lyric")) for ev in evs if ev.get("lyric")]
+    if not tokens: return [], [], "none"
+    # ① 원문 가사 문자열에 정렬 — 원문의 공백을 그대로 복원
+    words = clean_lyrics(lyrics_text or "")
+    if words:
+        seq = [c for w in words for c in w]
+        if seq == tokens:
+            flags = []
+            for w in words: flags.extend([False] * (len(w) - 1) + [True])
+            return tokens, flags, "lyrics"
+    # ② 엔진이 음표에 붙인 이벤트 플래그(새 score_json)
+    raw = [ev.get("space_after") for ev in evs if ev.get("lyric")]
+    if len(raw) == len(tokens) and all(isinstance(x, bool) for x in raw):
+        return tokens, raw, "event"
+    # ③ 붙은 가사에서 띄어쓰기 복원(옛 score_json · 원문이 없을 때)
+    spaced = restore_lyrics_spacing("".join(tokens))
+    fl = _token_spacing_from_spaced(tokens, spaced) if spaced else None
+    if fl is not None and any(fl):
+        return tokens, fl, "kiwi"
+    return tokens, [False] * len(tokens), "none"
+
+
+def _spaced_bar_lyrics(bars, flags, tokens):
+    """마디마다 가사 문자열을 만든다. flags[k] 가 참이면 k번째 가사 토큰 뒤에 공백을 넣는다."""
+    k, out = 0, []
+    for bar in bars or []:
+        parts = []
+        for ev in bar.get("events") or []:
+            ly = ev.get("lyric")
+            if not ly: continue
+            parts.append(str(ly))
+            if k < len(flags) and flags[k] and k < len(tokens) - 1: parts.append(" ")
+            k += 1
+        out.append(re.sub(r"\s+", " ", "".join(parts)).strip())
+    return out
+
+
 def chord_sheet_pages(sj, title):
-    """마디별 가사·코드만 뽑은 A4 페이지 SVG 목록(2단 흐름). 1쪽 맨 위에는 기타 카포 추천·운지 다이어그램."""
+    """마디별 가사·코드만 뽑은 A4 페이지 SVG 목록(2단 흐름). 1쪽 맨 위에는 기타 카포 추천·운지 다이어그램.
+    가사는 원문 lyrics 정렬 → 이벤트 space_after → 내장 띄어쓰기 복원 순으로 공백을 살린다."""
     bars = sj.get("bars") or []; beats = int(sj.get("beats") or 4)
     W, H = 595, 842; ML, MR, MB = 34, 34, 30; GAP = 14; COLW = (W - ML - MR - GAP) / 2.0; X = [ML, ML + COLW + GAP]
     meta = f"♩={int(sj.get('bpm') or 100)} · {beats}/4 · 조 {sj.get('key') or '-'} · {len(bars)}마디"
     head_h = 54; intro_svg, page1_top = _guitar_intro_svg(sj, W, ML, MR); max_units = (COLW - 6) / 8.4
+    tokens, flags, _spacing_method = _lyric_spacing_flags(bars, sj.get("lyrics"))
+    bar_lyrics = _spaced_bar_lyrics(bars, flags, tokens)
     cells = []
     for bi, bar in enumerate(bars):
         chs = [f"{c.get('symbol', '')}" + ("" if int(c.get("beat", 0)) == 0 else f"({int(c.get('beat', 0)) + 1}박)") for c in (bar.get("chords") or []) if c.get("symbol")]
-        lyr = "".join(str(ev.get("lyric") or "") for ev in (bar.get("events") or []))
-        cells.append((bi + 1, "  ".join(chs), lyr))
+        cells.append((bi + 1, "  ".join(chs), bar_lyrics[bi] if bi < len(bar_lyrics) else ""))
     pages, state = [], dict(col=0, y=page1_top, body=[])
     def flush():
         pages.append(state["body"]); state["body"] = []; state["col"] = 0; state["y"] = head_h
     for num, chs, lyr in cells:
-        lw = _wrap_units(lyr, max_units)[:5] if lyr else []
+        lw = _wrap_lyric_units(lyr, max_units)[:5] if lyr else []
         cell_h = 15 + (12 if chs else 0) + len(lw) * 11 + 7
         if state["y"] + cell_h > H - MB:
             state["col"] += 1

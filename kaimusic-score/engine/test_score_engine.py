@@ -579,6 +579,138 @@ class PitchPickTest(unittest.TestCase):
         self.assertEqual(ps[2:], [62, 60])
 
 
+class LyricsSpacingTest(unittest.TestCase):
+    """① 코드 요약 PDF 가사 띄어쓰기 복원 — 원문 lyrics 정렬 · 이벤트 space_after · 내장 띄어쓰기 복원."""
+
+    VERSE1_BARS = ["어둠", "이깊어", "앞이보이지", "않", "고거친", "파도가발앞", "에밀려", "와도",
+                   "주께서", "나를지명", "하여", "부르셨고", "내손", "을잡아이끄", "신다하셨네"]
+    VERSE1_LYRICS = "어둠이 깊어 앞이 보이지 않고\n거친 파도가 발 앞에 밀려와도\n주께서 나를 지명하여 부르셨고\n내 손을 잡아 이끄신다 하셨네"
+
+    def _score(self, bar_lyrics, lyrics_text=None, flags=None):
+        bars = []
+        for bi, lyr in enumerate(bar_lyrics):
+            evs = []
+            for ci, ch in enumerate(lyr):
+                ev = dict(rest=False, step="C", alter=0, octave=4, midi=60, dur=1, pos=ci * 4, type="16th", dots=0,
+                          lyric=ch, tie=None)
+                if flags is not None: ev["space_after"] = bool(flags[bi][ci])
+                evs.append(ev)
+            bars.append(dict(events=evs, chords=[dict(beat=0, symbol="C")]))
+        sj = dict(v=1, title="띄어쓰기 시험", bpm=100, beats=4, key="C", tonic=0, minor=False, fifths=0, bars=bars, satb=None)
+        if lyrics_text is not None: sj["lyrics"] = lyrics_text
+        return sj
+
+    def test_chord_sheet_restores_spacing_without_lyrics_field(self):
+        # 옛 score_json(원문 lyrics 없음 · space_after 없음) → 내장 띄어쓰기 복원(kiwipiepy)
+        sj = self._score(self.VERSE1_BARS)
+        p0 = se.chord_sheet_pages(sj, sj["title"])[0]
+        ET.fromstring(p0)
+        for want in ("이 깊어", "앞이 보이지", "파도가 발 앞", "나를 지명", "을 잡아 이끄"):
+            self.assertIn(want, p0)
+        self.assertNotIn("이깊어", p0)
+
+    def test_chord_sheet_uses_original_lyrics_spacing_exactly(self):
+        sj = self._score(self.VERSE1_BARS, lyrics_text=self.VERSE1_LYRICS)
+        p0 = se.chord_sheet_pages(sj, sj["title"])[0]
+        for want in ("이 깊어", "앞이 보이지", "파도가 발 앞", "나를 지명", "을 잡아 이끄"):
+            self.assertIn(want, p0)
+        self.assertEqual(se._lyric_spacing_flags(sj["bars"], sj["lyrics"])[2], "lyrics")
+
+    def test_event_space_after_flags_used_when_no_lyrics_text(self):
+        sj = self._score(["어둠이", "깊어"], flags=[[False, False, True], [False, True]])
+        toks, fl, method = se._lyric_spacing_flags(sj["bars"], None)
+        self.assertEqual(method, "event")
+        self.assertEqual(fl, [False, False, True, False, True])
+        self.assertEqual(se._spaced_bar_lyrics(sj["bars"], fl, toks), ["어둠이", "깊어"])
+        ET.fromstring(se.chord_sheet_pages(sj, sj["title"])[0])
+
+    def test_lyrics_text_mismatch_falls_back_to_builtin_spacing(self):
+        sj = self._score(self.VERSE1_BARS, lyrics_text="전혀 다른 가사")
+        self.assertEqual(se._lyric_spacing_flags(sj["bars"], sj["lyrics"])[2], "kiwi")
+
+    def test_short_lyrics_without_context_kept_as_is(self):
+        sj = self._score(["가나다"])
+        toks, fl, _ = se._lyric_spacing_flags(sj["bars"], None)
+        self.assertEqual("".join(toks), "가나다")
+        self.assertEqual(se._spaced_bar_lyrics(sj["bars"], fl, toks), ["가나다"])
+
+    def test_events_carry_space_after_flag_from_word_end(self):
+        g = se.Song(beats=4, tonic=0, minor=False, bpm=100)
+        notes = [dict(c="어", ws=True, we=False, n=[(0, 4, 60)], conf=0.9, issue="ok"),
+                 dict(c="둠", ws=False, we=True, n=[(4, 8, 62)], conf=0.9, issue="ok")]
+        bars = se._events_for(notes, 0, 1, g, {})
+        evs = [e for e in bars[0]["events"] if not e.get("rest")]
+        self.assertEqual([e["lyric"] for e in evs], ["어", "둠"])
+        self.assertEqual([e["space_after"] for e in evs], [False, True])
+
+
+class AsrProofreadTest(unittest.TestCase):
+    """② AI 받아쓰기(ASR) 가사 자동 맞춤법·띄어쓰기 교정 — 키 안전 · 폴백 · 직접 입력 가사 보존."""
+
+    def _no_keys(self):
+        from unittest import mock
+        return mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "", "OPENAI_API_KEY": ""})
+
+    def test_llm_response_with_same_syllables_is_applied(self):
+        from unittest import mock
+        fake = dict(text="어둠이 앞을 가리고 찬 바람", provider="anthropic", errors=[])
+        with mock.patch.object(se, "_llm_proofread_lyrics", return_value=fake):
+            r = se.proofread_asr_lyrics("어둠이아을가리고찬바람")
+        self.assertTrue(r["applied"])
+        self.assertEqual(r["method"], "llm:anthropic")
+        self.assertEqual(r["text"], "어둠이 앞을 가리고 찬 바람")
+        self.assertEqual(r["text"].replace(" ", ""), "어둠이앞을가리고찬바람")   # 음절(글자) 수 보존
+
+    def test_llm_response_with_too_many_syllables_is_rejected(self):
+        from unittest import mock
+        fake = dict(text="어둠이 아주 많이 앞을 가리고 찬 바람이 불어와", provider="anthropic", errors=[])
+        with mock.patch.object(se, "_llm_proofread_lyrics", return_value=fake):
+            r = se.proofread_asr_lyrics("어둠이아을가리고찬바람")
+        self.assertNotEqual(r["method"], "llm:anthropic")
+        self.assertEqual(r["text"].replace(" ", ""), "어둠이아을가리고찬바람")   # 글자(음절)는 그대로
+        if se._get_kiwi() is not None:
+            self.assertEqual(r["method"], "rule:kiwi")
+            self.assertIn(" ", r["text"])
+
+    def test_llm_exception_falls_back_and_never_raises(self):
+        from unittest import mock
+        src = "어둠이아을가리고찬바람불러울때내영혼흔들리지않으면주약속때문이라"
+        with self._no_keys(), mock.patch.object(se, "_llm_proofread_lyrics", side_effect=TimeoutError("timeout")):
+            r = se.proofread_asr_lyrics(src)
+        self.assertEqual(r["llm_error"], "TimeoutError")
+        self.assertEqual(r["text"].replace(" ", ""), src)
+        if se._get_kiwi() is not None:
+            self.assertTrue(r["applied"])
+            self.assertEqual(r["method"], "rule:kiwi")
+
+    def test_llm_helper_returns_none_without_keys(self):
+        with self._no_keys():
+            self.assertIsNone(se._llm_proofread_lyrics("아무 가사"))
+            r = se.proofread_asr_lyrics("어둠이아을가리고찬바람불러울때")
+        self.assertIn(" ", r["text"])
+        self.assertEqual(r["text"].replace(" ", ""), "어둠이아을가리고찬바람불러울때")
+        self.assertNotEqual(r["method"], "llm:anthropic")
+
+    def test_user_lyrics_never_modified_or_proofread(self):
+        from unittest import mock
+        with mock.patch.object(se, "proofread_asr_lyrics", side_effect=AssertionError("부르면 안 된다")):
+            r = se.resolve_lyrics_text("이 깊어 앞이 보이지", "어둠이아을가리고")
+        self.assertEqual(r["source"], "user")
+        self.assertEqual(r["text"], "이 깊어 앞이 보이지")
+        self.assertIsNone(r["proof"])
+        self.assertEqual(r["warnings"], [])
+
+    def test_asr_path_applies_proofread_and_reports_status(self):
+        r = se.resolve_lyrics_text("", "어둠이아을가리고",
+                                   proofreader=lambda t: dict(text="어둠이 앞을 가리고", applied=True, method="llm:anthropic", label="LLM 문맥 교정(Claude)"))
+        self.assertEqual(r["source"], "asr")
+        self.assertEqual(r["text"], "어둠이 앞을 가리고")
+        self.assertIn("가사가 없어 AI가 듣고 적었습니다. 가사를 꼭 확인하세요.", r["warnings"])
+        self.assertTrue(any("AI 받아쓰기 맞춤법·띄어쓰기 자동 보정 적용됨" in w for w in r["warnings"]))
+        r2 = se.resolve_lyrics_text("", "어둠이아을가리고", proofreader=lambda t: dict(text=t, applied=False, method="none", label="교정 미적용"))
+        self.assertTrue(any("자동 보정 미적용" in w for w in r2["warnings"]))
+
+
 class ApiCompatTest(unittest.TestCase):
     def test_transcribe_signature_keeps_old_args_and_adds_new(self):
         import inspect
