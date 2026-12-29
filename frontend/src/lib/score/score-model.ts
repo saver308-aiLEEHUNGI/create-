@@ -6,6 +6,30 @@
 export type NoteStep = "C" | "D" | "E" | "F" | "G" | "A" | "B";
 export type Alter = -2 | -1 | 0 | 1 | 2;
 export type TieKind = "start" | "stop" | "continue";
+export type NoteIssue = "ok" | "pitch" | "rhythm" | "lyric";
+export type NoteGrade = "ok" | "warn" | "bad" | "neutral";
+
+export interface ReviewSummary {
+  total_notes: number;
+  ok_count: number;
+  warn_count: number;
+  bad_count: number;
+  /** 검토가 필요한 마디 번호(1부터) */
+  review_bars: number[];
+  pitch_suspects: number;
+  rhythm_suspects: number;
+  lyric_suspects: number;
+}
+
+export interface HarmonyReport {
+  before_issues: number;
+  after_issues: number;
+  fixed_count: number;
+  remaining_bars: number[];
+  unison_fallbacks?: number;
+  before_detail?: Record<string, number>;
+  after_detail?: Record<string, number>;
+}
 
 export interface ScoreEvent {
   rest: boolean;
@@ -20,6 +44,10 @@ export interface ScoreEvent {
   dots?: number;
   lyric?: string | null;
   tie?: TieKind | null;
+  /** 엔진이 매긴 검산 신뢰도(0~1). 이전 버전 악보에는 없을 수 있다. */
+  confidence?: number;
+  /** 검산 의심 종류: pitch(음정) / rhythm(박자) / lyric(가사) / ok */
+  issue?: NoteIssue;
 }
 
 export interface BarChord {
@@ -50,6 +78,12 @@ export interface ScoreJson {
   fifths: number;
   bars: ScoreBar[];
   satb?: ScoreSatb | null;
+  /** 엔진이 붙인 AI 자체 검산 요약(음표 신호등 집계) */
+  review_summary?: ReviewSummary;
+  /** 혼성 4부 화성학 규칙 자동 교정 결과 */
+  harmony_report?: HarmonyReport;
+  /** 수노 창법 정리 모드(standard/faithful/simple) */
+  style_mode?: string;
 }
 
 export const STEPS: NoteStep[] = ["C", "D", "E", "F", "G", "A", "B"];
@@ -168,6 +202,9 @@ export function normalizeBar(input: unknown, beats: number): ScoreBar {
     const octRaw = Number(e.octave);
     const octave = Number.isInteger(octRaw) && octRaw >= 0 && octRaw <= 9 ? octRaw : 4;
     const tie = e.tie === "start" || e.tie === "stop" || e.tie === "continue" ? (e.tie as TieKind) : null;
+    const confRaw = Number(e.confidence);
+    const confidence = typeof e.confidence === "number" && Number.isFinite(confRaw) ? Math.max(0, Math.min(1, Math.round(confRaw * 100) / 100)) : undefined;
+    const issue = e.issue === "pitch" || e.issue === "rhythm" || e.issue === "lyric" || e.issue === "ok" ? (e.issue as NoteIssue) : undefined;
     events.push({
       rest: false,
       step,
@@ -180,6 +217,8 @@ export function normalizeBar(input: unknown, beats: number): ScoreBar {
       dots: DUR_TYPE[dur].dots,
       lyric: cleanLyric(e.lyric),
       tie,
+      ...(confidence !== undefined ? { confidence } : {}),
+      ...(issue !== undefined ? { issue } : {}),
     });
     pos += dur;
   }
@@ -301,6 +340,20 @@ export function normalizeScore(input: unknown): NormalizeResult {
     }
     score.satb = out as ScoreSatb;
   }
+  if (typeof s.style_mode === "string" && ["standard", "faithful", "simple"].includes(s.style_mode)) score.style_mode = s.style_mode;
+  const hr = s.harmony_report;
+  if (hr && typeof hr === "object" && !Array.isArray(hr)) {
+    const h = hr as Record<string, unknown>;
+    const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.max(0, Math.round(x)) : 0);
+    score.harmony_report = {
+      before_issues: num(h.before_issues),
+      after_issues: num(h.after_issues),
+      fixed_count: num(h.fixed_count),
+      remaining_bars: Array.isArray(h.remaining_bars) ? h.remaining_bars.filter((x): x is number => typeof x === "number" && Number.isFinite(x)).slice(0, 400) : [],
+      ...(typeof h.unison_fallbacks === "number" ? { unison_fallbacks: num(h.unison_fallbacks) } : {}),
+    };
+  }
+  score.review_summary = computeReviewSummary(score);
   if (new TextEncoder().encode(JSON.stringify(score)).length > MAX_SCORE_BYTES) return { ok: false, code: "too_big_score" };
   return { ok: true, score };
 }
@@ -325,3 +378,109 @@ export function getVoiceBars(score: ScoreJson, voice: "melody" | "S" | "A" | "T"
 }
 
 export const VOICE_LABEL: Record<string, string> = { melody: "멜로디", S: "소프라노", A: "알토", T: "테너", B: "베이스" };
+/** 혼성 4부 안내 — 소프라노는 원곡 추출, 알토·테너·베이스는 AI 편곡(시험 기능) */
+export const SATB_ORIGIN_NOTE = "소프라노(주선율)는 원곡에서 추출하고, 알토·테너·베이스는 AI가 새로 붙인 편곡(시험 기능)입니다.";
+
+/** 음표 하나의 신호등 등급. confidence 가 없는 이전 버전 악보는 neutral(중립). 엔진 규칙과 같은 기준. */
+export function noteGrade(ev: Pick<ScoreEvent, "confidence" | "issue">): NoteGrade {
+  if (typeof ev.confidence !== "number" || !Number.isFinite(ev.confidence)) return "neutral";
+  if (ev.confidence < 0.4) return "bad";
+  if (ev.confidence < 0.55 || (ev.issue && ev.issue !== "ok")) return "warn";
+  return "ok";
+}
+
+export const ISSUE_LABEL: Record<string, string> = { pitch: "음정", rhythm: "박자", lyric: "가사", ok: "정상" };
+
+/** 엔진의 review_summary 와 같은 규칙으로 집계한다(저장 시 서버가 다시 계산). */
+export function computeReviewSummary(score: Pick<ScoreJson, "bars">): ReviewSummary {
+  let total = 0, ok = 0, warn = 0, bad = 0, p = 0, r = 0, l = 0;
+  const bars = new Set<number>();
+  score.bars.forEach((bar, bi) => {
+    for (const ev of bar.events) {
+      if (ev.rest) continue;
+      total += 1;
+      const gd = noteGrade(ev);
+      if (gd === "neutral") continue;
+      if (gd === "ok") {
+        ok += 1;
+        continue;
+      }
+      if (gd === "bad") bad += 1;
+      else warn += 1;
+      bars.add(bi + 1);
+      if (ev.issue === "pitch") p += 1;
+      else if (ev.issue === "rhythm") r += 1;
+      else if (ev.issue === "lyric") l += 1;
+    }
+  });
+  return { total_notes: total, ok_count: ok, warn_count: warn, bad_count: bad, review_bars: [...bars].sort((a, b) => a - b), pitch_suspects: p, rhythm_suspects: r, lyric_suspects: l };
+}
+
+const MAJOR_FIFTHS = [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5];
+const MINOR_FIFTHS = [-3, 4, -1, -6, 1, -4, 3, -2, 5, 0, -5, 2];
+const MAJOR_NAME = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+const MINOR_NAME = ["Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m", "Am", "Bbm", "Bm"];
+const SHARP_PC = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const FLAT_PC = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+
+export type TransposeResult = { ok: true; score: ScoreJson; key: string } | { ok: false; code: "range" | "bad_semitones" };
+
+/** 원클릭 조옮김(-12~+12 반음): 음표·코드·조표를 함께 옮긴다. 음역(24~96)을 벗어나면 통째로 거절한다. */
+export function transposeScore(score: ScoreJson, semitones: number): TransposeResult {
+  if (!Number.isInteger(semitones) || semitones < -12 || semitones > 12) return { ok: false, code: "bad_semitones" };
+  if (semitones === 0) return { ok: true, score, key: score.key };
+  const shiftBars = (bars: ScoreBar[]): ScoreBar[] | null => {
+    const out: ScoreBar[] = [];
+    for (const bar of bars) {
+      const events: ScoreEvent[] = [];
+      for (const ev of bar.events) {
+        if (ev.rest || !ev.step) {
+          events.push({ ...ev });
+          continue;
+        }
+        const midi = midiOf(ev.step, ev.alter ?? 0, ev.octave ?? 4) + semitones;
+        if (midi < 24 || midi > 96) return null;
+        const n = fromMidi(midi);
+        events.push({ ...ev, step: n.step, alter: n.alter, octave: n.octave, midi });
+      }
+      out.push({ ...bar, events });
+    }
+    return out;
+  };
+  const bars = shiftBars(score.bars);
+  if (!bars) return { ok: false, code: "range" };
+  let satb: ScoreSatb | null = null;
+  if (score.satb) {
+    const next: Partial<ScoreSatb> = {};
+    for (const k of ["S", "A", "T", "B"] as const) {
+      const v = shiftBars(score.satb[k]);
+      if (!v) return { ok: false, code: "range" };
+      next[k] = v;
+    }
+    satb = next as ScoreSatb;
+  }
+  const baseTonic = Number.isInteger(score.tonic) ? (score.tonic as number) : 0;
+  const newTonic = (((baseTonic + semitones) % 12) + 12) % 12;
+  const minor = Boolean(score.minor);
+  const fifths = minor ? MINOR_FIFTHS[newTonic] : MAJOR_FIFTHS[newTonic];
+  const key = minor ? MINOR_NAME[newTonic] : MAJOR_NAME[newTonic];
+  const names = fifths < 0 ? FLAT_PC : SHARP_PC;
+  const shiftSymbol = (sym: string): string => {
+    const m = /^([A-G])([#b]?)(.*)$/.exec(sym);
+    if (!m) return sym;
+    const pc = (STEP_SEMITONE[m[1] as NoteStep] + (m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0) + semitones + 12) % 12;
+    return names[pc] + m[3];
+  };
+  const shiftChords = (b: ScoreBar[]): ScoreBar[] => b.map((bar) => ({ ...bar, chords: bar.chords.map((c) => ({ ...c, symbol: shiftSymbol(c.symbol) })) }));
+  const outScore: ScoreJson = {
+    ...score,
+    key,
+    fifths,
+    tonic: newTonic,
+    minor,
+    bars: shiftChords(bars),
+    satb: satb ? { S: shiftChords(satb.S), A: satb.A, T: satb.T, B: satb.B } : null,
+  };
+  outScore.review_summary = computeReviewSummary(outScore);
+  return { ok: true, score: outScore, key };
+}

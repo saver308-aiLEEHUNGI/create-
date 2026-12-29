@@ -1,14 +1,20 @@
 "use client";
 /**
  * 악보 편집기 — 완성된 악보(멜로디, 4부를 골랐다면 혼성 4부)를 사이트 안에서 직접 고치고 저장한다.
- * 고칠 수 있는 것: 음 높이(음이름·임시표·옥타브·반음 올림/내림), 길이(음표 종류·점), 가사, 코드, 쉼표 ↔ 음표.
+ * 고칠 수 있는 것: 음 높이(음이름·임시표·옥타브·반음 올림/내림), 길이(음표 종류·점), 가사, 코드, 쉼표 ↔ 음표,
+ *   원클릭 조옮김(-12~+12 반음: 음표·코드·조표 함께).
+ * 검산 재생(Web Audio API): 멜로디 피아노 / 원곡 보컬 동시 / L/R 검산(L=피아노·R=보컬) · 0.5x/0.75x/1.0x · 현재 마디 반복 ·
+ *   L/R 볼륨 슬라이더 · 오선 위 실시간 컬러 지시선(플레이헤드)과 현재 음표 강조 · 페이지 자동 넘김 · 마디 클릭 점프.
+ * 혼성 4부: 4부 합창 연습(실시간 S/A/T/B 개별 볼륨·뮤트·내 파트만/크게/빼고) · 단원별 파트 보기/총보 전환 · 화성 자동 교정 배지.
  * 저장(PUT /api/score/[jobId])은 횟수를 차감하지 않는다. 원본 초안은 보존되고 '처음 초안으로 되돌리기'가 가능하다.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ALLOWED_DUR,
   ALTER_SIGN,
   DUR_LABEL,
+  ISSUE_LABEL,
+  SATB_ORIGIN_NOTE,
   STEPS,
   VOICE_LABEL,
   fixTies,
@@ -17,8 +23,10 @@ import {
   midiOf,
   normalizeScore,
   noteDisplay,
+  noteGrade,
   parseChord,
   patchPitch,
+  transposeScore,
   withNormalizedBar,
   type Alter,
   type NoteStep,
@@ -29,7 +37,10 @@ import {
 import { SCORE_FILE_LABEL, scoreFetch, type ScoreDetailResponse, type ScoreEdited } from "@/lib/score/client";
 
 type Voice = "melody" | "S" | "A" | "T" | "B";
+type Part = "S" | "A" | "T" | "B";
 const PAGE = 4;
+const PARTS: Part[] = ["S", "A", "T", "B"];
+const CONFETTI = { ok: "#16a34a", warn: "#f59e0b", bad: "#ef4444", primary: "var(--primary, #2563eb)" };
 
 const SAVE_ERR: Record<string, string> = {
   login: "로그인 후 이용할 수 있습니다.",
@@ -51,8 +62,86 @@ const SAVE_ERR: Record<string, string> = {
   server: "저장 중 문제가 생겼습니다. 잠시 후 다시 시도해 주세요.",
 };
 
-/** 오선 미리보기 — 마디 하나를 작은 SVG 로 그린다 (음높이·가사·코드·쉼표 확인용) */
-function BarPreview({ bar, index, beats, clef }: { bar: ScoreBar; index: number; beats: number; clef: "treble" | "bass" }) {
+/* ------------------------------------------------------------ 재생 합성 (엔진과 같은 피아노 음색) */
+type SynthNote = { start: number; end: number; midi: number };
+
+function collectVoiceNotes(bars: ScoreBar[], beats: number): SynthNote[] {
+  const B = beats * 4;
+  const out: Array<SynthNote & { tie?: string | null }> = [];
+  bars.forEach((bar, bi) => {
+    for (const ev of bar.events) {
+      if (ev.rest || !ev.step) continue;
+      const dur = ev.dur || 0;
+      if (dur <= 0) continue;
+      const a = bi * B + (ev.pos ?? 0);
+      const e = a + dur;
+      const p = ev.midi ?? midiOf(ev.step, ev.alter ?? 0, ev.octave ?? 4);
+      const tie = ev.tie ?? null;
+      const last = out[out.length - 1];
+      if (last && last.midi === p && last.end === a && (tie === "stop" || tie === "continue") && (last.tie === "start" || last.tie === "continue")) {
+        last.end = e;
+        last.tie = tie;
+      } else out.push({ start: a, end: e, midi: p, tie });
+    }
+  });
+  return out.map(({ start, end, midi }) => ({ start, end, midi }));
+}
+
+function synthVoiceBuffer(ctx: BaseAudioContext, bars: ScoreBar[], beats: number, bpm: number): AudioBuffer {
+  const sr = ctx.sampleRate;
+  const B = beats * 4;
+  const u = 15 / Math.max(20, bpm);
+  const totalSec = Math.max(0.5, bars.length * B * u + 0.4);
+  const len = Math.round(totalSec * sr);
+  const data = new Float32Array(len);
+  for (const n of collectVoiceNotes(bars, beats)) {
+    const f = 440 * Math.pow(2, (n.midi - 69) / 12);
+    const t0 = n.start * u;
+    const dur = (n.end - n.start) * u;
+    const i0 = Math.max(0, Math.floor(t0 * sr));
+    const cnt = Math.min(len - i0, Math.ceil((dur + 0.06) * sr));
+    if (cnt <= 0) continue;
+    const decay = 1.1 + 0.9 / Math.max(dur, 0.12);
+    for (let i = 0; i < cnt; i++) {
+      const t = i / sr;
+      const att = Math.min(1, t / 0.006);
+      const rel = Math.min(1, Math.max(0, (dur + 0.05 - t) / 0.05));
+      const env = att * Math.exp(-t * decay) * rel * 0.22;
+      const w = 2 * Math.PI * f * t;
+      data[i0 + i] += env * (Math.sin(w) + 0.42 * Math.sin(2 * w) + 0.2 * Math.sin(3 * w) + 0.09 * Math.sin(4 * w));
+    }
+  }
+  let pk = 0;
+  for (let i = 0; i < len; i++) {
+    const a = Math.abs(data[i]);
+    if (a > pk) pk = a;
+  }
+  if (pk > 1e-6) {
+    const g = 0.82 / pk;
+    for (let i = 0; i < len; i++) data[i] *= g;
+  }
+  const buf = ctx.createBuffer(1, len, sr);
+  buf.copyToChannel(data, 0);
+  return buf;
+}
+
+/* ------------------------------------------------------------ 오선 미리보기 + 컬러 지시선(플레이헤드) */
+function BarPreview({
+  bar,
+  index,
+  beats,
+  clef,
+  playSlot = null,
+  onSeek,
+}: {
+  bar: ScoreBar;
+  index: number;
+  beats: number;
+  clef: "treble" | "bass";
+  /** 지금 재생 중인 마디면 0~B(16분 칸) 위치. 없으면 null */
+  playSlot?: number | null;
+  onSeek?: (slot: number) => void;
+}) {
   const B = beats * 4;
   // 계이름 자리(diatonic index): C=0 … B=6. 오선 맨 아래 줄: 높은음자리 E4(30), 낮은음자리 G2(18)
   const bottomD = clef === "bass" ? 2 * 7 + 4 : 4 * 7 + 2;
@@ -61,8 +150,24 @@ function BarPreview({ bar, index, beats, clef }: { bar: ScoreBar; index: number;
     return 68 - (d - bottomD) * 4;
   };
   const xOf = (pos: number) => 22 + (pos / B) * 200;
+  const activeIdx = playSlot == null ? -1 : bar.events.findIndex((ev) => !ev.rest && (ev.pos ?? 0) <= playSlot && playSlot < (ev.pos ?? 0) + ev.dur);
+  const headX = playSlot == null ? null : xOf(Math.max(0, Math.min(B, playSlot)));
+  const click = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (!onSeek) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / r.width) * 240;
+    const slot = Math.max(0, Math.min(B - 0.05, ((x - 22) / 200) * B));
+    onSeek(slot);
+  };
   return (
-    <svg viewBox="0 0 240 132" className="h-auto w-full" role="img" aria-label={`${index + 1}번 마디 미리보기`}>
+    <svg
+      viewBox="0 0 240 132"
+      className={`h-auto w-full ${onSeek ? "cursor-pointer" : ""}`}
+      role="img"
+      aria-label={`${index + 1}번 마디 미리보기`}
+      onClick={click}
+      data-bar-svg={index + 1}
+    >
       <text x="4" y="11" fontSize="9" fill="currentColor" opacity="0.5">
         {index + 1}
       </text>
@@ -88,26 +193,39 @@ function BarPreview({ bar, index, beats, clef }: { bar: ScoreBar; index: number;
         const flag = ev.dur <= 3; // 8분음표보다 짧으면 꼬리
         const hollow = ev.dur >= 8; // 2분음표보다 길면 속이 빈 머리
         const alter = ev.alter ?? 0;
+        const grade = noteGrade(ev);
+        const active = i === activeIdx;
+        const ringColor = grade === "bad" ? CONFETTI.bad : grade === "warn" ? CONFETTI.warn : null;
+        const col = active ? CONFETTI.primary : "currentColor";
         return (
-          <g key={i}>
+          <g key={i} data-note-grade={grade}>
             {alter !== 0 && (
-              <text x={x - 12} y={y + 3} fontSize="11" fill="currentColor">
+              <text x={x - 12} y={y + 3} fontSize="11" fill={col}>
                 {ALTER_SIGN[alter]}
               </text>
             )}
-            <ellipse cx={x + 5} cy={y} rx="4.8" ry="3.6" transform={`rotate(-18 ${x + 5} ${y})`} fill={hollow ? "none" : "currentColor"} stroke="currentColor" strokeWidth="1.4" />
-            {ev.dur < 16 && <line x1={x + 9} x2={x + 9} y1={y} y2={y - 26} stroke="currentColor" strokeWidth="1.3" />}
-            {flag && <line x1={x + 9} x2={x + 15} y1={y - 26} y2={y - 20} stroke="currentColor" strokeWidth="1.3" />}
-            {ev.dur === 1 && <line x1={x + 9} x2={x + 15} y1={y - 21} y2={y - 15} stroke="currentColor" strokeWidth="1.3" />}
-            {(ev.dur === 3 || ev.dur === 6 || ev.dur === 12) && <circle cx={x + 13} cy={y} r="1.6" fill="currentColor" />}
+            {ringColor && <ellipse cx={x + 5} cy={y} rx="7.6" ry="5.8" fill="none" stroke={ringColor} strokeWidth="1.5" opacity="0.9" />}
+            {active && <circle cx={x + 5} cy={y} r="8.5" fill={CONFETTI.primary} opacity="0.18" />}
+            <ellipse cx={x + 5} cy={y} rx="4.8" ry="3.6" transform={`rotate(-18 ${x + 5} ${y})`} fill={hollow ? "none" : col} stroke={col} strokeWidth={active ? "2" : "1.4"} />
+            {ev.dur < 16 && <line x1={x + 9} x2={x + 9} y1={y} y2={y - 26} stroke={col} strokeWidth="1.3" />}
+            {flag && <line x1={x + 9} x2={x + 15} y1={y - 26} y2={y - 20} stroke={col} strokeWidth="1.3" />}
+            {ev.dur === 1 && <line x1={x + 9} x2={x + 15} y1={y - 21} y2={y - 15} stroke={col} strokeWidth="1.3" />}
+            {(ev.dur === 3 || ev.dur === 6 || ev.dur === 12) && <circle cx={x + 13} cy={y} r="1.6" fill={col} />}
             {ev.lyric ? (
-              <text x={x + 5} y="92" fontSize="12" textAnchor="middle" fill="currentColor">
+              <text x={x + 5} y="92" fontSize="12" textAnchor="middle" fill={col} fontWeight={active ? 800 : 400}>
                 {ev.lyric}
               </text>
             ) : null}
           </g>
         );
       })}
+      {headX != null && (
+        <g data-playhead>
+          <rect x={headX - 3.5} y="26" width="7" height="76" fill={CONFETTI.primary} opacity="0.14" rx="2" />
+          <line x1={headX} x2={headX} y1="24" y2="102" stroke="#2563eb" strokeWidth="2.5" strokeLinecap="round" />
+          <circle cx={headX} cy="22" r="3" fill="#2563eb" />
+        </g>
+      )}
     </svg>
   );
 }
@@ -144,6 +262,8 @@ function ChordInput({ value, onCommit, onInvalid }: { value: string; onCommit: (
   );
 }
 
+type PlayKind = "melody" | "satb";
+
 export default function ScoreEditor({
   jobId,
   initial,
@@ -168,12 +288,50 @@ export default function ScoreEditor({
   const [reverting, setReverting] = useState(false);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
+  const [transposeN, setTransposeN] = useState(0);
+  const [suspectIdx, setSuspectIdx] = useState(0);
+  const [viewMode, setViewMode] = useState<"part" | "full">("part");
+
+  // --- 재생 상태 ---
+  const [playingKind, setPlayingKind] = useState<"off" | PlayKind>("off");
+  const [loadingAudio, setLoadingAudio] = useState(false);
+  const [playPos, setPlayPos] = useState<{ bar: number; slot: number } | null>(null);
+  const [cursor, setCursor] = useState<{ bar: number; slot: number }>({ bar: 0, slot: 0 });
+  const [loopMode, setLoopMode] = useState(false);
+  const [rate, setRate] = useState<0.5 | 0.75 | 1>(1);
+  const [volL, setVolL] = useState(0.8);
+  const [volR, setVolR] = useState(0.8);
+  const [withVocal, setWithVocal] = useState(false);
+  const [lrMode, setLrMode] = useState(false);
+  const [member, setMember] = useState<Part>("S");
+  const [mix, setMix] = useState<Record<Part, number>>({ S: 1, A: 1, T: 1, B: 1 });
+
+  const ctxRef = useRef<AudioContext | null>(null);
+  const vocalBufRef = useRef<AudioBuffer | null>(null);
+  const vocalLoadingRef = useRef<Promise<AudioBuffer | null> | null>(null);
+  const pianoBufRef = useRef<{ key: string; buf: AudioBuffer } | null>(null);
+  const satbBufsRef = useRef<{ key: string; bufs: Record<Part, AudioBuffer> } | null>(null);
+  const sourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const gainsRef = useRef<{ piano?: GainNode; vocal?: GainNode; parts?: Record<Part, GainNode> }>({});
+  const playRef = useRef<{ kind: PlayKind; startCtx: number; startBuf: number; loop: boolean; loopStart: number; loopEnd: number; barDur: number; u: number; totalDur: number; rate: number } | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const runIdRef = useRef(0);
+
   const hasSatb = Boolean(score?.satb);
+  const hasVocal = Boolean(initial.audio?.vocal);
+  const verifyOffset = initial.verify?.offset ?? 0;
   const bars = useMemo(() => (score ? getVoiceBars(score, voice) : []), [score, voice]);
-  const pages = Math.max(1, Math.ceil(bars.length / PAGE));
+  const perPage = hasSatb ? (viewMode === "part" ? 2 : 1) : PAGE;
+  const perPageRef = useRef(perPage);
+  perPageRef.current = perPage;
+  const pages = Math.max(1, Math.ceil(bars.length / perPage));
   const safePage = Math.min(page, pages - 1);
-  const start = safePage * PAGE;
-  const visible = bars.slice(start, start + PAGE);
+  const start = safePage * perPage;
+  const visible = bars.slice(start, start + perPage);
+
+  const summary = useMemo(() => (score ? score.review_summary ?? { total_notes: 0, ok_count: 0, warn_count: 0, bad_count: 0, review_bars: [], pitch_suspects: 0, rhythm_suspects: 0, lyric_suspects: 0 } : null), [score]);
+  const hasConf = useMemo(() => Boolean(score?.bars.some((b) => b.events.some((e) => typeof e.confidence === "number"))), [score]);
+  const needReview = summary ? summary.warn_count + summary.bad_count : 0;
 
   useEffect(() => {
     onDirty?.(dirty);
@@ -182,6 +340,302 @@ export default function ScoreEditor({
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, onDirty]);
+
+  /* ------------------------------------------------ 재생 정리/정지 */
+  const stopSources = useCallback(() => {
+    for (const s of sourcesRef.current) {
+      try {
+        s.onended = null;
+        s.stop();
+      } catch {
+        /* already stopped */
+      }
+      try {
+        s.disconnect();
+      } catch {
+        /* noop */
+      }
+    }
+    sourcesRef.current = [];
+    gainsRef.current = {};
+    if (rafRef.current != null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    playRef.current = null;
+  }, []);
+  const stopPlayback = useCallback(
+    (clearPos = false) => {
+      runIdRef.current += 1;
+      stopSources();
+      setPlayingKind("off");
+      setLoadingAudio(false);
+      if (clearPos) setPlayPos(null);
+    },
+    [stopSources],
+  );
+
+  // 편집 내용이 바뀌면 재생 중인 소리는 멈춘다(버퍼가 옛 악보 기준이므로)
+  useEffect(() => {
+    if (playRef.current) {
+      stopPlayback(false);
+      setPlayPos(null);
+    }
+  }, [score, stopPlayback]);
+
+  // 언마운트 정리
+  useEffect(
+    () => () => {
+      runIdRef.current += 1;
+      stopSources();
+      try {
+        void ctxRef.current?.close();
+      } catch {
+        /* noop */
+      }
+      ctxRef.current = null;
+    },
+    [stopSources],
+  );
+
+  // 볼륨 슬라이더는 재생 중에도 바로 반영
+  useEffect(() => {
+    const g = gainsRef.current;
+    const info = playRef.current;
+    if (!g || !info) return;
+    const t = ctxRef.current?.currentTime ?? 0;
+    if (info.kind === "melody") {
+      if (g.piano) g.piano.gain.setTargetAtTime(lrMode ? volL : 1, t, 0.02);
+      if (g.vocal) g.vocal.gain.setTargetAtTime(Math.max(0, Math.min(1, volR)), t, 0.02);
+    } else if (g.parts) {
+      for (const v of PARTS) g.parts[v].gain.setTargetAtTime(mix[v], t, 0.02);
+    }
+  }, [volL, volR, lrMode, mix]);
+
+  const getCtx = useCallback((): AudioContext => {
+    if (!ctxRef.current) {
+      const AC: typeof AudioContext = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      try {
+        ctxRef.current = new AC({ sampleRate: 22050 });
+      } catch {
+        ctxRef.current = new AC();
+      }
+    }
+    if (ctxRef.current.state === "suspended") void ctxRef.current.resume();
+    return ctxRef.current;
+  }, []);
+
+  const loadVocal = useCallback(
+    async (ctx: AudioContext): Promise<AudioBuffer | null> => {
+      const url = initial.audio?.vocal;
+      if (!url) return null;
+      if (vocalBufRef.current) return vocalBufRef.current;
+      if (!vocalLoadingRef.current) {
+        vocalLoadingRef.current = (async () => {
+          try {
+            const res = await fetch(url, { credentials: "same-origin" });
+            if (!res.ok) return null;
+            const ab = await res.arrayBuffer();
+            const buf = await ctx.decodeAudioData(ab);
+            vocalBufRef.current = buf;
+            return buf;
+          } catch {
+            return null;
+          } finally {
+            vocalLoadingRef.current = null;
+          }
+        })();
+      }
+      return vocalLoadingRef.current;
+    },
+    [initial.audio?.vocal],
+  );
+
+  const startPlayback = useCallback(
+    async (kind: PlayKind, from?: { bar: number; slot: number }) => {
+      if (!score) return;
+      stopSources();
+      const runId = ++runIdRef.current;
+      const ctx = getCtx();
+      const beats = score.beats;
+      const B = beats * 4;
+      const u = 15 / Math.max(20, score.bpm);
+      const barDur = B * u;
+      const totalBars = score.bars.length;
+      const totalDur = totalBars * barDur;
+      const base = from ?? cursor;
+      let bar = Math.min(Math.max(0, base.bar), totalBars - 1);
+      let slot = Math.min(Math.max(0, base.slot), B - 0.001);
+      if (loopMode) slot = 0;
+      const startBuf = bar * barDur + slot * u;
+      const loopStart = bar * barDur;
+      const loopEnd = (bar + 1) * barDur;
+
+      const needVocal = kind === "melody" && hasVocal && (lrMode || withVocal);
+      let vocalBuf: AudioBuffer | null = null;
+      if (needVocal) {
+        if (!vocalBufRef.current) setLoadingAudio(true);
+        vocalBuf = await loadVocal(ctx);
+        setLoadingAudio(false);
+      }
+      if (runIdRef.current !== runId) return; // 불러오는 사이 정지됨
+
+      // 버퍼 준비(악보가 그대로면 캐시 재사용)
+      const sk = JSON.stringify([score.bpm, score.beats, score.bars, score.satb]);
+      let pianoBuf: AudioBuffer;
+      let satbBufs: Record<Part, AudioBuffer> | null = null;
+      if (kind === "melody") {
+        if (!pianoBufRef.current || pianoBufRef.current.key !== sk) pianoBufRef.current = { key: sk, buf: synthVoiceBuffer(ctx, score.bars, beats, score.bpm) };
+        pianoBuf = pianoBufRef.current.buf;
+      } else {
+        if (!satbBufsRef.current || satbBufsRef.current.key !== sk) {
+          const bufs = {} as Record<Part, AudioBuffer>;
+          for (const v of PARTS) bufs[v] = synthVoiceBuffer(ctx, getVoiceBars(score, v), beats, score.bpm);
+          satbBufsRef.current = { key: sk, bufs };
+        }
+        satbBufs = satbBufsRef.current.bufs;
+        pianoBuf = satbBufs.S;
+      }
+
+      const now = ctx.currentTime + 0.04;
+      const sources: AudioBufferSourceNode[] = [];
+      const gains: { piano?: GainNode; vocal?: GainNode; parts?: Record<Part, GainNode> } = {};
+      if (kind === "melody") {
+        const pianoGain = ctx.createGain();
+        pianoGain.gain.value = lrMode ? volL : 1;
+        gains.piano = pianoGain;
+        let vocalGain: GainNode | null = null;
+        if (lrMode && needVocal && vocalBuf) {
+          const merger = ctx.createChannelMerger(2);
+          merger.connect(ctx.destination);
+          pianoGain.connect(merger, 0, 0);
+          vocalGain = ctx.createGain();
+          vocalGain.gain.value = volR;
+          vocalGain.connect(merger, 0, 1);
+          gains.vocal = vocalGain;
+        } else {
+          pianoGain.connect(ctx.destination);
+          if (needVocal && vocalBuf) {
+            vocalGain = ctx.createGain();
+            vocalGain.gain.value = volR;
+            vocalGain.connect(ctx.destination);
+            gains.vocal = vocalGain;
+          }
+        }
+        const ps = ctx.createBufferSource();
+        ps.buffer = pianoBuf;
+        ps.playbackRate.value = rate;
+        if (loopMode) {
+          ps.loop = true;
+          ps.loopStart = Math.max(0, Math.min(loopStart, pianoBuf.duration));
+          ps.loopEnd = Math.min(pianoBuf.duration, loopEnd);
+        }
+        ps.connect(pianoGain);
+        ps.start(now, Math.min(startBuf, Math.max(0, pianoBuf.duration - 0.01)));
+        sources.push(ps);
+        if (needVocal && vocalBuf && vocalGain) {
+          const vOff = verifyOffset + startBuf;
+          if (vOff < vocalBuf.duration - 0.02) {
+            const vs = ctx.createBufferSource();
+            vs.buffer = vocalBuf;
+            vs.playbackRate.value = rate;
+            if (loopMode) {
+              const vl = verifyOffset + loopStart;
+              const vr = verifyOffset + loopEnd;
+              if (vr <= vocalBuf.duration + 0.05) {
+                vs.loop = true;
+                vs.loopStart = Math.max(0, vl);
+                vs.loopEnd = Math.min(vocalBuf.duration, vr);
+              }
+            }
+            vs.connect(vocalGain);
+            vs.start(now, Math.max(0, vOff));
+            sources.push(vs);
+          }
+        }
+      } else if (satbBufs) {
+        gains.parts = {} as Record<Part, GainNode>;
+        for (const v of PARTS) {
+          const g = ctx.createGain();
+          g.gain.value = mix[v];
+          g.connect(ctx.destination);
+          gains.parts[v] = g;
+          const s = ctx.createBufferSource();
+          s.buffer = satbBufs[v];
+          s.playbackRate.value = rate;
+          if (loopMode) {
+            s.loop = true;
+            s.loopStart = Math.max(0, Math.min(loopStart, satbBufs[v].duration));
+            s.loopEnd = Math.min(satbBufs[v].duration, loopEnd);
+          }
+          s.connect(g);
+          s.start(now, Math.min(startBuf, Math.max(0, satbBufs[v].duration - 0.01)));
+          sources.push(s);
+        }
+      }
+      sourcesRef.current = sources;
+      gainsRef.current = gains;
+      playRef.current = { kind, startCtx: now, startBuf, loop: loopMode, loopStart, loopEnd, barDur, u, totalDur, rate };
+      setPlayingKind(kind);
+      setPlayPos({ bar, slot });
+      setCursor({ bar, slot });
+
+      const tick = () => {
+        const info = playRef.current;
+        if (!info || ctxRef.current !== ctx) return;
+        const elapsed = (ctx.currentTime - info.startCtx) * info.rate;
+        let posBuf = info.startBuf + Math.max(0, elapsed);
+        if (info.loop) {
+          const len = info.loopEnd - info.loopStart;
+          if (len > 0 && posBuf > info.loopEnd) posBuf = info.loopStart + ((posBuf - info.loopStart) % len);
+        } else if (posBuf >= info.totalDur) {
+          stopPlayback(true);
+          return;
+        }
+        const b = Math.max(0, Math.min(totalBars - 1, Math.floor(posBuf / info.barDur)));
+        const sl = Math.max(0, Math.min(B, (posBuf - b * info.barDur) / info.u));
+        setPlayPos({ bar: b, slot: sl });
+        // 페이지 자동 넘김(루프면 같은 마디라 그대로)
+        const ppp = perPageRef.current;
+        const target = Math.floor(b / ppp);
+        setPage((prev) => (prev === target ? prev : target));
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+    },
+    [score, cursor, loopMode, rate, lrMode, withVocal, volL, volR, hasVocal, verifyOffset, mix, getCtx, loadVocal, stopSources, stopPlayback],
+  );
+
+  // 속도·루프·L/R·보컬 토글이 바뀌면 재생 중일 때는 그 지점(지금 듣고 있는 마디/선택한 마디)에서 다시 시작한다
+  const prevSettingsRef = useRef({ loopMode, rate, lrMode, withVocal });
+  useEffect(() => {
+    const prev = prevSettingsRef.current;
+    if (prev.loopMode === loopMode && prev.rate === rate && prev.lrMode === lrMode && prev.withVocal === withVocal) return;
+    prevSettingsRef.current = { loopMode, rate, lrMode, withVocal };
+    if (playRef.current) {
+      const pos = playPos ? { bar: playPos.bar, slot: loopMode ? 0 : playPos.slot } : cursor;
+      void startPlayback(playRef.current.kind, pos);
+    }
+  }, [loopMode, rate, lrMode, withVocal, playPos, cursor, startPlayback]);
+
+  const seekTo = useCallback(
+    (bar: number, slot: number) => {
+      const clampedBar = Math.max(0, Math.min(bar, (score?.bars.length ?? 1) - 1));
+      const s = loopMode ? 0 : Math.max(0, Math.min(slot, score ? score.beats * 4 - 0.05 : slot));
+      setCursor({ bar: clampedBar, slot: s });
+      setPlayPos(null);
+      const ppp = perPageRef.current;
+      setPage(Math.floor(clampedBar / ppp));
+      if (playRef.current) {
+        void startPlayback(playRef.current.kind, { bar: clampedBar, slot: s });
+      }
+      if (typeof document !== "undefined") {
+        const el = document.querySelector(`[data-score-bar="${clampedBar + 1}"]`);
+        el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    },
+    [score, loopMode, startPlayback],
+  );
 
   if (!score || !initial.draft) {
     return (
@@ -278,8 +732,42 @@ export default function ScoreEditor({
     setBar(bi, { events: bar.events, chords: [...bar.chords, { beat, symbol: "C" }].sort((a, b) => a.beat - b.beat) });
   };
 
+  const applyTranspose = () => {
+    if (!score || transposeN === 0) return;
+    const r = transposeScore(score, transposeN);
+    if (!r.ok) {
+      setErr(r.code === "range" ? "옮기면 일부 음이 너무 높거나 낮아져(음역 밖) 조옮김하지 않았습니다. 반음을 줄여 보세요." : "옮길 반음을 확인해 주세요.");
+      return;
+    }
+    stopPlayback(true);
+    setErr("");
+    setScore(r.score);
+    setDirty(true);
+    setMsg(`조옮김: ${score.key} → ${r.key} (반음 ${transposeN > 0 ? "+" : ""}${transposeN}). 저장을 눌러 반영하세요.`);
+    setTransposeN(0);
+  };
+
+  const gotoNextSuspect = () => {
+    const list = summary?.review_bars ?? [];
+    if (!list.length) return;
+    const b = list[suspectIdx % list.length] - 1;
+    setSuspectIdx((i) => i + 1);
+    if (voice !== "melody") setVoice("melody");
+    seekTo(b, 0);
+  };
+
+  const applyMixPreset = (mode: "all" | "only" | "loud" | "minus") => {
+    const g: Record<Part, number> = { S: 1, A: 1, T: 1, B: 1 };
+    for (const v of PARTS) {
+      if (v === member) g[v] = mode === "minus" ? 0 : 1;
+      else g[v] = mode === "all" ? 1 : mode === "only" ? 0 : mode === "loud" ? 0.28 : 0.85;
+    }
+    setMix(g);
+  };
+
   async function save() {
     if (!score) return;
+    stopPlayback(true);
     const norm = normalizeScore(score);
     if (!norm.ok) {
       setErr(SAVE_ERR[norm.code] ?? "악보 내용을 확인해 주세요.");
@@ -307,6 +795,7 @@ export default function ScoreEditor({
 
   async function revert() {
     if (!window.confirm("저장한 수정본을 버리고 처음 초안으로 되돌릴까요?")) return;
+    stopPlayback(true);
     setReverting(true);
     setErr("");
     setMsg("");
@@ -325,6 +814,13 @@ export default function ScoreEditor({
   }
 
   const voices: Voice[] = hasSatb ? ["melody", "S", "A", "T", "B"] : ["melody"];
+  const isPlaying = playingKind !== "off";
+  const activeSlotFor = (bi: number): number | null => {
+    if (isPlaying && playPos && playPos.bar === bi) return playPos.slot;
+    if (!isPlaying && cursor.bar === bi) return cursor.slot;
+    return null;
+  };
+  const harmony = score.harmony_report;
 
   return (
     <div className="mt-2 rounded-[14px] border border-line bg-surface2 p-2.5 sm:p-3" data-score-editor>
@@ -345,13 +841,83 @@ export default function ScoreEditor({
               {reverting ? "되돌리는 중…" : "↩ 처음 초안으로"}
             </button>
           ) : null}
-          <button type="button" className="btn-sub px-2.5 py-1.5 text-[0.74rem]" onClick={() => {
-              if (!dirty || window.confirm("저장하지 않은 변경이 있습니다. 버리고 닫을까요?")) onClose();
-            }}>
+          <button
+            type="button"
+            className="btn-sub px-2.5 py-1.5 text-[0.74rem]"
+            onClick={() => {
+              if (!dirty || window.confirm("저장하지 않은 변경이 있습니다. 버리고 닫을까요?")) {
+                stopPlayback(true);
+                onClose();
+              }
+            }}
+          >
             닫기
           </button>
         </div>
       </div>
+
+      {/* AI 자체 검산 요약 바 */}
+      {summary ? (
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.74rem]" data-score-review-summary>
+          <span className="font-extrabold">🔎 AI 검산 요약</span>
+          {hasConf ? (
+            <>
+              <span>
+                전체 <b>{summary.total_notes}</b>개
+              </span>
+              <span className="text-muted">·</span>
+              <span>
+                검토 필요 <b className={needReview > 0 ? "text-gold" : "text-good"}>{needReview}</b>개
+                <span className="ml-1 text-[0.66rem] text-muted">
+                  (🟡 {summary.warn_count} · 🔴 {summary.bad_count})
+                </span>
+              </span>
+              <span className="text-muted">·</span>
+              <span>
+                의심 마디 <b>{summary.review_bars.length}</b>개
+              </span>
+              {(summary.pitch_suspects + summary.rhythm_suspects + summary.lyric_suspects) > 0 ? (
+                <span className="text-[0.66rem] text-muted">
+                  음정 {summary.pitch_suspects} · 박자 {summary.rhythm_suspects} · 가사 {summary.lyric_suspects}
+                </span>
+              ) : null}
+              {summary.review_bars.length > 0 ? (
+                <button type="button" className="btn-sub ml-auto px-2 py-0.5 text-[0.72rem]" onClick={gotoNextSuspect} data-score-next-suspect>
+                  다음 의심 마디 →
+                </button>
+              ) : (
+                <span className="ml-auto text-[0.72rem] font-bold text-good">검토 필요 없음</span>
+              )}
+              <span className="w-full text-[0.62rem] text-muted">🟢 정상 · 🟡 검토 · 🔴 불일치 의심 — 엔진이 추출한 음높이·박자·가사 정렬을 견준 AI 자체 검산입니다. 최종 확인은 직접 해 주세요.</span>
+            </>
+          ) : (
+            <span className="text-[0.7rem] text-muted">
+              전체 {summary.total_notes}개 · 이 악보는 신뢰도 정보가 없는 이전 버전 초안입니다(음표 중립 표시).
+            </span>
+          )}
+        </div>
+      ) : null}
+
+      {/* 혼성 4부 화성 자동 교정 배지 */}
+      {hasSatb && harmony ? (
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem]" data-score-harmony>
+          <span className="font-extrabold">🎼 화성 자동 교정</span>
+          <span>
+            <b>{harmony.fixed_count}</b>곳 수정
+          </span>
+          <span className="text-muted">·</span>
+          <span>
+            남은 확인 <b>{harmony.remaining_bars.length}</b>마디
+          </span>
+          {harmony.unison_fallbacks ? (
+            <>
+              <span className="text-muted">·</span>
+              <span>유니즌/옥타브 폴백 {harmony.unison_fallbacks}곳</span>
+            </>
+          ) : null}
+          <span className="w-full text-[0.62rem] text-muted">화성학 규칙 기반 자동 교정(음역·성부 교차·불협화음·병행 5·8도)이며 예술적 대위법이 아닙니다. 소프라노(원곡 멜로디)는 건드리지 않습니다.</span>
+        </div>
+      ) : null}
 
       {err ? (
         <p role="alert" className="mt-2 rounded-[10px] border border-danger bg-danger/10 px-2.5 py-1.5 text-[0.76rem] font-semibold text-danger">
@@ -371,181 +937,402 @@ export default function ScoreEditor({
               ⬇ {SCORE_FILE_LABEL[k] ?? k}
             </a>
           ))}
-          <span className="text-[0.66rem] text-muted">고친 내용이 반영된 PDF·MusicXML입니다.</span>
+          <span className="text-[0.66rem] text-muted">고친 내용이 반영된 PDF·MusicXML·MIDI·검산 음원입니다.</span>
+        </div>
+      ) : null}
+
+      {/* 원클릭 조옮김 */}
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 rounded-[10px] border border-line bg-surface px-2.5 py-1.5" data-score-transpose>
+        <label className="flex items-center gap-1 text-[0.74rem] font-bold">
+          조옮김(반음)
+          <select aria-label="조옮김 반음" className="score-ctl text-[0.74rem]" value={transposeN} onChange={(e) => setTransposeN(Number(e.target.value))} data-score-transpose-select>
+            {Array.from({ length: 25 }, (_, i) => i - 12).map((n) => (
+              <option key={n} value={n}>
+                {n > 0 ? `+${n}` : n}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" className="btn-sub px-2.5 py-1 text-[0.74rem]" disabled={transposeN === 0} onClick={applyTranspose} data-score-transpose-apply>
+          조옮김 적용
+        </button>
+        <span className="text-[0.64rem] text-muted">음표·코드·조표를 함께 옮깁니다(음역을 벗어나면 거절)</span>
+      </div>
+
+      {/* 검산 재생 (Web Audio API) */}
+      <div className="mt-2 rounded-[10px] border border-line bg-surface px-2.5 py-2" data-score-player>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[0.74rem] font-extrabold">🎧 검산 재생</span>
+          <button
+            type="button"
+            className="btn px-2.5 py-1 text-[0.74rem]"
+            onClick={() => (playingKind === "melody" ? stopPlayback(true) : void startPlayback("melody", cursor))}
+            disabled={loadingAudio}
+            data-score-play
+          >
+            {loadingAudio ? "보컬 불러오는 중…" : playingKind === "melody" ? "⏹ 정지" : "▶ 멜로디 피아노"}
+          </button>
+          <label className={`flex items-center gap-1 text-[0.72rem] font-semibold ${hasVocal && !lrMode ? "" : "opacity-50"}`}>
+            <input type="checkbox" checked={withVocal && hasVocal && !lrMode} disabled={!hasVocal || lrMode} onChange={(e) => setWithVocal(e.target.checked)} data-score-with-vocal /> 🎤 원곡 보컬 함께
+          </label>
+          <button
+            type="button"
+            className={`rounded-full border px-2.5 py-1 text-[0.72rem] font-bold ${lrMode ? "border-primary bg-primary text-white" : "border-line bg-surface2 text-muted"}`}
+            disabled={!hasVocal}
+            onClick={() => setLrMode((v) => !v)}
+            title={hasVocal ? "왼쪽 귀=악보 피아노, 오른쪽 귀=원곡 보컬 (이어폰 권장)" : "이 악보에는 원곡 보컬 파일이 없습니다(새로 만든 악보부터 제공)"}
+            data-score-lr
+            aria-pressed={lrMode}
+          >
+            🎧 L/R 검산 (L:피아노 · R:보컬)
+          </button>
+          <button
+            type="button"
+            className={`rounded-full border px-2.5 py-1 text-[0.72rem] font-bold ${loopMode ? "border-primary bg-primary text-white" : "border-line bg-surface2 text-muted"}`}
+            onClick={() => setLoopMode((v) => !v)}
+            aria-pressed={loopMode}
+            data-score-loop
+            title="지금 선택한 마디를 반복 재생합니다"
+          >
+            🔁 반복
+          </button>
+          <label className="flex items-center gap-1 text-[0.72rem] font-bold">
+            속도
+            <select aria-label="재생 속도" className="score-ctl text-[0.72rem]" value={rate} onChange={(e) => setRate(Number(e.target.value) as 0.5 | 0.75 | 1)} data-score-speed>
+              <option value={0.5}>0.5x</option>
+              <option value={0.75}>0.75x</option>
+              <option value={1}>1.0x</option>
+            </select>
+          </label>
+          <span className="ml-auto text-[0.64rem] text-muted" data-score-now-playing>
+            {isPlaying && playPos ? `▶ ${playPos.bar + 1}번 마디` : cursor.bar >= 0 ? `커서: ${cursor.bar + 1}번 마디` : ""}
+          </span>
+        </div>
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <label className="flex items-center gap-1.5 text-[0.7rem] font-semibold">
+            L(피아노) <input type="range" min={0} max={100} value={Math.round(volL * 100)} onChange={(e) => setVolL(Number(e.target.value) / 100)} className="w-24" aria-label="L 피아노 볼륨" data-score-vol-l />
+            <span className="w-8 text-right tabular-nums text-muted">{Math.round(volL * 100)}%</span>
+          </label>
+          <label className="flex items-center gap-1.5 text-[0.7rem] font-semibold">
+            R(보컬){" "}
+            <input type="range" min={0} max={100} value={Math.round(volR * 100)} onChange={(e) => setVolR(Number(e.target.value) / 100)} className="w-24" aria-label="R 보컬 볼륨" disabled={!hasVocal} data-score-vol-r />
+            <span className="w-8 text-right tabular-nums text-muted">{Math.round(volR * 100)}%</span>
+          </label>
+        </div>
+        <p className="mt-1 text-[0.64rem] leading-relaxed text-muted">
+          지금 편집 중인 악보로 바로 합성해 들려드립니다. 오선지를 누르면 그 지점부터 이어서 재생합니다(재생 중이면 그 마디부터 다시).{" "}
+          {hasVocal ? "L/R 검산은 이어폰을 끼고 들으세요." : "원곡 보컬 파일이 없는 이전 악보는 피아노만 들립니다."}
+        </p>
+      </div>
+
+      {/* 혼성 4부 합창 연습 */}
+      {hasSatb ? (
+        <div className="mt-2 rounded-[10px] border border-line bg-surface px-2.5 py-2" data-score-choir>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[0.74rem] font-extrabold">🎼 4부 합창 연습</span>
+            <span className="text-[0.66rem] text-muted">{SATB_ORIGIN_NOTE}</span>
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              className="btn px-2.5 py-1 text-[0.74rem]"
+              onClick={() => (playingKind === "satb" ? stopPlayback(true) : void startPlayback("satb", cursor))}
+              data-score-satb-play
+            >
+              {playingKind === "satb" ? "⏹ 4부 연습 정지" : "▶ 4부 연습 재생"}
+            </button>
+            <label className="flex items-center gap-1 text-[0.72rem] font-bold">
+              내 파트
+              <select aria-label="내 파트" className="score-ctl text-[0.72rem]" value={member} onChange={(e) => setMember(e.target.value as Part)} data-score-member>
+                {PARTS.map((v) => (
+                  <option key={v} value={v}>
+                    {VOICE_LABEL[v]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="mt-1.5 flex flex-wrap gap-1" role="group" aria-label="파트별 연습 프리셋">
+            {(
+              [
+                ["all", "전체"],
+                ["only", "내 파트만"],
+                ["loud", "내 파트 크게"],
+                ["minus", "내 파트 빼고"],
+              ] as const
+            ).map(([m, label]) => (
+              <button key={m} type="button" className="btn-sub px-2 py-0.5 text-[0.7rem]" onClick={() => applyMixPreset(m)} data-score-preset={m}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="mt-1.5 grid gap-1">
+            {PARTS.map((v) => (
+              <div key={v} className="flex items-center gap-1.5 text-[0.7rem]">
+                <span className="w-12 font-bold">
+                  {VOICE_LABEL[v]}
+                  {v === member ? " ★" : ""}
+                </span>
+                <button
+                  type="button"
+                  className="btn-sub px-1.5 py-0.5 text-[0.66rem]"
+                  aria-label={`${VOICE_LABEL[v]} 음소거`}
+                  onClick={() => setMix((m) => ({ ...m, [v]: m[v] > 0 ? 0 : 1 }))}
+                  data-score-mute={v}
+                >
+                  {mix[v] > 0 ? "🔊" : "🔇"}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(mix[v] * 100)}
+                  onChange={(e) => setMix((m) => ({ ...m, [v]: Number(e.target.value) / 100 }))}
+                  className="w-28"
+                  aria-label={`${VOICE_LABEL[v]} 볼륨`}
+                  data-score-part-vol={v}
+                />
+                <span className="w-8 text-right tabular-nums text-muted">{Math.round(mix[v] * 100)}%</span>
+              </div>
+            ))}
+          </div>
+          <p className="mt-1 text-[0.64rem] text-muted">
+            실시간 Web Audio 로 4부를 각각 합성하므로 편집한 음도 그대로 들립니다. 파트별 연습 MP3(내 파트 강조·내 파트 빼고)도 위 파일 목록에서 내려받을 수 있습니다(파일은 처음 초안 기준).
+          </p>
         </div>
       ) : null}
 
       {hasSatb ? (
-        <div className="mt-2.5 flex flex-wrap gap-1" role="tablist" aria-label="편집할 파트">
-          {voices.map((v) => (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <div className="flex gap-1" role="tablist" aria-label="편집할 파트">
+            {voices.map((v) => (
+              <button
+                key={v}
+                type="button"
+                role="tab"
+                aria-selected={voice === v}
+                className={`rounded-full border px-3 py-1 text-[0.74rem] font-bold ${voice === v ? "border-primary bg-primary text-white" : "border-line bg-surface text-muted"}`}
+                onClick={() => {
+                  setVoice(v);
+                  setPage(0);
+                }}
+              >
+                {VOICE_LABEL[v]}
+              </button>
+            ))}
+          </div>
+          <div className="ml-auto flex flex-wrap gap-1">
             <button
-              key={v}
               type="button"
-              role="tab"
-              aria-selected={voice === v}
-              className={`rounded-full border px-3 py-1 text-[0.74rem] font-bold ${voice === v ? "border-primary bg-primary text-white" : "border-line bg-surface text-muted"}`}
+              className={`rounded-full border px-2.5 py-1 text-[0.7rem] font-bold ${viewMode === "part" ? "border-primary bg-primary text-white" : "border-line bg-surface text-muted"}`}
               onClick={() => {
-                setVoice(v);
+                setViewMode("part");
                 setPage(0);
               }}
+              data-score-view="part"
             >
-              {VOICE_LABEL[v]}
+              📱 파트별 보기(크게)
             </button>
-          ))}
+            <button
+              type="button"
+              className={`rounded-full border px-2.5 py-1 text-[0.7rem] font-bold ${viewMode === "full" ? "border-primary bg-primary text-white" : "border-line bg-surface text-muted"}`}
+              onClick={() => {
+                setViewMode("full");
+                setPage(0);
+              }}
+              data-score-view="full"
+            >
+              📖 총보(4부)
+            </button>
+          </div>
         </div>
       ) : null}
 
       <div className="mt-2.5 flex items-center justify-between gap-2">
-        <button type="button" className="btn-sub px-2.5 py-1 text-[0.74rem]" disabled={safePage <= 0} onClick={() => setPage(safePage - 1)}>
+        <button type="button" className="btn-sub px-2.5 py-1 text-[0.74rem]" disabled={safePage <= 0} onClick={() => setPage(safePage - 1)} data-score-prev>
           ◀ 이전 마디
         </button>
         <span className="text-[0.74rem] font-bold">
-          마디 {start + 1}–{Math.min(start + PAGE, bars.length)} / {bars.length}
+          마디 {start + 1}–{Math.min(start + perPage, bars.length)} / {bars.length}
         </span>
-        <button type="button" className="btn-sub px-2.5 py-1 text-[0.74rem]" disabled={safePage >= pages - 1} onClick={() => setPage(safePage + 1)}>
+        <button type="button" className="btn-sub px-2.5 py-1 text-[0.74rem]" disabled={safePage >= pages - 1} onClick={() => setPage(safePage + 1)} data-score-next>
           다음 마디 ▶
         </button>
       </div>
 
-      <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
-        {visible.map((bar, k) => {
-          const bi = start + k;
-          return (
-            <div key={`${voice}-${bi}`} className="rounded-[10px] border border-line bg-surface px-1.5 py-1 text-ink" data-score-bar={bi + 1}>
-              <BarPreview bar={bar} index={bi} beats={score.beats} clef={clefOf(voice)} />
-              <div className="mt-1 flex flex-wrap items-center gap-1 border-t border-line pt-1.5">
-                <span className="text-[0.68rem] font-bold text-muted">코드</span>
-                {bar.chords.map((c, ci) => (
-                  <span key={ci} className="inline-flex items-center gap-0.5">
-                    <select
-                      aria-label="코드 위치(박)"
-                      className="score-ctl text-[0.7rem]"
-                      value={c.beat}
-                      onChange={(e) => {
-                        const beat = Number(e.target.value);
-                        if (!bar.chords.some((o, x) => x !== ci && o.beat === beat)) setChord(bi, ci, { beat }, true);
-                      }}
-                    >
-                      {Array.from({ length: score.beats }, (_, b) => (
-                        <option key={b} value={b}>
-                          {b + 1}박
-                        </option>
-                      ))}
-                    </select>
-                    <ChordInput
-                      value={c.symbol}
-                      onCommit={(symbol) => {
-                        setErr("");
-                        setChord(bi, ci, { symbol }, true);
-                      }}
-                      onInvalid={(typed) => setErr(`'${typed}' 코드는 아직 쓸 수 없어 ${c.symbol}(으)로 두었습니다. 쓸 수 있는 예: C, Am, F#m, Bb, G7, Cmaj7, Dm7, Gsus4`)}
-                    />
-                    <button type="button" aria-label="코드 삭제" className="btn-sub px-1.5 py-0.5 text-[0.7rem]" onClick={() => setBar(bi, { events: bar.events, chords: bar.chords.filter((_, x) => x !== ci) })}>
-                      ×
-                    </button>
-                  </span>
-                ))}
-                {bar.chords.length < score.beats ? (
-                  <button type="button" className="btn-sub px-1.5 py-0.5 text-[0.68rem]" onClick={() => addChord(bi)}>
-                    + 코드
-                  </button>
-                ) : null}
-                <span className="ml-auto text-[0.62rem] text-muted">예: C, Am, F#m, Bb, G7</span>
+      {/* 총보(4부 함께 보기) */}
+      {hasSatb && viewMode === "full" ? (
+        <div className="mt-1.5 grid gap-1.5">
+          {visible.map((_, k) => {
+            const bi = start + k;
+            return (
+              <div key={`full-${bi}`} className="rounded-[10px] border border-line bg-surface px-1.5 py-1 text-ink" data-score-bar={bi + 1} data-full-score>
+                <div className="flex items-center justify-between text-[0.7rem] font-bold">
+                  <span>{bi + 1}번 마디 (총보)</span>
+                  <span className="text-[0.62rem] text-muted">소프라노=원곡 추출 · 알토·테너·베이스=AI 편곡</span>
+                </div>
+                <div className="mt-1 grid gap-0.5">
+                  {PARTS.map((v) => (
+                    <div key={v} className={`flex items-center gap-1 rounded-[6px] px-1 ${v === member ? "bg-primary/5" : ""}`} data-full-part={v}>
+                      <span className="w-12 shrink-0 text-[0.68rem] font-bold">
+                        {VOICE_LABEL[v]}
+                        {v === member ? " ★" : ""}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <BarPreview bar={(score.satb?.[v] ?? [])[bi] ?? { events: [], chords: [] }} index={bi} beats={score.beats} clef={v === "B" ? "bass" : "treble"} playSlot={activeSlotFor(bi)} onSeek={(slot) => seekTo(bi, slot)} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div className="mt-1 grid gap-1">
-                {bar.events.map((ev, ei) => (
-                  <div key={ei} className="flex flex-wrap items-center gap-1 rounded-[8px] border border-line/70 px-1 py-1" data-score-event={`${bi + 1}-${ei + 1}`}>
-                    <span className="w-4 text-right font-mono text-[0.62rem] text-muted">{ei + 1}</span>
-                    {ev.rest ? (
-                      <span className="min-w-[70px] text-[0.74rem] font-bold text-muted">쉼표</span>
-                    ) : (
-                      <>
-                        <select
-                          aria-label="음이름"
-                          className="score-ctl text-[0.74rem] font-bold"
-                          value={ev.step}
-                          onChange={(e) => editPitch(bi, ei, (x) => ({ ...x, step: e.target.value as NoteStep }))}
-                        >
-                          {STEPS.map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          aria-label="임시표"
-                          className="score-ctl text-[0.74rem]"
-                          value={ev.alter ?? 0}
-                          onChange={(e) => editPitch(bi, ei, (x) => ({ ...x, alter: Number(e.target.value) as Alter }))}
-                        >
-                          {ev.alter === -2 ? <option value={-2}>♭♭</option> : null}
-                          <option value={-1}>♭ (-)</option>
-                          <option value={0}>♮</option>
-                          <option value={1}>♯ (+)</option>
-                          {ev.alter === 2 ? <option value={2}>𝄪 (겹올림)</option> : null}
-                        </select>
-                        <select
-                          aria-label="옥타브"
-                          className="score-ctl text-[0.74rem]"
-                          value={ev.octave ?? 4}
-                          onChange={(e) => editPitch(bi, ei, (x) => ({ ...x, octave: Number(e.target.value) }))}
-                        >
-                          {[2, 3, 4, 5, 6, 7].map((o) => (
-                            <option key={o} value={o}>
-                              {o}옥
-                            </option>
-                          ))}
-                        </select>
-                        <button type="button" aria-label="반음 내림" className="btn-sub px-1.5 py-0.5 text-[0.72rem] font-bold" onClick={() => shiftSemitone(bi, ei, -1)}>
-                          ♭
-                        </button>
-                        <button type="button" aria-label="반음 올림" className="btn-sub px-1.5 py-0.5 text-[0.72rem] font-bold" onClick={() => shiftSemitone(bi, ei, 1)}>
-                          ♯
-                        </button>
-                        <span className="font-mono text-[0.68rem] text-muted" aria-label="현재 음">
-                          {noteDisplay(ev)}
-                        </span>
-                      </>
-                    )}
-                    <select
-                      aria-label="길이"
-                      className="score-ctl text-[0.7rem]"
-                      value={ev.dur}
-                      onChange={(e) => patchEvent(bi, ei, (x) => ({ ...x, dur: Number(e.target.value) }))}
-                    >
-                      {ALLOWED_DUR.map((d) => (
-                        <option key={d} value={d}>
-                          {DUR_LABEL[d]}
-                        </option>
-                      ))}
-                    </select>
-                    {!ev.rest ? (
-                      <input
-                        aria-label="가사"
-                        className="score-ctl text-[0.74rem]" style={{ width: 68 }}
-                        placeholder="가사"
-                        maxLength={16}
-                        value={ev.lyric ?? ""}
-                        onChange={(e) => patchEvent(bi, ei, (x) => ({ ...x, lyric: e.target.value }), false)}
-                        onBlur={() => setBar(bi, { events: bars[bi].events, chords: bars[bi].chords }, true)}
+            );
+          })}
+        </div>
+      ) : (
+        <div className={`mt-1.5 grid gap-1.5 ${hasSatb ? "" : "sm:grid-cols-2"}`}>
+          {visible.map((bar, k) => {
+            const bi = start + k;
+            const isSel = cursor.bar === bi;
+            return (
+              <div
+                key={`${voice}-${bi}`}
+                className={`rounded-[10px] border bg-surface px-1.5 py-1 text-ink ${isSel ? "border-primary" : "border-line"}`}
+                data-score-bar={bi + 1}
+                data-selected={isSel ? "1" : undefined}
+              >
+                <button type="button" className="w-full text-left" onClick={() => seekTo(bi, 0)} title="이 마디를 누르면 이 마디 처음부터 재생합니다" data-score-bar-select={bi + 1}>
+                  <BarPreview bar={bar} index={bi} beats={score.beats} clef={clefOf(voice)} playSlot={activeSlotFor(bi)} onSeek={(slot) => seekTo(bi, slot)} />
+                </button>
+                <div className="mt-1 flex flex-wrap items-center gap-1 border-t border-line pt-1.5">
+                  <span className="text-[0.68rem] font-bold text-muted">코드</span>
+                  {bar.chords.map((c, ci) => (
+                    <span key={ci} className="inline-flex items-center gap-0.5">
+                      <select
+                        aria-label="코드 위치(박)"
+                        className="score-ctl text-[0.7rem]"
+                        value={c.beat}
+                        onChange={(e) => {
+                          const beat = Number(e.target.value);
+                          if (!bar.chords.some((o, x) => x !== ci && o.beat === beat)) setChord(bi, ci, { beat }, true);
+                        }}
+                      >
+                        {Array.from({ length: score.beats }, (_, b) => (
+                          <option key={b} value={b}>
+                            {b + 1}박
+                          </option>
+                        ))}
+                      </select>
+                      <ChordInput
+                        value={c.symbol}
+                        onCommit={(symbol) => {
+                          setErr("");
+                          setChord(bi, ci, { symbol }, true);
+                        }}
+                        onInvalid={(typed) => setErr(`'${typed}' 코드는 아직 쓸 수 없어 ${c.symbol}(으)로 두었습니다. 쓸 수 있는 예: C, Am, F#m, Bb, G7, Cmaj7, Dm7, Gsus4`)}
                       />
-                    ) : null}
-                    <button type="button" className="btn-sub ml-auto px-1.5 py-0.5 text-[0.66rem]" onClick={() => toggleRest(bi, ei)}>
-                      {ev.rest ? "음표로" : "쉼표로"}
+                      <button type="button" aria-label="코드 삭제" className="btn-sub px-1.5 py-0.5 text-[0.7rem]" onClick={() => setBar(bi, { events: bar.events, chords: bar.chords.filter((_, x) => x !== ci) })}>
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  {bar.chords.length < score.beats ? (
+                    <button type="button" className="btn-sub px-1.5 py-0.5 text-[0.68rem]" onClick={() => addChord(bi)}>
+                      + 코드
                     </button>
-                  </div>
-                ))}
+                  ) : null}
+                  <span className="ml-auto text-[0.62rem] text-muted">예: C, Am, F#m, Bb, G7</span>
+                </div>
+                <div className="mt-1 grid gap-1">
+                  {bar.events.map((ev, ei) => {
+                    const grade = noteGrade(ev);
+                    const ring = grade === "bad" ? { boxShadow: "0 0 0 1.5px rgba(239,68,68,.65)" } : grade === "warn" ? { boxShadow: "0 0 0 1.5px rgba(245,158,11,.65)" } : undefined;
+                    return (
+                      <div key={ei} className="flex flex-wrap items-center gap-1 rounded-[8px] border border-line/70 px-1 py-1" data-score-event={`${bi + 1}-${ei + 1}`} data-score-conf={grade} style={ring}>
+                        <span className="w-4 text-right font-mono text-[0.62rem] text-muted">{ei + 1}</span>
+                        {!ev.rest ? (
+                          <span
+                            className="text-[0.72rem] leading-none"
+                            title={grade === "neutral" ? "이전 버전이라 신뢰도 정보 없음" : grade === "ok" ? "검산 정상" : `검산 ${grade === "bad" ? "불일치 의심" : "검토"}${ev.issue && ev.issue !== "ok" ? " · " + ISSUE_LABEL[ev.issue] : ""}${typeof ev.confidence === "number" ? ` (${ev.confidence.toFixed(2)})` : ""}`}
+                            data-score-badge
+                          >
+                            {grade === "neutral" ? "⚪" : grade === "ok" ? "🟢" : grade === "warn" ? "🟡" : "🔴"}
+                            {grade !== "neutral" && grade !== "ok" && ev.issue && ev.issue !== "ok" ? <span className="ml-0.5 text-[0.58rem] text-muted">{ISSUE_LABEL[ev.issue]}</span> : null}
+                          </span>
+                        ) : (
+                          <span className="w-4" />
+                        )}
+                        {ev.rest ? (
+                          <span className="min-w-[70px] text-[0.74rem] font-bold text-muted">쉼표</span>
+                        ) : (
+                          <>
+                            <select aria-label="음이름" className="score-ctl text-[0.74rem] font-bold" value={ev.step} onChange={(e) => editPitch(bi, ei, (x) => ({ ...x, step: e.target.value as NoteStep }))}>
+                              {STEPS.map((s) => (
+                                <option key={s} value={s}>
+                                  {s}
+                                </option>
+                              ))}
+                            </select>
+                            <select aria-label="임시표" className="score-ctl text-[0.74rem]" value={ev.alter ?? 0} onChange={(e) => editPitch(bi, ei, (x) => ({ ...x, alter: Number(e.target.value) as Alter }))}>
+                              {ev.alter === -2 ? <option value={-2}>♭♭</option> : null}
+                              <option value={-1}>♭ (-)</option>
+                              <option value={0}>♮</option>
+                              <option value={1}>♯ (+)</option>
+                              {ev.alter === 2 ? <option value={2}>𝄪 (겹올림)</option> : null}
+                            </select>
+                            <select aria-label="옥타브" className="score-ctl text-[0.74rem]" value={ev.octave ?? 4} onChange={(e) => editPitch(bi, ei, (x) => ({ ...x, octave: Number(e.target.value) }))}>
+                              {[2, 3, 4, 5, 6, 7].map((o) => (
+                                <option key={o} value={o}>
+                                  {o}옥
+                                </option>
+                              ))}
+                            </select>
+                            <button type="button" aria-label="반음 내림" className="btn-sub px-1.5 py-0.5 text-[0.72rem] font-bold" onClick={() => shiftSemitone(bi, ei, -1)}>
+                              ♭
+                            </button>
+                            <button type="button" aria-label="반음 올림" className="btn-sub px-1.5 py-0.5 text-[0.72rem] font-bold" onClick={() => shiftSemitone(bi, ei, 1)}>
+                              ♯
+                            </button>
+                            <span className="font-mono text-[0.68rem] text-muted" aria-label="현재 음">
+                              {noteDisplay(ev)}
+                            </span>
+                          </>
+                        )}
+                        <select aria-label="길이" className="score-ctl text-[0.7rem]" value={ev.dur} onChange={(e) => patchEvent(bi, ei, (x) => ({ ...x, dur: Number(e.target.value) }))}>
+                          {ALLOWED_DUR.map((d) => (
+                            <option key={d} value={d}>
+                              {DUR_LABEL[d]}
+                            </option>
+                          ))}
+                        </select>
+                        {!ev.rest ? (
+                          <input
+                            aria-label="가사"
+                            className="score-ctl text-[0.74rem]"
+                            style={{ width: 68 }}
+                            placeholder="가사"
+                            maxLength={16}
+                            value={ev.lyric ?? ""}
+                            onChange={(e) => patchEvent(bi, ei, (x) => ({ ...x, lyric: e.target.value }), false)}
+                            onBlur={() => setBar(bi, { events: bars[bi].events, chords: bars[bi].chords }, true)}
+                          />
+                        ) : null}
+                        <button type="button" className="btn-sub ml-auto px-1.5 py-0.5 text-[0.66rem]" onClick={() => toggleRest(bi, ei)}>
+                          {ev.rest ? "음표로" : "쉼표로"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="mt-1 text-right text-[0.62rem] text-muted">
+                  이 마디 합 {bar.events.reduce((a, e) => a + e.dur, 0)}/{score.beats * 4}칸 · 길이를 바꾸면 빈칸은 쉼표로 채워지고 넘치면 뒤에서 잘립니다
+                </div>
               </div>
-              <div className="mt-1 text-right text-[0.62rem] text-muted">
-                이 마디 합 {bar.events.reduce((a, e) => a + e.dur, 0)}/{score.beats * 4}칸 · 길이를 바꾸면 빈칸은 쉼표로 채워지고 넘치면 뒤에서 잘립니다
-              </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
       <p className="mt-2 text-[0.68rem] leading-relaxed text-muted">
-        고치고 <b>저장</b>을 누르면 수정본으로 PDF와 MusicXML을 다시 만들어 드립니다. 수정·저장은 악보 횟수를 차감하지 않습니다(저장은 1시간 20번, 하루 40번까지). 처음 초안은
-        그대로 남아 있어 언제든 되돌릴 수 있습니다. MuseScore에서 더 세밀하게 고치려면 MusicXML을 내려받으세요.
+        고치고 <b>저장</b>을 누르면 수정본으로 PDF·MusicXML·요약 PDF·MIDI·L/R 검산 음원을 다시 만들어 드립니다. 수정·저장은 악보 횟수를 차감하지 않습니다(저장은 1시간 20번, 하루 40번까지). 처음 초안은 그대로 남아 있어 언제든 되돌릴 수 있습니다. MuseScore에서 더 세밀하게 고치려면 MusicXML을 내려받으세요.
       </p>
     </div>
   );

@@ -36,7 +36,22 @@ except ImportError:
 secret = modal.Secret.from_name("kaimusic-score")
 ALLOWED = ("r2.cloudflarestorage.com",)            # 음원·결과를 주고받는 저장소 주소
 MAX_BYTES = 120 * 1024 * 1024
-CTYPE = {"pdf": "application/pdf", "xml": "application/vnd.recordare.musicxml+xml"}
+CTYPE = {"pdf": "application/pdf", "xml": "application/vnd.recordare.musicxml+xml", "midi": "audio/midi", "mp3": "audio/mpeg"}
+
+
+def _ctype(key: str) -> str:
+    return CTYPE.get(key.rsplit("_", 1)[-1], "application/octet-stream")
+
+
+def _download(url: str, path: str, limit: int) -> str:
+    _check_host(url); n = 0
+    with _http.open(url, timeout=60) as r, open(path, "wb") as f:
+        while b := r.read(1 << 20):
+            n += len(b)
+            if n > limit: raise ScoreError("too_big", "파일이 너무 큽니다.")
+            f.write(b)
+    if n == 0: raise ScoreError("bad_stem", "보컬 스템 파일을 읽을 수 없습니다.")
+    return path
 
 
 def sign(ts: str, body: bytes) -> str:
@@ -77,19 +92,21 @@ def make_score(job: dict):
     out = {"job_id": job["job_id"], "ok": False}
     try:
         with tempfile.TemporaryDirectory() as d:
-            src = os.path.join(d, "song"); n = 0; _check_host(job["audio_url"])
-            with _http.open(job["audio_url"], timeout=60) as r, open(src, "wb") as f:
-                while b := r.read(1 << 20):
-                    n += len(b)
-                    if n > MAX_BYTES: raise ScoreError("too_big", "파일이 너무 큽니다.")
-                    f.write(b)
+            src = os.path.join(d, "song"); _download(job["audio_url"], src, MAX_BYTES)
             o = job.get("options") or {}; t = time.time()
+            stem_path = None
+            if o.get("vocal_stem_url") or job.get("vocal_stem_url"):
+                stem_path = _download(o.get("vocal_stem_url") or job["vocal_stem_url"], os.path.join(d, "vocal_stem"), MAX_BYTES)
             res = transcribe(src, job.get("lyrics", ""), job.get("title", ""), os.path.join(d, "out"),
-                             bpm=o.get("bpm"), key=o.get("key"), feel=o.get("feel"), satb=bool(o.get("satb")), progress=print)
+                             bpm=o.get("bpm"), key=o.get("key"), feel=o.get("feel"), satb=bool(o.get("satb")), progress=print,
+                             vocal_stem_path=stem_path, bpm_hint=o.get("bpm"), meter_hint=o.get("meter"), key_hint=o.get("key"),
+                             lyrics_timed=o.get("lyrics_timed"), style_mode=o.get("style_mode"))
             files = res.pop("files")
             for k, p in files.items():
-                u = job["upload_urls"][k]; _check_host(u)
-                _http.open(urllib.request.Request(u, open(p, "rb").read(), {"content-type": CTYPE[k.rsplit("_", 1)[1]]}, method="PUT"), timeout=60).read()
+                u = (job.get("upload_urls") or {}).get(k)
+                if not u: continue
+                _check_host(u)
+                _http.open(urllib.request.Request(u, open(p, "rb").read(), {"content-type": _ctype(k)}, method="PUT"), timeout=120).read()
             out.update(ok=True, result={**res, "files": list(files), "seconds": round(time.time() - t)})
     except ScoreError as e: out.update(error=e.code)
     except Exception as e:
@@ -111,7 +128,7 @@ async def submit(request: "Request"):
 @app.function(cpu=2, memory=4096, timeout=60, max_containers=2, secrets=[secret])
 @modal.fastapi_endpoint(method="POST")
 async def render(request: "Request"):
-    """편집한 score_json 을 MusicXML·PDF 로 다시 그려 upload_urls 로 올린다(동기)."""
+    """편집한 score_json 을 MusicXML·PDF·요약 PDF·MIDI 로 다시 그리고(보컬 스템이 있으면 L/R 검산 MP3 도) upload_urls 로 올린다(동기)."""
     from fastapi.responses import JSONResponse
     body = await request.body()
     if not _signed_ok(request, body, 2_000_000):
@@ -121,13 +138,19 @@ async def render(request: "Request"):
         sj = d["score_json"]; upload_urls = d.get("upload_urls") or {}
         t = time.time()
         with tempfile.TemporaryDirectory() as td:
-            from score_engine import render_score_json
+            from score_engine import render_score_json, make_verify_from_file
             files = render_score_json(sj, os.path.join(td, "out"), str(d.get("title") or ""))
+            if d.get("vocal_url") and d.get("timing"):
+                try:
+                    vp = _download(d["vocal_url"], os.path.join(td, "vocal.mp3"), MAX_BYTES)
+                    files["verify_mp3"] = make_verify_from_file(vp, sj, d["timing"], os.path.join(td, "out", "verify.mp3"))
+                except Exception:
+                    import traceback; traceback.print_exc()
             for k, p in files.items():
                 u = upload_urls.get(k)
                 if not u: continue
                 _check_host(u)
-                _http.open(urllib.request.Request(u, open(p, "rb").read(), {"content-type": CTYPE[k.rsplit("_", 1)[1]]}, method="PUT"), timeout=60).read()
+                _http.open(urllib.request.Request(u, open(p, "rb").read(), {"content-type": _ctype(k)}, method="PUT"), timeout=120).read()
         return {"ok": True, "files": sorted(files), "seconds": round(time.time() - t)}
     except ValueError as e:
         return JSONResponse({"ok": False, "error": "bad_score"}, status_code=200)

@@ -6,7 +6,7 @@
  */
 import { NextResponse } from "next/server";
 import { getUserId } from "@/lib/score/score-adapter";
-import { allFiles, db, deleteRevision, renderScore } from "@/lib/score/score-server";
+import { allFiles, audioToken, db, deleteRevision, renderScore, signedGetUrl, staticKeyOf } from "@/lib/score/score-server";
 import { draftOf, loadOwnedJob, resultFiles } from "@/lib/score/score-jobs";
 import { normalizeScore, type ScoreJson } from "@/lib/score/score-model";
 
@@ -37,6 +37,17 @@ export async function GET(req: Request, ctx: { params: Promise<{ jobId: string }
   const edited = edit ? { revised: Number(edit.revised) || 1, updated_at: String(edit.updated_at) } : null;
   const score = edit ? (edit.score_json as ScoreJson) : draft;
   const files = job.status === "done" ? await allFiles(job.id, resultFiles(job), job.title, edit?.file_rev as string | null | undefined) : {};
+  // 실시간 검산 재생용 오디오 주소(같은 주소 스트림, 6시간 서명)
+  const audio: { vocal?: string; inst?: string } = {};
+  if (job.status === "done") {
+    const rf = resultFiles(job);
+    for (const kind of ["vocal", "inst"] as const) {
+      if (rf.includes(`${kind}_mp3`)) {
+        const { ts, sig } = audioToken(job.id, kind);
+        audio[kind] = `/api/score/${job.id}/audio?kind=${kind}&ts=${ts}&sig=${sig}`;
+      }
+    }
+  }
   return NextResponse.json({
     job: { id: job.id, track_key: job.track_key, title: job.title, status: job.status, created_at: job.created_at, finished_at: job.finished_at },
     draft,
@@ -44,6 +55,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ jobId: string }
     edited,
     files,
     warnings: job.result?.warnings ?? [],
+    audio: Object.keys(audio).length ? audio : undefined,
+    verify: job.result?.verify ?? null,
   });
 }
 
@@ -87,7 +100,13 @@ export async function PUT(req: Request, ctx: { params: Promise<{ jobId: string }
   const rev = claim.render_id;
 
   // 새 폴더(rev)에 그린다. 실패하거나 시간이 넘어도 지금 받을 수 있는 파일은 바뀌지 않는다.
-  const rendered = await renderScore(job.id, score, job.title, rev);
+  // 보컬 스템이 있는 악보는 편집 저장 때도 L/R 검산 음원(verify_mp3)을 다시 만든다.
+  const renderOpts: { vocalUrl?: string; timing?: { offset: number; u: number } } = {};
+  if (resultFiles(job).includes("vocal_mp3") && job.result?.verify) {
+    renderOpts.vocalUrl = await signedGetUrl(staticKeyOf(job.id, "vocal_mp3"), 900);
+    renderOpts.timing = { offset: job.result.verify.offset, u: job.result.verify.u };
+  }
+  const rendered = await renderScore(job.id, score, job.title, rev, renderOpts);
   if (!rendered.ok) {
     console.error("[api/score/job] render failed", rendered.error);
     await s.rpc("score_render_end", { p_render: rev, p_ok: false });

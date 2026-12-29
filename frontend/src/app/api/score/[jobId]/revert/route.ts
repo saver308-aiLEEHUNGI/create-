@@ -5,7 +5,7 @@
  */
 import { NextResponse } from "next/server";
 import { getUserId } from "@/lib/score/score-adapter";
-import { allFiles, db, deleteRevision, renderScore } from "@/lib/score/score-server";
+import { allFiles, db, deleteRevision, renderScore, signedGetUrl, staticKeyOf } from "@/lib/score/score-server";
 import { draftOf, loadOwnedJob, resultFiles } from "@/lib/score/score-jobs";
 
 export const runtime = "nodejs";
@@ -35,7 +35,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ jobId: string 
     const { data: c } = await s.rpc("score_render_claim", { p_user: user, p_job: job.id });
     const claim = c as { ok: boolean; code?: string; render_id?: string } | null;
     if (!claim?.ok) return NextResponse.json({ code: claim?.code ?? "server" }, { status: claim ? 429 : 500 });
-    const rendered = await renderScore(job.id, draft, job.title, null);
+    const renderOpts: { vocalUrl?: string; timing?: { offset: number; u: number } } = {};
+    if (resultFiles(job).includes("vocal_mp3") && job.result?.verify) {
+      renderOpts.vocalUrl = await signedGetUrl(staticKeyOf(job.id, "vocal_mp3"), 900);
+      renderOpts.timing = { offset: job.result.verify.offset, u: job.result.verify.u };
+    }
+    const rendered = await renderScore(job.id, draft, job.title, null, renderOpts);
     await s.rpc("score_render_end", { p_render: claim.render_id, p_ok: rendered.ok });
     if (!rendered.ok) {
       console.error("[api/score/revert] render", rendered.error);

@@ -81,6 +81,10 @@ export interface ScoreDetailResponse {
   edited: ScoreEdited | null;
   files: Record<string, string>;
   warnings: string[];
+  /** 실시간 검산 재생용 같은 주소(서버가 서명한 스트림 주소). vocal/inst 스템이 있을 때만 있다 */
+  audio?: { vocal?: string; inst?: string };
+  /** 악보 0마디가 원곡 오디오의 몇 초 지점인지(보컬과 박자 맞춰 재생할 때 사용) */
+  verify?: { offset: number; u: number; total_sec?: number } | null;
 }
 
 export const SCORE_FILE_LABEL: Record<string, string> = {
@@ -88,4 +92,17 @@ export const SCORE_FILE_LABEL: Record<string, string> = {
   melody_xml: "📝 멜로디 수정용 (MusicXML)",
   satb_pdf: "🎼 혼성 4부 PDF",
   satb_xml: "📝 혼성 4부 수정용 (MusicXML)",
+  chord_sheet_pdf: "📄 가사+코드 요약 PDF",
+  midi: "🎹 MIDI (.mid)",
+  verify_mp3: "🎧 L/R 검산 음원 (L:악보·R:보컬)",
+  vocal_mp3: "🎤 보컬 스템 (MP3)",
+  inst_mp3: "🎼 반주 스템 (MP3)",
+  satb_S_focus_mp3: "🎼 소프라노 파트 강조 MP3",
+  satb_A_focus_mp3: "🎼 알토 파트 강조 MP3",
+  satb_T_focus_mp3: "🎼 테너 파트 강조 MP3",
+  satb_B_focus_mp3: "🎼 베이스 파트 강조 MP3",
+  satb_S_minus_mp3: "🎤 소프라노 빼고 MR MP3",
+  satb_A_minus_mp3: "🎤 알토 빼고 MR MP3",
+  satb_T_minus_mp3: "🎤 테너 빼고 MR MP3",
+  satb_B_minus_mp3: "🎤 베이스 빼고 MR MP3",
 };

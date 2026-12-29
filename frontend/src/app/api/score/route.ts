@@ -6,7 +6,8 @@
  */
 import { NextResponse } from "next/server";
 import { getOwnedAudioKey, getUserId } from "@/lib/score/score-adapter";
-import { allFiles, db, startJob } from "@/lib/score/score-server";
+import { allFiles, db, isOwnStemKey, startJob, type StartJobOptions } from "@/lib/score/score-server";
+import { KEY_RE, STYLE_MODES, sanitizeTimedLines } from "@/lib/score/lyrics-file";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -79,7 +80,7 @@ export async function POST(req: Request) {
   const user = await getUserId(req);
   if (!user) return NextResponse.json({ code: "login" }, { status: 401 });
   const raw = await req.text().catch(() => "");
-  if (raw.length > 20_000) return NextResponse.json({ code: "bad_request" }, { status: 400 });
+  if (raw.length > 120_000) return NextResponse.json({ code: "bad_request" }, { status: 400 });
   let b: Record<string, unknown> | null = null;
   try {
     b = JSON.parse(raw) as Record<string, unknown>;
@@ -90,11 +91,24 @@ export async function POST(req: Request) {
   const audioKey = await getOwnedAudioKey(user, b.trackId);
   if (!audioKey) return NextResponse.json({ code: "not_found" }, { status: 404 });
   const bpm = Number(b.bpm);
-  const options = {
+  const meter = b.meter === "4/4" || b.meter === "3/4" || b.meter === "6/8" ? (b.meter as string) : undefined;
+  const keyVal = typeof b.key === "string" && KEY_RE.test(b.key.trim()) ? b.key.trim() : undefined;
+  const styleMode = typeof b.styleMode === "string" && (STYLE_MODES as readonly string[]).includes(b.styleMode) ? (b.styleMode as string) : undefined;
+  const lyricsTimed = sanitizeTimedLines(b.lyricsTimed);
+  const options: StartJobOptions = {
     satb: b.satb === true,
     ...(b.feel === "slow" || b.feel === "fast" ? { feel: b.feel as string } : {}),
-    ...(bpm >= 40 && bpm <= 220 ? { bpm } : {}),
+    ...(bpm >= 40 && bpm <= 240 ? { bpm } : {}),
+    ...(meter ? { meter } : {}),
+    ...(keyVal ? { key: keyVal } : {}),
+    ...(styleMode ? { style_mode: styleMode } : {}),
+    ...(lyricsTimed.length ? { lyrics_timed: lyricsTimed } : {}),
   };
+  let vocalStemKey: string | null = null;
+  if (typeof b.vocalStemKey === "string" && b.vocalStemKey) {
+    if (!isOwnStemKey(user, b.vocalStemKey)) return NextResponse.json({ code: "bad_stem" }, { status: 400 });
+    vocalStemKey = b.vocalStemKey;
+  }
   const lyrics = String(b.lyrics ?? "").slice(0, 8000);
   const title = b.title.slice(0, 80);
   const s = db();
@@ -113,7 +127,7 @@ export async function POST(req: Request) {
   const res = r as { ok: boolean; code?: string; job_id?: string };
   if (!res.ok) return NextResponse.json(res, { status: res.code === "no_quota" ? 402 : res.code === "too_many" ? 429 : 409 });
   try {
-    await startJob({ id: res.job_id as string, audioKey, title, lyrics, options });
+    await startJob({ id: res.job_id as string, userId: user, audioKey, title, lyrics, options, vocalStemKey });
   } catch (e) {
     console.error("[api/score] start", (e as Error).message);
     // 악보 서버로 넘기지 못했으면 실패로 되돌려 횟수를 돌려준다

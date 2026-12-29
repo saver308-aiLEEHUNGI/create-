@@ -19,6 +19,8 @@ export interface ScoreJobRow {
     bpm?: number;
     beats?: number;
     key?: string;
+    style_mode?: string;
+    verify?: { offset: number; u: number; total_sec?: number } | null;
   } | null;
   created_at: string;
   finished_at: string | null;

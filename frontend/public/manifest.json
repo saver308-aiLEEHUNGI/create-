@@ -1,0 +1,19 @@
+{
+  "id": "https://k-aimusic.vercel.app/",
+  "name": "K-AI MUSIC",
+  "short_name": "K-AI MUSIC",
+  "description": "AI 음악을 무대에 올릴 사운드로 — AI 믹싱·마스터링, 악보, 공정 심사, 매장 BGM",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#06070f",
+  "theme_color": "#06070f",
+  "lang": "ko",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

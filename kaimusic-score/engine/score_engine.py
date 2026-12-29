@@ -1,5 +1,6 @@
 """K-AI MUSIC 악보 초안 엔진.
 음원 + 가사 -> 멜로디·가사·코드 악보(PDF, MusicXML), 선택 시 혼성 4부.
+추가 산출물: MIDI(.mid), L/R 검산 음원(L=악보 피아노·R=원곡 보컬), 보컬/반주 스템 MP3, 가사+코드 요약 PDF.
 transcribe() 하나만 밖에서 부르면 된다.
 """
 import io, json, os, re, subprocess
@@ -10,6 +11,9 @@ MODEL_DIR = os.environ.get("SCORE_MODEL_DIR", "/models")
 MAX_SECONDS = int(os.environ.get("SCORE_MAX_SECONDS", "360"))
 NOTICE = "AI가 만든 악보 초안입니다. 음·박자·가사가 조금 틀릴 수 있으며, K-AI MUSIC에서 직접 고쳐 저장하거나 수정용 파일(MusicXML)로 고칠 수 있습니다."
 NN = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+STYLE_MODES = ("standard", "faithful", "simple")       # 수노 창법 정리: 표준 악보형 / 원곡 충실형 / 쉬운 악보형
+STYLE_LABEL = {"standard": "표준 악보형", "faithful": "원곡 충실형", "simple": "쉬운 악보형"}
+ISSUES = ("ok", "pitch", "rhythm", "lyric")
 
 
 class ScoreError(Exception):
@@ -32,6 +36,28 @@ def load_audio(path):
     y = np.frombuffer(p.stdout, "f4").reshape(-1, 2).T
     if y.shape[1] < 44100: raise ScoreError("bad_audio", "음원 파일을 읽을 수 없습니다.")
     return y
+
+
+def load_mono(path, sr=44100, min_sec=5.0, err_code="bad_stem"):
+    """회원이 직접 올린 보컬 스템(또는 저장된 보컬 MP3) — 모노 44.1kHz 로 읽는다."""
+    try:
+        d = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                                 capture_output=True, text=True, timeout=60).stdout.strip())
+    except Exception:
+        raise ScoreError(err_code, "보컬 스템 파일을 읽을 수 없습니다.")
+    if not np.isfinite(d) or d < min_sec: raise ScoreError(err_code, "보컬 스템 파일이 너무 짧습니다.")
+    if d > MAX_SECONDS + 1: raise ScoreError("too_long", f"{MAX_SECONDS//60}분 이하의 곡만 가능합니다.")
+    p = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-t", str(MAX_SECONDS + 1), "-f", "f32le", "-ac", "1", "-ar", str(sr), "-"],
+                       capture_output=True, timeout=180)
+    x = np.frombuffer(p.stdout, "f4").astype("f4").copy()
+    if len(x) < int(sr * min_sec * 0.5): raise ScoreError(err_code, "보컬 스템 파일을 읽을 수 없습니다.")
+    return x
+
+
+def _fit_len(x, n):
+    if len(x) == n: return x
+    if len(x) > n: return x[:n].copy()
+    return np.concatenate([x, np.zeros(n - len(x), "f4")])
 
 
 # ------------------------------------------------------------ 2. 목소리 분리 (UVR MDX-NET Voc_FT)
@@ -159,7 +185,7 @@ class Song:
         return f - 12 if f > 6 else f
 
 
-def beat_grid(inst, g, bpm=None, feel=None):
+def beat_grid(inst, g, bpm=None, feel=None, meter=None):
     oe = librosa.onset.onset_strength(y=inst, sr=22050, hop_length=256)
     kw = dict(bpm=float(bpm)) if bpm else dict(start_bpm=72 if feel == "slow" else 120)
     def track(**kw):
@@ -185,6 +211,11 @@ def beat_grid(inst, g, bpm=None, feel=None):
     for m in (4, 3):
         q = np.array([d[p::m].mean() for p in range(m)]); sc[m] = (np.sort(q)[-1] - np.median(q), int(q.argmax()))
     g.beats = 3 if sc[3][0] > 1.4 * sc[4][0] else 4; ph = sc[g.beats][1]
+    if meter in ("4/4", "3/4", "6/8"):           # 회원이 고른 박자표가 있으면 자동 추정 대신 그 박자로 적는다
+        g.beats = 4 if meter == "4/4" else 3
+        ph = sc[g.beats][1]
+        if meter == "6/8":
+            g.warnings.append("6/8박자는 아직 3/4 박자(한 마디 3박) 묶음으로 대신 적었습니다. 6/8 고유의 둘째 박(셋잇단) 묶음은 악보에서 다르게 보일 수 있습니다.")
     g.u = P / 4; g.t0 = t0 + ph * P
     while g.t0 > 0: g.t0 -= g.beats * P          # 첫 마디는 항상 노래보다 앞에서 시작
     first = round((t0 - g.t0) / P)               # c[0] 이 악보 위 몇 번째 박인지
@@ -230,15 +261,125 @@ def find_chords(c, b, first, g):
     g.chords = {i + first: S[k] for i, k in enumerate(p[::-1])}
 
 
+# ------------------------------------------------------------ 4-1. 타임코드 가사(.lrc / .srt) 파싱
+_LRC_STAMP = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
+
+
+def parse_lrc(text):
+    """[mm:ss.xx] 가사 형식. 한 줄에 여러 타임스탬프가 있으면 그만큼 나눠 담고, [offset:+/-ms] 도 반영한다."""
+    out = []
+    m_off = re.search(r"^\s*\[offset:\s*([+-]?\d+)\s*\]\s*$", text or "", re.I | re.M)
+    offset = int(m_off.group(1)) / 1000.0 if m_off else 0.0
+    for line in (text or "").splitlines():
+        if re.match(r"^\s*\[offset:", line, re.I): continue
+        stamps = _LRC_STAMP.findall(line)
+        if not stamps: continue
+        body = _LRC_STAMP.sub("", line).strip()
+        if not body: continue
+        for mm, ss, frac in stamps:
+            t = int(mm) * 60 + int(ss) + (int(frac.ljust(3, "0")[:3]) / 1000.0 if frac else 0.0)
+            out.append(dict(start=round(max(0.0, t - offset), 3), text=body))
+    out.sort(key=lambda x: x["start"])
+    for i, l in enumerate(out):
+        if i + 1 < len(out): l["end"] = round(max(l["start"] + 0.05, out[i + 1]["start"]), 3)
+    return out
+
+
+def _srt_time(s):
+    m = re.match(r"\s*(\d{1,2}):(\d{1,2}):(\d{1,2})[,.](\d{1,3})", s or "")
+    if not m: return None
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) + int(m.group(4).ljust(3, "0")[:3]) / 1000.0
+
+
+def parse_srt(text):
+    """00:00:01,000 --> 00:00:04,000 형식. 자막 번호 줄과 빈 줄로 구분한다."""
+    out, cur = [], []
+    for line in (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if "-->" in line:
+            if cur: out.append(cur); cur = []
+            a, b = line.split("-->")
+            s, e = _srt_time(a), _srt_time(b)
+            if s is None: continue
+            cur = [dict(start=round(s, 3), end=round(e, 3) if e is not None else None, lines=[])]
+            continue
+        if not cur:
+            continue
+        if not line.strip():
+            out.append(cur); cur = []; continue
+        if len(cur[0]["lines"]) == 0 and re.fullmatch(r"\d+", line.strip()): continue   # 자막 번호
+        cur[0]["lines"].append(line.strip())
+    if cur: out.append(cur)
+    res = []
+    for block in out:
+        for d in block:
+            txt = " ".join(x for x in d["lines"] if x).strip()
+            if txt: res.append(dict(start=d["start"], end=d["end"], text=txt))
+    res.sort(key=lambda x: x["start"])
+    return res
+
+
+def parse_timed_lyrics(text):
+    """가사 글에 타임코드가 들어 있으면( .lrc 또는 .srt ) 파싱해 [{start,end,text}] 로 돌려준다. 없으면 []."""
+    t = text or ""
+    if "-->" in t and re.search(r"\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}", t): return parse_srt(t)
+    if _LRC_STAMP.search(t): return parse_lrc(t)
+    return []
+
+
+def _timed_char_hints(words, timed):
+    """타임코드 가사의 글자가 실제 가사와 순서·내용이 같을 때만 글자별 시간 창(힌트)을 만든다."""
+    if not timed or not words: return None
+    wchars = [c for w in words for c in w]
+    hints, chars = [], []
+    for line in timed:
+        if not isinstance(line, dict): return None
+        lw = clean_lyrics(str(line.get("text") or "")); lc = [c for w in lw for c in w]
+        if not lc: continue
+        try:
+            s = float(line.get("start")); e = line.get("end")
+            e = float(e) if e is not None else None
+        except (TypeError, ValueError):
+            return None
+        if not np.isfinite(s) or s < 0 or s > MAX_SECONDS + 5: return None
+        hints.append((len(chars), len(chars) + len(lc), s, e if (e is not None and np.isfinite(e) and e > s) else None))
+        chars.extend(lc)
+    if chars != wchars: return None
+    return hints
+
+
+def _apply_timed_hints(ts, words, timed):
+    """가사 정렬 결과를 타임코드 줄의 시작~끝 안으로 고르게 펌쳐 준다(타임코드 가사가 맞을 때만)."""
+    hints = _timed_char_hints(words, timed)
+    if not hints: return ts, False
+    ts = np.asarray(ts, float).copy()
+    for ci, cj, s, e in hints:
+        seg = ts[ci:cj]; n = len(seg)
+        if n == 0: continue
+        a = float(s); b = e if e is not None else a + max(0.6, 0.18 * n)
+        b = max(b, a + 0.12 * n)
+        o0, o1 = float(seg[0]), float(seg[-1])
+        rel = np.linspace(0.0, 0.8, n) if o1 - o0 < 1e-3 else np.clip((seg - o0) / (o1 - o0), 0.0, 1.0)
+        ts[ci:cj] = a + rel * (b - a)
+    return np.maximum.accumulate(ts), True
+
+
 # ------------------------------------------------------------ 5. 음표 만들기
-def find_notes(v16, G, al, words, f0, g):
+def find_notes(v16, G, al, words, f0, g, timed=None):
     T = f0.timestamps; m = 69 + 12 * np.log2(np.maximum(f0.pitch_hz, 1) / 440) - g.tuning
-    fast = g.bpm >= 96; coarse = 2 if fast else 1; u = g.u
+    fast = g.bpm >= 96; u = g.u
+    style = getattr(g, "style", "standard")
+    # 수노 창법 3모드: 
+    #   standard 표준 악보형 — 96bpm 이상은 8분음표 칸
+    #   faithful 원곡 충실형 — 항상 16분음표 칸, 쪽지음·장식음 잘림과 분할 억제 둔감
+    #   simple   쉬운 악보형   — 항상 8분음표 칸, 장식음·비브라토 흔들림 병합
+    coarse = 1 if style == "faithful" else 2 if style == "simple" else (2 if fast else 1)
     voiced = (f0.confidence > (.5 if fast else .75)) & (f0.loudness_db > np.percentile(f0.loudness_db, 90) - 27)
     syl = [dict(c=c, ws=i == 0, we=i == len(w) - 1) for w in words for i, c in enumerate(w)]
     on, hit = al.align(G, [s["c"] for s in syl]); known = [i for i, o in enumerate(on) if o is not None]
     if len(known) < 4: raise ScoreError("bad_lyrics", "가사와 노래가 맞지 않습니다. 가사를 확인해 주세요.")
     ts = np.interp(np.arange(len(on)), known, [on[i] * .06 for i in known])
+    ts, timed_used = _apply_timed_hints(ts, words, timed)
+    g.timed_used = bool(timed_used)
     low = float(np.mean([hit[i] < .02 for i in known]))
     g.low = low
     if low > .5: raise ScoreError("bad_lyrics", "가사와 노래가 맞지 않습니다. 가사를 확인해 주세요.")
@@ -274,7 +415,7 @@ def find_notes(v16, G, al, words, f0, g):
                 o = [w for w in (z - 1, z + 1) if (sl[i - 1] if i else -9) < w < (sl[i + 1] if i + 1 < n else 10 ** 9)]
                 if o: sl[i] = min(o, key=lambda w: abs(q[i] - w))
     t = (g.tonic + 3) % 12 if g.minor else g.tonic; sc = {(t + k) % 12 for k in (0, 2, 4, 5, 7, 9, 11)} | ({(t + 8) % 12} if g.minor else set())
-    pen = (3.2 if fast else 3.6) * .45
+    pen = (3.2 if fast else 3.6) * (.24 if style == "faithful" else .75 if style == "simple" else .45)
     def seg(s0, s1):
         F = [m[voiced & (T >= g.t0 + s * u + (.03 if s == s0 else 0)) & (T < g.t0 + (s + 1) * u)] for s in range(s0, s1)]
         A = np.concatenate(F)
@@ -283,7 +424,7 @@ def find_notes(v16, G, al, words, f0, g):
         for e in range(1, s1 - s0 + 1):
             b = None
             for st in range(e):
-                if st not in best or (st and (e - st < coarse or (fast and (s0 + st) % 2))): continue
+                if st not in best or (st and (e - st < coarse or (coarse == 2 and fast and (s0 + st) % 2))): continue
                 Z = np.concatenate(F[st:e]); pr = best[st][1][-1][2] if best[st][1] else None
                 if not len(Z):
                     if not st: continue
@@ -305,20 +446,69 @@ def find_notes(v16, G, al, words, f0, g):
             else:
                 gap += 1
                 if gap * u > .3: break
-        if (nx - end) * u < .47: end = nx
+        thr = .28 if style == "faithful" else .55 if style == "simple" else .47
+        if (nx - end) * u < thr: end = nx
         elif coarse == 2 and end % 2: end += 1
         if coarse == 2: end = max(end, s0 + 2)
         end = min(max(end, s0 + 1), nx)
         out.append(dict(sy, n=seg(s0, end) or [(s0, end, out[-1]["n"][-1][2] if out else 60)]))
     med = np.array([o["n"][0][2] for o in out])
+    owin = 5 if style == "faithful" else 15 if style == "simple" else 9
     for i, o in enumerate(out):                    # 옥타브 오류 정리
-        M = np.median(med[max(0, i - 9):i + 10]); z = []
+        M = np.median(med[max(0, i - owin):i + owin + 1]); z = []
         for a, e, p in o["n"]:
             p = p - 12 if p - M > 13 else p + 12 if p - M < -13 else p
             if z and abs(p - z[-1][2]) == 12: p = z[-1][2]
             if z and z[-1][2] == p: z[-1] = (z[-1][0], e, p)
             else: z.append((a, e, int(p)))
         o["n"] = z
+    # 수노 창법 모드별 뒤정리 — 실제로 음표가 달라진다
+    if style == "simple":                          # 쉬운 악보형: 8분음표 이하 장식음과 반음 이하 비브라토 흔들림을 한 음으로 합친다
+        for o in out:
+            z = o["n"]; res = []
+            for a, e, p in z:
+                if res and abs(res[-1][2] - p) <= 1 and (e - a) <= 1: res[-1] = (res[-1][0], e, res[-1][2]); continue
+                if (e - a) <= 2:                         # 8분음표 이하 장식음은 앞 음에 붙인다
+                    if res: res[-1] = (res[-1][0], e, res[-1][2]); continue
+                if res and res[-1][2] == p: res[-1] = (res[-1][0], e, p)
+                else: res.append((a, e, p))
+            if not res: res = [max(z, key=lambda q: q[1] - q[0])]
+            res[0] = (z[0][0], res[0][1], res[0][2]); res[-1] = (res[-1][0], z[-1][1], res[-1][2])
+            o["n"] = res
+    elif style == "faithful":                      # 원곡 충실형: 같은 높이로 붙은 음만 잇고 짧은 장식음을 그대로 둔다
+        for o in out:
+            z = o["n"]; res = []
+            for a, e, p in z:
+                if res and res[-1][2] == p: res[-1] = (res[-1][0], e, p)
+                else: res.append((a, e, p))
+            o["n"] = res
+    # --- 검산(신뢰도): 추출한 음높이(F0)·박자 이탈·가사 정렬 확률을 견줘 음표마다 conf(0~1)와 issue 를 붙인다
+    hit_arr = np.array([hit[i] for i in range(len(syl))], float)
+    med_hit = float(np.median([hit_arr[i] for i in known])) if known else 1.0
+    med_hit = max(med_hit, 1e-6)
+    for i, o in enumerate(out):
+        s0 = sl[i]; note_on = g.t0 + s0 * u
+        onset_dev = abs(float(ts[i]) - note_on)
+        devs = []; inside = 0; total = 0
+        for a, e, p in o["n"]:
+            mask = (T >= g.t0 + a * u) & (T < g.t0 + e * u)
+            total += int(mask.sum())
+            if total:
+                vv = mask & voiced
+                inside += int(vv.sum())
+                if vv.any(): devs.append(np.abs(m[vv] - p))
+        mean_dev = float(np.concatenate(devs).mean()) if devs else 9.0
+        pitch_f = float(np.clip(1.0 - max(0.0, mean_dev - 0.35) / 1.2, 0.0, 1.0))
+        align_f = float(np.clip(0.55 + 0.45 * min(1.0, hit_arr[i] / (med_hit * 0.75 + 1e-9)), 0.0, 1.0))
+        voiced_ratio = inside / max(1, total)
+        rhythm_f = float(np.clip(1.0 - max(0.0, onset_dev - 0.25 * u) / (0.75 * u), 0.0, 1.0)) * (0.6 + 0.4 * min(1.0, voiced_ratio / 0.5))
+        conf = float(np.clip(pitch_f * align_f * rhythm_f, 0.0, 1.0))
+        if mean_dev > 1.0: issue = "pitch"
+        elif rhythm_f < 0.6: issue = "rhythm"
+        elif med_hit > 0.02 and hit_arr[i] < max(0.02, 0.22 * med_hit): issue = "lyric"
+        elif conf < 0.55: issue = "pitch" if mean_dev > 0.7 else "rhythm"
+        else: issue = "ok"
+        o["conf"] = round(conf, 3); o["issue"] = issue
     g.notes = out
 
 
@@ -382,6 +572,224 @@ def arrange_satb(g, b0, b1):
             else: N.append(dict(g.notes[i], i=i, n=[(a, e, v[ix])]))
         parts.append(N)
     return parts, CH
+
+
+# ------------------------------------------------------------ 6-1. 혼성 4부 화성 규칙 자동 검사·교정
+SATB_RANGE = {"S": (60, 79), "A": (55, 74), "T": (48, 67), "B": (40, 60)}   # S C4~G5, A G3~D5, T C3~G4, B E2~C4
+
+
+def _chord_pcs(ch):
+    r = int(ch[0]) % 12; mi = bool(ch[1])
+    return {r, (r + (3 if mi else 4)) % 12, (r + 7) % 12}
+
+
+def _voice_grid(notes, lo, hi, with_owner=False):
+    n = hi - lo; grid = [None] * n; owner = [None] * n if with_owner else None
+    for oi, o in enumerate(notes):
+        for si, (a, e, p) in enumerate(o.get("n") or []):
+            for t in range(max(a, lo), min(e, hi)):
+                grid[t - lo] = int(p)
+                if owner is not None: owner[t - lo] = (oi, si)
+    return (grid, owner) if with_owner else grid
+
+
+def _chord_slot_map(CH, g, b0, b1):
+    lo, hi = b0 * g.bar, b1 * g.bar; out = [None] * (hi - lo)
+    last = (int(g.tonic), int(g.minor))
+    for i in range(b0 * g.beats, b1 * g.beats):
+        c = CH.get(i)
+        if c: last = c
+        for q in range(4):
+            s = i * 4 + q
+            if lo <= s < hi: out[s - lo] = last
+    for k in range(len(out)):
+        if out[k] is None: out[k] = last
+    return out
+
+
+def _clash_pair(p, q):
+    """두 음이 날카롭게 부딪히는지: 단2도·장7도·단9도(반음 클래스 1/11)."""
+    if p is None or q is None: return False
+    return abs(int(p) - int(q)) % 12 in (1, 11)
+
+
+def _harmony_scan(grids, chord_slots, B, ranges=SATB_RANGE):
+    """모든 동시 울림 시점(16분 칸)을 전수 검사해 규칙별 위반 수와 의심 마디(1-based)를 돌려준다."""
+    n = len(chord_slots); cnt = {"range": 0, "cross": 0, "clash": 0, "parallel": 0}; bars = set(); voices = ("S", "A", "T", "B")
+    for t in range(n):
+        p = {v: (grids[v][t] if grids.get(v) is not None else None) for v in voices}
+        pcs = _chord_pcs(chord_slots[t]); bar = t // B + 1
+        for v in ("A", "T", "B"):
+            if p[v] is not None and not (ranges[v][0] <= p[v] <= ranges[v][1]): cnt["range"] += 1; bars.add(bar)
+        for hi_v, lo_v in (("S", "A"), ("A", "T"), ("T", "B")):
+            if p[hi_v] is not None and p[lo_v] is not None and p[hi_v] < p[lo_v]: cnt["cross"] += 1; bars.add(bar)
+        for i, a in enumerate(voices):
+            for b in voices[i + 1:]:
+                if p[a] is None or p[b] is None: continue
+                d = abs(p[a] - p[b]) % 12
+                if d in (1, 11) or (d == 6 and (p[a] % 12 not in pcs or p[b] % 12 not in pcs)):
+                    cnt["clash"] += 1; bars.add(bar)
+        if t > 0:
+            for i, a in enumerate(voices):
+                for b in voices[i + 1:]:
+                    pa0, pb0, pa1, pb1 = grids[a][t - 1], grids[b][t - 1], grids[a][t], grids[b][t]
+                    if None in (pa0, pb0, pa1, pb1): continue
+                    da, db = pa1 - pa0, pb1 - pb0
+                    if da == 0 or db == 0 or (da > 0) != (db > 0): continue
+                    i0, i1 = abs(pa0 - pb0) % 12, abs(pa1 - pb1) % 12
+                    if (i0 == 7 and i1 == 7) or (i0 == 0 and i1 == 0): cnt["parallel"] += 1; bars.add(bar)
+    return cnt, sorted(bars)
+
+
+def fix_satb_harmony(g, A, T, Bs, CH, b0, b1, max_rounds=3):
+    """혼성 4부(A/T/B)를 화성학 규칙으로 자동 검사·교정한다. 소프라노(원곡 멜로디, g.notes)는 절대 건드리지 않는다.
+    규칙: 음역 보호 · 성부 교차 금지 · 반음/장7도 불협화음 회피 · 병행 5도·8도 완화 → 안 풀리면 S 유니즌/옥타브 폴백.
+    (규칙 기반 충돌·교차·병행 자동 교정이며 바흐급 예술적 대위법이 아니다.)
+    반환: (A, T, Bs, harmony_report)."""
+    lo, hi = b0 * g.bar, b1 * g.bar; B = g.bar
+    chord_slots = _chord_slot_map(CH, g, b0, b1)
+    notes_ref = {"A": A, "T": T, "B": Bs}
+    grids = {"S": _voice_grid(g.notes, lo, hi)}; owners = {}
+    for v in ("A", "T", "B"): grids[v], owners[v] = _voice_grid(notes_ref[v], lo, hi, True)
+    n = hi - lo
+
+    before_cnt, _ = _harmony_scan(grids, chord_slots, B); before_issues = sum(before_cnt.values())
+
+    def set_pitch(v, t, newp):
+        own = owners[v][t]
+        if own is None: return False
+        oi, si = own; a, e, old = notes_ref[v][oi]["n"][si]
+        if int(newp) == int(old): return False
+        notes_ref[v][oi]["n"][si] = (a, e, int(newp))
+        for k in range(max(0, a - lo), min(n, e - lo)):
+            if owners[v][k] == own: grids[v][k] = int(newp)
+        return True
+
+    def bounds(v, t):
+        rlo, rhi = SATB_RANGE[v]
+        if v == "A":
+            s, t_ = grids["S"][t], grids["T"][t]
+            if s is not None: rhi = min(rhi, s)
+            if t_ is not None: rlo = max(rlo, t_)
+        elif v == "T":
+            s, a_, b_ = grids["S"][t], grids["A"][t], grids["B"][t]
+            if a_ is not None: rhi = min(rhi, a_)
+            if s is not None: rhi = min(rhi, s)
+            if b_ is not None: rlo = max(rlo, b_)
+        elif v == "B":
+            t_ = grids["T"][t]
+            if t_ is not None: rhi = min(rhi, t_)
+        return rlo, rhi
+
+    def clashes_with_others(v, t, cand):
+        return any(_clash_pair(cand, grids[u][t]) for u in ("S", "A", "T", "B") if u != v and grids[u][t] is not None)
+
+    def creates_parallel(v, t, prev_p, cand):
+        if t <= 0: return False
+        for u in ("S", "A", "T", "B"):
+            if u == v: continue
+            q0, q1 = grids[u][t - 1], grids[u][t]
+            if None in (prev_p, q0, q1): continue
+            dv, dq = cand - prev_p, q1 - q0
+            if dv == 0 or dq == 0 or (dv > 0) != (dq > 0): continue
+            i0, i1 = abs(prev_p - q0) % 12, abs(cand - q1) % 12
+            if (i0 == 7 and i1 == 7) or (i0 == 0 and i1 == 0): return True
+        return False
+
+    def try_fix(v, t, mode):
+        cur = grids[v][t]
+        if cur is None: return False
+        ch = chord_slots[t]; pcs = _chord_pcs(ch) | {(int(ch[0]) + 10) % 12}; rlo, rhi = SATB_RANGE[v]
+        if mode == "range":
+            adj = cur
+            while adj < rlo: adj += 12
+            while adj > rhi: adj -= 12
+            if not (rlo <= adj <= rhi): return False
+            cands = sorted([p for p in range(rlo, rhi + 1) if p % 12 in pcs], key=lambda p: (abs(p - adj), abs(p - cur)))
+        else:
+            blo, bhi = bounds(v, t)
+            if blo > bhi: return False
+            cands = [p for p in range(blo, bhi + 1) if p % 12 in pcs and p != cur]
+            if mode == "parallel":
+                prev = grids[v][t - 1] if t > 0 else cur
+                cands.sort(key=lambda p: (abs(p - cur), abs(p - prev)))
+            else:
+                cands.sort(key=lambda p: (abs(p - cur), p))
+        for p in cands:
+            if mode != "range" and abs(p - cur) > 7: continue
+            if clashes_with_others(v, t, p): continue
+            if mode == "parallel" and creates_parallel(v, t, grids[v][t - 1] if t > 0 else cur, p): continue
+            if not set_pitch(v, t, p): continue
+            return True
+        return False
+
+    for _round in range(max_rounds):
+        cnt, _ = _harmony_scan(grids, chord_slots, B)
+        if sum(cnt.values()) == 0: break
+        changed = False
+        # 1) 음역 이탈 → 옥타브 조정 뒤 코드음 스냅
+        for t in range(n):
+            for v in ("A", "T", "B"):
+                p = grids[v][t]
+                if p is not None and not (SATB_RANGE[v][0] <= p <= SATB_RANGE[v][1]) and try_fix(v, t, "range"): changed = True
+        # 2) 성부 교차 → 아래 성부를 위 성부 아래 코드음으로
+        for t in range(n):
+            for hi_v, lo_v in (("S", "A"), ("A", "T"), ("T", "B")):
+                a_, b_ = grids[hi_v][t], grids[lo_v][t]
+                if a_ is not None and b_ is not None and a_ < b_ and try_fix(lo_v, t, "cross"): changed = True
+        # 3) 불협화음 충돌 → 소프라노 고정, A/T/B 쪽을 가까운 코드음으로
+        for t in range(n):
+            for _g in range(4):
+                here = False; p = {v: grids[v][t] for v in ("S", "A", "T", "B")}
+                for i, a in enumerate(("S", "A", "T", "B")):
+                    for b in ("S", "A", "T", "B")[i + 1:]:
+                        if p[a] is None or p[b] is None or not _clash_pair(p[a], p[b]): continue
+                        movers = [v for v in (a, b) if v != "S"]
+                        movers.sort(key=lambda v: (grids[v][t] % 12 in _chord_pcs(chord_slots[t]), abs(grids[v][t] - (p[b] if v == a else p[a]))))
+                        for v in movers:
+                            if try_fix(v, t, "clash"):
+                                p = {w: grids[w][t] for w in ("S", "A", "T", "B")}; changed = True; here = True; break
+                        if here: break
+                    if here: break
+                if not here: break
+        # 4) 병행 5도·병행 8도 → 이동이 적은 쪽을 다른 코드음으로 교체(유효할 때만)
+        for t in range(1, n):
+            for i, a in enumerate(("S", "A", "T", "B")):
+                for b in ("S", "A", "T", "B")[i + 1:]:
+                    pa0, pb0, pa1, pb1 = grids[a][t - 1], grids[b][t - 1], grids[a][t], grids[b][t]
+                    if None in (pa0, pb0, pa1, pb1): continue
+                    da, db = pa1 - pa0, pb1 - pb0
+                    if da == 0 or db == 0 or (da > 0) != (db > 0): continue
+                    i0, i1 = abs(pa0 - pb0) % 12, abs(pa1 - pb1) % 12
+                    if not ((i0 == 7 and i1 == 7) or (i0 == 0 and i1 == 0)): continue
+                    movers = sorted([v for v in (a, b) if v != "S"], key=lambda v: abs(grids[v][t] - grids[v][t - 1]))
+                    if movers and try_fix(movers[0], t, "parallel"): changed = True
+        if not changed: break
+    # 안전 폴백: 그래도 남은 반음·장7도·단9도 충돌이 있으면 A/T/B를 멜로디(S) 유니즌/옥타브 아래로
+    unison_fallbacks = 0
+    for t in range(n):
+        sp = grids["S"][t]
+        if sp is None: continue
+        for _g in range(6):
+            p = {v: grids[v][t] for v in ("S", "A", "T", "B")}; moved = False
+            for i, a in enumerate(("S", "A", "T", "B")):
+                for b in ("S", "A", "T", "B")[i + 1:]:
+                    if p[a] is None or p[b] is None or not _clash_pair(p[a], p[b]): continue
+                    for v in (x for x in (a, b) if x != "S"):
+                        blo, bhi = bounds(v, t)
+                        cands = [q for q in range(blo, bhi + 1) if q % 12 == sp % 12 and q != grids[v][t]]
+                        if cands:
+                            q = min(cands, key=lambda q: abs(q - grids[v][t]))
+                            if set_pitch(v, t, q):
+                                unison_fallbacks += 1; moved = True; break
+                    if moved: break
+                if moved: break
+            if not moved: break
+    after_cnt, after_bars = _harmony_scan(grids, chord_slots, B); after_issues = sum(after_cnt.values())
+    report = dict(before_issues=int(before_issues), after_issues=int(after_issues), fixed_count=int(max(0, before_issues - after_issues)),
+                  remaining_bars=[int(x) for x in after_bars], unison_fallbacks=int(unison_fallbacks),
+                  before_detail={k: int(v) for k, v in before_cnt.items()}, after_detail={k: int(v) for k, v in after_cnt.items()})
+    return A, T, Bs, report
 
 
 # ------------------------------------------------------------ 7. 악보 그리기
@@ -450,7 +858,8 @@ def _events_for(notes, b0, b1, g, chords):
                 tie = None
                 if len(sp) > 1: tie = "start" if k == 0 else "stop" if k == len(sp) - 1 else "continue"
                 add(m, q, d, dict(rest=False, step=nm[0], alter=nm.count("#") - nm.count("-"), octave=oc, midi=int(p),
-                                  lyric=o["c"] if (j == 0 and k == 0) else None, tie=tie))
+                                  lyric=o["c"] if (j == 0 and k == 0) else None, tie=tie,
+                                  **({'confidence': round(float(o['conf']), 3), 'issue': o.get('issue', 'ok')} if o.get('conf') is not None else {})))
             cur = e
     if cur < b1 * B: rest(cur, b1 * B)
     last = None
@@ -527,14 +936,38 @@ def _save(parts, path, title, wide=False):
 
 
 # ------------------------------------------------------------ 밖에서 부르는 함수
-def transcribe(audio, lyrics, title, out_dir, bpm=None, key=None, feel=None, satb=False, progress=lambda s: None):
-    """feel: "slow"(발라드) / "fast" / None(자동).
+def transcribe(audio, lyrics, title, out_dir, bpm=None, key=None, feel=None, satb=False, progress=lambda s: None,
+               vocal_stem_path=None, bpm_hint=None, meter_hint=None, key_hint=None, lyrics_timed=None, style_mode=None):
+    """feel: "slow"(발라드) / "fast" / None(자동), meter_hint: "4/4"|"3/4"|"6/8"|None, style_mode: standard|faithful|simple.
+    vocal_stem_path: 회원이 직접 올린 보컬 스템 파일(있으면 목소리 재분리를 건너뛴다).
+    lyrics_timed: [{start,end,text}] 타임코드 가사(.lrc/.srt). 가사 글에 타임코드가 들어 있으면 자동으로 읽는다.
     반환값: {'files': {...}, 'bpm':, 'key':, 'warnings': [...]}. 회원용 오류는 ScoreError."""
     import swift_f0
     from music21 import clef
     os.makedirs(out_dir, exist_ok=True); g = Song(); title = re.sub(r"[\x00-\x1f<>&]", "", title or "").strip()[:80] or "제목 없음"
-    progress("목소리와 반주 나누기"); y = load_audio(audio); voc, inst = separate(y); del y
-    v16 = librosa.resample(voc, orig_sr=44100, target_sr=16000).astype("f4"); inst = librosa.resample(inst, orig_sr=44100, target_sr=22050); del voc
+    if not bpm and bpm_hint: bpm = bpm_hint
+    if bpm:
+        try: bpm = float(bpm)
+        except (TypeError, ValueError): bpm = None
+        if bpm is not None and not (40 <= bpm <= 240): bpm = None
+    if not key and key_hint: key = key_hint
+    if meter_hint not in ("4/4", "3/4", "6/8"): meter_hint = None
+    style_mode = style_mode if style_mode in STYLE_MODES else "standard"; g.style = style_mode
+    if not lyrics_timed:                                  # 가사 글 안에 타임코드가 있으면 읽는다
+        auto_timed = parse_timed_lyrics(lyrics or "")
+        if auto_timed: lyrics_timed = auto_timed; lyrics = "\n".join(l["text"] for l in auto_timed)
+    progress("목소리와 반주 나누기"); y = load_audio(audio)
+    if vocal_stem_path:
+        progress("보컬 스템 불러오기"); vocal44 = _fit_len(load_mono(vocal_stem_path), y.shape[1])
+        orig = y.mean(0); vv = float(np.dot(vocal44, vocal44))
+        a = float(np.dot(orig, vocal44) / vv) if vv > 1e-6 else 0.0
+        if not (0.2 <= a <= 2.5): a = 1.0
+        inst44 = (orig - a * vocal44).astype("f4")
+        g.warnings.append("직접 올린 보컬 스템을 사용해 목소리 재분리를 건너뛰었습니다. 반주는 원곡에서 보컬 스템을 뺀 소리로 만듭니다.")
+    else:
+        vocal44, inst44 = separate(y)
+    del y
+    v16 = librosa.resample(vocal44, orig_sr=44100, target_sr=16000).astype("f4"); inst = librosa.resample(inst44, orig_sr=44100, target_sr=22050)
     progress("가사 맞추기"); al = Aligner(); G = al.song(v16); words = clean_lyrics(lyrics)
     if not words:
         words = clean_lyrics(al.greedy(G)); g.warnings.append("가사가 없어 AI가 듣고 적었습니다. 가사를 꼭 확인하세요.")
@@ -542,8 +975,9 @@ def transcribe(audio, lyrics, title, out_dir, bpm=None, key=None, feel=None, sat
     progress("음 높이와 박자 찾기"); f0 = swift_f0.SwiftF0().detect(v16, 16000); m = 69 + 12 * np.log2(np.maximum(f0.pitch_hz, 1) / 440); ok = f0.confidence > .9
     if ok.sum() < 200: raise ScoreError("no_vocal", "노래하는 목소리를 찾지 못했습니다.")
     g.tuning = float(np.angle(np.exp(2j * np.pi * m[ok]).mean()) / (2 * np.pi))
-    c, b, chroma, first = beat_grid(inst, g, bpm, feel); find_key(chroma, m[ok] - g.tuning, g, key); find_chords(c, b, first, g)
-    find_notes(v16, G, al, words, f0, g)
+    c, b, chroma, first = beat_grid(inst, g, bpm, feel, meter=meter_hint); find_key(chroma, m[ok] - g.tuning, g, key); find_chords(c, b, first, g)
+    find_notes(v16, G, al, words, f0, g, timed=lyrics_timed)
+    if lyrics_timed and getattr(g, "timed_used", False): g.warnings.append("타임코드 가사(.lrc/.srt)의 시각을 가사 위치에 함께 반영했습니다.")
     if np.median([o["n"][0][2] for o in g.notes]) < 59:
         for o in g.notes: o["n"] = [(a, e, p + 12) for a, e, p in o["n"]]
         g.warnings.append("낮은 목소리라 실제보다 한 옥타브 높게 적었습니다.")
@@ -551,14 +985,41 @@ def transcribe(audio, lyrics, title, out_dir, bpm=None, key=None, feel=None, sat
     p = os.path.join(out_dir, "melody"); _save([_part(g.notes, b0, b1, g, clef.TrebleClef(), "", g.chords)], p, title)
     files = {"melody_pdf": p + ".pdf", "melody_xml": p + ".musicxml"}
     sj = dict(v=1, title=title, bpm=round(g.bpm), beats=g.beats, key=NN[g.tonic] + ("m" if g.minor else ""), tonic=g.tonic, minor=g.minor,
-              fifths=g.fifths, bars=_events_for(g.notes, b0, b1, g, g.chords), satb=None)
+              fifths=g.fifths, bars=_events_for(g.notes, b0, b1, g, g.chords), satb=None, style_mode=style_mode)
+    satb_notes = None
     if satb:
-        (A, T, Bs), CH = arrange_satb(g, b0, b1); p = os.path.join(out_dir, "satb")
+        (A, T, Bs), CH = arrange_satb(g, b0, b1)
+        A, T, Bs, harmony_report = fix_satb_harmony(g, A, T, Bs, CH, b0, b1)   # 화성학 규칙 기반 자동 검산·교정
+        p = os.path.join(out_dir, "satb")
         _save([_part(g.notes, b0, b1, g, clef.TrebleClef(), "S", CH, voice="소프라노"), _part(A, b0, b1, g, clef.TrebleClef(), "A", first=False, voice="알토"),
                _part(T, b0, b1, g, clef.Treble8vbClef(), "T", first=False, voice="테너"), _part(Bs, b0, b1, g, clef.BassClef(), "B", first=False, voice="베이스")], p, title + " (혼성 4부)", True)
         files.update(satb_pdf=p + ".pdf", satb_xml=p + ".musicxml"); g.warnings.append("4부의 알토·테너·베이스는 AI가 새로 붙인 편곡입니다.")
         sj["satb"] = dict(S=_events_for(g.notes, b0, b1, g, CH), A=_events_for(A, b0, b1, g, {}), T=_events_for(T, b0, b1, g, {}), B=_events_for(Bs, b0, b1, g, {}))
-    return dict(files=files, bpm=round(g.bpm), beats=g.beats, key=NN[g.tonic] + ("m" if g.minor else ""), bars=b1 - b0, warnings=g.warnings, notice=NOTICE, score_json=sj,
+        sj["harmony_report"] = harmony_report
+        if harmony_report.get("fixed_count", 0) > 0:
+            g.warnings.append(f"4부 화성 자동 검사로 {harmony_report['fixed_count']}곳을 고쳤습니다(화성학 규칙 기반 · 예술적 대위법 아님). 남은 확인 {len(harmony_report.get('remaining_bars', []))}마디.")
+        satb_notes = dict(S=g.notes, A=A, T=T, B=Bs)
+    sj["review_summary"] = compute_review_summary(sj)
+    # 추가 산출물 — 하나가 실패해도 악보 본체는 성공시킨다
+    offset = float(g.t0 + b0 * B * g.u); u = float(g.u)
+    progress("검산 음원·MIDI·요약 PDF 만들기")
+    for key_, fn in (
+        ("midi", lambda: write_midi(sj, os.path.join(out_dir, "melody.mid"))),
+        ("chord_sheet_pdf", lambda: write_chord_sheet_pdf(sj, os.path.join(out_dir, "chord_sheet.pdf"), title)),
+        ("vocal_mp3", lambda: write_mp3(vocal44, os.path.join(out_dir, "vocal.mp3"))),
+        ("inst_mp3", lambda: write_mp3(inst44, os.path.join(out_dir, "inst.mp3"))),
+        ("verify_mp3", lambda: make_verify_mp3(vocal44, sj, offset, u, os.path.join(out_dir, "verify.mp3"))),
+    ):
+        try: files[key_] = fn()
+        except Exception:
+            import traceback; traceback.print_exc()
+    if satb_notes:                                    # 혼성 4부 파트별 연습 음원(내 파트 강조 + 내 파트 빼고)
+        try: files.update(make_satb_practice_mp3s(satb_notes, sj, out_dir))
+        except Exception:
+            import traceback; traceback.print_exc()
+    return dict(files=files, bpm=round(g.bpm), beats=g.beats, key=NN[g.tonic] + ("m" if g.minor else ""), bars=b1 - b0, warnings=g.warnings, notice=NOTICE,
+                score_json=sj, review_summary=sj["review_summary"], style_mode=style_mode,
+                verify=dict(offset=round(offset, 4), u=round(u, 6), total_sec=round(len(vocal44) / 44100.0, 3)),
                 timing=[dict(c=o["c"], start=round(g.t0 + o["n"][0][0] * g.u, 3), end=round(g.t0 + o["n"][-1][1] * g.u, 3)) for o in g.notes])
 
 
@@ -632,12 +1093,313 @@ def render_score_json(sj, out_dir, fallback_title=""):
         _save([P("S", clef.TrebleClef(), "S", "소프라노", True), P("A", clef.TrebleClef(), "A", "알토", False),
                P("T", clef.Treble8vbClef(), "T", "테너", False), P("B", clef.BassClef(), "B", "베이스", False)], p, title + " (혼성 4부)", True)
         files.update(satb_pdf=p + ".pdf", satb_xml=p + ".musicxml")
+    # MIDI 와 가사+코드 요약 PDF 는 실패해도 메인 악보 성공을 막지 않는다
+    try: files["midi"] = write_midi(sj, os.path.join(out_dir, "melody.mid"))
+    except Exception:
+        import traceback; traceback.print_exc()
+    try: files["chord_sheet_pdf"] = write_chord_sheet_pdf(sj, os.path.join(out_dir, "chord_sheet.pdf"), title)
+    except Exception:
+        import traceback; traceback.print_exc()
     return files
+
+
+# ------------------------------------------------------------ 9. MIDI(.mid) — 추가 패키지 없이 표준 MIDI 파일 생성
+def _vlq(n):
+    n = int(max(0, n)); out = [n & 0x7F]; n >>= 7
+    while n: out.append((n & 0x7F) | 0x80); n >>= 7
+    return bytes(reversed(out))
+
+
+def _meta_ev(kind, data):
+    return b"\xFF" + bytes([kind]) + _vlq(len(data)) + data
+
+
+CHORD_INTERVALS = {"": (0, 4, 7), "m": (0, 3, 7), "maj7": (0, 4, 7, 11), "m7": (0, 3, 7, 10), "7": (0, 4, 7, 10),
+                   "sus4": (0, 5, 7), "sus2": (0, 2, 7), "dim": (0, 3, 6), "aug": (0, 4, 8)}
+ROOT_PC = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def _ev_midi(ev):
+    if ev.get("midi") is not None:
+        try: return int(ev["midi"])
+        except (TypeError, ValueError): pass
+    step = str(ev.get("step") or "C")[:1].upper(); pc = ROOT_PC.get(step, 0)
+    return (int(ev.get("octave", 4)) + 1) * 12 + pc + int(ev.get("alter", 0) or 0)
+
+
+def _voice_notes(bars, beats):
+    """마디별 events -> [(시작16분칸, 끝16분칸, midi)]. 붙임줄(tie)로 이어진 음은 하나로 합친다."""
+    B = beats * 4; out = []
+    for bi, bar in enumerate(bars or []):
+        for ev in bar.get("events") or []:
+            if ev.get("rest"): continue
+            d = int(ev.get("dur") or 0)
+            if d <= 0: continue
+            a = bi * B + int(ev.get("pos") or 0); e = a + d; p = _ev_midi(ev); tie = ev.get("tie")
+            if out and out[-1][2] == p and out[-1][1] == a and tie in ("stop", "continue") and out[-1][3] in ("start", "continue"):
+                out[-1] = (out[-1][0], e, p, tie)
+            else:
+                out.append((a, e, p, tie))
+    return [(a, e, p) for a, e, p, _ in out]
+
+
+def _midi_track(events, name=None, program=None, channel=0):
+    ev = []
+    if name: ev.append((0, 0, _meta_ev(0x03, name.encode("utf-8"))))
+    if program is not None: ev.append((0, 1, bytes([0xC0 | (channel & 0x0F), int(program) & 0x7F])))
+    ev.extend(events)
+    ev.sort(key=lambda x: (x[0], x[1]))
+    body = bytearray(); prev = 0
+    for tick, _, data in ev:
+        body += _vlq(tick - prev) + data; prev = tick
+    body += _vlq(0) + _meta_ev(0x2F, b"")
+    return b"MTrk" + len(body).to_bytes(4, "big") + bytes(body)
+
+
+def _note_events(notes16, ppq=480, channel=0, vel=96):
+    q = ppq // 4; ev = []
+    for a, e, p in notes16:
+        t0 = int(a) * q; t1 = max(t0 + q // 2, int(e) * q)
+        ev.append((t0, 2, bytes([0x90 | (channel & 0x0F), int(p) & 127, vel])))
+        ev.append((t1, 1, bytes([0x80 | (channel & 0x0F), int(p) & 127, 0])))
+    return ev
+
+
+def build_midi(sj):
+    beats = int(sj.get("beats") or 4); bpm = int(sj.get("bpm") or 100); bars = sj.get("bars") or []
+    ppq = 480; B = beats * 4; tracks = []
+    # 0번 트랙: 빠르기 · 박자표 · 조표
+    tempo = int(round(60_000_000 / max(20, bpm))).to_bytes(3, "big")
+    tracks.append(_midi_track([(0, 0, _meta_ev(0x51, tempo)), (0, 0, _meta_ev(0x58, bytes([beats, 2, 24, 8]))),
+                               (0, 0, _meta_ev(0x59, bytes([int(sj.get("fifths") or 0) & 0xFF, 1 if sj.get("minor") else 0])))]))
+    # 1번: 멜로디(피아노)
+    tracks.append(_midi_track(_note_events(_voice_notes(bars, beats), ppq, 0, 96), "Melody", 0, 0))
+    # 2번: 코드(트라이아드 화음)
+    chord_notes = []
+    for bi, bar in enumerate(bars):
+        cs = sorted([c for c in (bar.get("chords") or []) if CHORD_RE.match(str(c.get("symbol", "")))], key=lambda c: int(c.get("beat", 0)))
+        for k, c in enumerate(cs):
+            mm = CHORD_RE.match(str(c["symbol"])); pc = (ROOT_PC[mm.group(1)] + {"#": 1, "b": -1}.get(mm.group(2), 0)) % 12
+            ivs = CHORD_INTERVALS.get(mm.group(3) or "", (0, 4, 7))
+            b0 = bi * B + int(c.get("beat", 0)) * 4
+            b1 = (bi * B + int(cs[k + 1].get("beat", 0)) * 4) if k + 1 < len(cs) else (bi + 1) * B
+            for iv in ivs: chord_notes.append((b0, max(b0 + 4, b1), 48 + pc + iv))
+    tracks.append(_midi_track(_note_events(chord_notes, ppq, 1, 70), "Chords", 0, 1))
+    # 3~6번: 혼성 4부(있을 때만)
+    satb = sj.get("satb") if isinstance(sj.get("satb"), dict) else None
+    if satb and satb.get("S"):
+        for ci, (k, nm) in enumerate((("S", "Soprano"), ("A", "Alto"), ("T", "Tenor"), ("B", "Bass"))):
+            if not satb.get(k): continue
+            tracks.append(_midi_track(_note_events(_voice_notes(satb[k], beats), ppq, 2 + ci, 84 if k == "S" else 76), nm, 52, 2 + ci))
+    hdr = b"MThd" + (6).to_bytes(4, "big") + (1).to_bytes(2, "big") + len(tracks).to_bytes(2, "big") + ppq.to_bytes(2, "big")
+    return hdr + b"".join(tracks)
+
+
+def write_midi(sj, path):
+    open(path, "wb").write(build_midi(sj)); return path
+
+
+# ------------------------------------------------------------ 10. L/R 검산 음원 · 파트별 연습 음원 · MP3 쓰기
+def _piano_tone(f, dur, sr, amp=0.22):
+    n = max(1, int((dur + 0.06) * sr)); t = np.arange(n, dtype="f8") / sr
+    w = 2 * np.pi * f * t
+    tone = np.sin(w) + 0.42 * np.sin(2 * w) + 0.2 * np.sin(3 * w) + 0.09 * np.sin(4 * w)
+    att = np.minimum(1.0, t / 0.006)
+    rel = np.minimum(1.0, np.maximum(0.0, (dur + 0.05 - t) / 0.05))
+    env = att * np.exp(-t * (1.1 + 0.9 / max(dur, 0.12))) * rel
+    return (amp * tone * env).astype("f4")
+
+
+def _synth_bars(bars, beats, u, total_len, sr=44100):
+    B = beats * 4
+    end = len(bars or []) * B * u + 0.6
+    n = max(int(total_len), int(end * sr))
+    y = np.zeros(n, "f4"); chain = []
+    for bi, bar in enumerate(bars or []):
+        for ev in bar.get("events") or []:
+            if ev.get("rest"): continue
+            p = _ev_midi(ev); d = int(ev.get("dur") or 0)
+            if d <= 0: continue
+            t0 = (bi * B + int(ev.get("pos") or 0)) * u; dur = d * u; tie = ev.get("tie")
+            if chain and chain[-1][2] == p and tie in ("stop", "continue") and chain[-1][3] in ("start", "continue") and abs(chain[-1][1] - t0) < 0.03:
+                chain[-1][1] = t0 + dur; chain[-1][3] = tie
+            else: chain.append([t0, t0 + dur, p, tie])
+    for t0, t1, p, _ in chain:
+        i0 = max(0, int(t0 * sr)); tone = _piano_tone(440.0 * 2 ** ((p - 69) / 12.0), max(0.05, t1 - t0), sr)
+        e = min(n, i0 + len(tone))
+        if e > i0: y[i0:e] += tone[:e - i0]
+    pk = float(np.abs(y).max())
+    if pk > 1e-6: y *= 0.82 / pk
+    return y
+
+
+def synth_melody(sj, total_len, sr=44100, offset=0.0, u=None):
+    beats = int(sj.get("beats") or 4)
+    if not u: u = 15.0 / float(sj.get("bpm") or 100)
+    core = _synth_bars(sj.get("bars") or [], beats, u, max(0, int(total_len) - int(float(offset) * sr)), sr)
+    pad = max(0, int(round(float(offset) * sr))) + int(total_len)
+    n = max(pad, int(round(float(offset) * sr)) + len(core))
+    y = np.zeros(n, "f4"); off = int(round(float(offset) * sr)); y[off:off + len(core)] = core
+    return y
+
+
+def make_verify_mp3(vocal_mono, sj, offset, u, path, sr=44100, bitrate="160k"):
+    """왼쪽(L)=악보 멜로디 피아노, 오른쪽(R)=원곡 보컬. 같은 길이로 맞춘 스테레오 MP3."""
+    voc = np.asarray(vocal_mono, "f4")
+    L = synth_melody(sj, len(voc), sr, float(offset), float(u))
+    n = len(L); R = np.zeros(n, "f4"); k = min(n, len(voc)); R[:k] = voc[:k]
+    pk = float(np.abs(R).max())
+    if pk > 1e-3: R *= 0.82 / pk
+    write_mp3(np.stack([L, R], 1), path, sr=sr, bitrate=bitrate)
+    return path
+
+
+def make_verify_from_file(vocal_path, sj, timing, out_path, sr=44100):
+    voc = load_mono(vocal_path, sr=sr, min_sec=1.0)
+    u = timing.get("u") if isinstance(timing, dict) else None
+    off = float(timing.get("offset", 0.0)) if isinstance(timing, dict) else 0.0
+    if not u: u = 15.0 / float(sj.get("bpm") or 100)
+    return make_verify_mp3(voc, sj, off, float(u), out_path, sr=sr, bitrate="160k")
+
+
+def make_satb_practice_mp3s(notes, sj, out_dir, sr=44100):
+    """혼성 4부 파트별 연습 음원: satb_{S,A,T,B}_focus_mp3(내 파트 1.0 · 나머지 0.28) / satb_{}_minus_mp3(내 파트 빼고)."""
+    beats = int(sj.get("beats") or 4); u = 15.0 / float(sj.get("bpm") or 100); B = beats * 4
+    total = int((len(sj.get("bars") or []) * B * u + 0.6) * sr)
+    satb = sj.get("satb") or {}
+    parts = {v: _fit_len(_synth_bars(satb.get(v) or [], beats, u, total, sr), total) for v in ("S", "A", "T", "B")}
+    out = {}
+    for v in ("S", "A", "T", "B"):
+        focus = np.zeros(total, "f4"); minus = np.zeros(total, "f4")
+        for w in ("S", "A", "T", "B"):
+            focus += parts[w] * (1.0 if w == v else 0.28)
+            if w != v: minus += parts[w] * 0.9
+        pk = float(np.abs(focus).max()); focus = focus * (0.85 / pk) if pk > 1e-6 else focus
+        pk = float(np.abs(minus).max()); minus = minus * (0.85 / pk) if pk > 1e-6 else minus
+        out[f"satb_{v}_focus_mp3"] = write_mp3(focus, os.path.join(out_dir, f"satb_{v}_focus.mp3"), sr=sr, bitrate="96k")
+        out[f"satb_{v}_minus_mp3"] = write_mp3(minus, os.path.join(out_dir, f"satb_{v}_minus.mp3"), sr=sr, bitrate="96k")
+    return out
+
+
+def write_mp3(samples, path, sr=44100, bitrate="160k"):
+    x = np.asarray(samples, "f4")
+    pk = float(np.abs(x).max())
+    if pk > 0.98: x = x * (0.98 / pk)
+    wav = path + ".wav"
+    sf.write(wav, x, sr, subtype="PCM_16")
+    try:
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", wav, "-codec:a", "libmp3lame", "-b:a", bitrate, path], check=True, capture_output=True, timeout=300)
+    finally:
+        try: os.remove(wav)
+        except OSError: pass
+    return path
+
+
+# ------------------------------------------------------------ 11. 가사+코드 요약 PDF (마디별 코드·가사만)
+def _unit_len(ch):
+    return 0.55 if ord(ch) < 0x2E80 else 1.0
+
+
+def _wrap_units(text, max_units):
+    lines, cur, w = [], "", 0.0
+    for ch in text:
+        cw = _unit_len(ch)
+        if w + cw > max_units and cur:
+            lines.append(cur); cur, w = "", 0.0
+        cur += ch; w += cw
+    if cur: lines.append(cur)
+    return lines or [""]
+
+
+def _svg_esc(s):
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def chord_sheet_pages(sj, title):
+    """마디별 가사·코드만 뽑은 A4 페이지 SVG 목록(2단 흐름)."""
+    bars = sj.get("bars") or []; beats = int(sj.get("beats") or 4)
+    W, H = 595, 842; ML, MR, MB = 34, 34, 30; GAP = 14; COLW = (W - ML - MR - GAP) / 2.0; X = [ML, ML + COLW + GAP]
+    meta = f"♩={int(sj.get('bpm') or 100)} · {beats}/4 · 조 {sj.get('key') or '-'} · {len(bars)}마디"
+    head_h = 54; max_units = (COLW - 6) / 8.4
+    cells = []
+    for bi, bar in enumerate(bars):
+        chs = [f"{c.get('symbol', '')}" + ("" if int(c.get("beat", 0)) == 0 else f"({int(c.get('beat', 0)) + 1}박)") for c in (bar.get("chords") or []) if c.get("symbol")]
+        lyr = "".join(str(ev.get("lyric") or "") for ev in (bar.get("events") or []))
+        cells.append((bi + 1, "  ".join(chs), lyr))
+    pages, state = [], dict(col=0, y=head_h, body=[])
+    def flush():
+        pages.append(state["body"]); state["body"] = []; state["col"] = 0; state["y"] = head_h
+    for num, chs, lyr in cells:
+        lw = _wrap_units(lyr, max_units)[:5] if lyr else []
+        cell_h = 15 + (12 if chs else 0) + len(lw) * 11 + 7
+        if state["y"] + cell_h > H - MB:
+            state["col"] += 1
+            if state["col"] >= 2: flush()
+            else: state["y"] = head_h
+        x0 = X[state["col"]]
+        parts = [f'<text x="{x0:.1f}" y="{state["y"] + 9:.1f}" font-family="Noto Sans CJK KR" font-size="7.2" fill="#9a8f7a">{num}</text>']
+        ny = state["y"] + (14 if chs else 8)
+        if chs:
+            parts.append(f'<text x="{x0 + 16:.1f}" y="{ny:.1f}" font-family="Noto Sans CJK KR" font-size="9.6" font-weight="700" fill="#8a5a00">{_svg_esc(chs)[:80]}</text>'); ny += 12
+        for ln in lw:
+            parts.append(f'<text x="{x0 + 16:.1f}" y="{ny:.1f}" font-family="Noto Sans CJK KR" font-size="8.8" fill="#1c1a17">{_svg_esc(ln)}</text>'); ny += 11
+        parts.append(f'<line x1="{x0:.1f}" y1="{state["y"] + cell_h - 3:.1f}" x2="{x0 + COLW:.1f}" y2="{state["y"] + cell_h - 3:.1f}" stroke="#e3dccb" stroke-width="0.7"/>')
+        state["body"].append("".join(parts)); state["y"] += cell_h
+    if state["body"] or not pages: pages.append(state["body"])
+    out = []
+    for pi, body in enumerate(pages):
+        head = [f'<text x="{ML}" y="30" font-family="Noto Sans CJK KR" font-size="15" font-weight="800" fill="#1c1a17">{_svg_esc(title)} — 가사·코드 요약</text>',
+                f'<text x="{ML}" y="45" font-family="Noto Sans CJK KR" font-size="8.4" fill="#6b6255">{_svg_esc(meta)} · {pi + 1}/{len(pages)}쪽</text>']
+        out.append(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}">' + f'<rect width="{W}" height="{H}" fill="#fffdf8"/>' + "".join(head) + "".join(body) + "</svg>")
+    return out
+
+
+def write_chord_sheet_pdf(sj, path, title):
+    import cairosvg
+    from pypdf import PdfReader, PdfWriter
+    w = PdfWriter()
+    for svg in chord_sheet_pages(sj, title or sj.get("title") or "제목 없음"):
+        pdfb = cairosvg.svg2pdf(bytestring=svg.encode("utf-8"), output_width=595, output_height=842)
+        w.add_page(PdfReader(io.BytesIO(pdfb)).pages[0])
+    with open(path, "wb") as f: w.write(f)
+    return path
+
+
+# ------------------------------------------------------------ 12. AI 자체 검산 요약 (음표 신호등)
+def _grade(conf, issue):
+    if conf is None: return "neutral"
+    try: conf = float(conf)
+    except (TypeError, ValueError): return "neutral"
+    if conf < 0.4: return "bad"
+    if conf < 0.55 or (issue and issue not in (None, "", "ok")): return "warn"
+    return "ok"
+
+
+def compute_review_summary(sj):
+    total = ok = warn = bad = 0; bars = set(); p = r = l = 0
+    for bi, bar in enumerate(sj.get("bars") or []):
+        for ev in (bar.get("events") or []):
+            if ev.get("rest"): continue
+            total += 1
+            grade = _grade(ev.get("confidence"), ev.get("issue") or "ok")
+            if grade == "neutral": continue
+            if grade == "ok": ok += 1; continue
+            if grade == "bad": bad += 1
+            else: warn += 1
+            bars.add(bi + 1)
+            issue = ev.get("issue") or ""
+            if issue == "pitch": p += 1
+            elif issue == "rhythm": r += 1
+            elif issue == "lyric": l += 1
+    return dict(total_notes=total, ok_count=ok, warn_count=warn, bad_count=bad, review_bars=sorted(bars),
+                pitch_suspects=p, rhythm_suspects=r, lyric_suspects=l)
 
 
 if __name__ == "__main__":
     import argparse
     a = argparse.ArgumentParser(); a.add_argument("audio"); a.add_argument("--lyrics"); a.add_argument("--title", default="제목 없음"); a.add_argument("--out", default="out")
-    a.add_argument("--bpm", type=float); a.add_argument("--key"); a.add_argument("--feel", choices=["slow", "fast"]); a.add_argument("--satb", action="store_true"); a = a.parse_args()
-    r = transcribe(a.audio, open(a.lyrics, encoding="utf8").read() if a.lyrics else "", a.title, a.out, a.bpm, a.key, a.feel, a.satb, lambda s: print("·", s, flush=True))
+    a.add_argument("--bpm", type=float); a.add_argument("--key"); a.add_argument("--feel", choices=["slow", "fast"]); a.add_argument("--satb", action="store_true")
+    a.add_argument("--meter", choices=["4/4", "3/4", "6/8"]); a.add_argument("--style", choices=list(STYLE_MODES)); a.add_argument("--vocal-stem") ; a = a.parse_args()
+    r = transcribe(a.audio, open(a.lyrics, encoding="utf8").read() if a.lyrics else "", a.title, a.out, a.bpm, a.key, a.feel, a.satb, lambda s: print("·", s, flush=True),
+                   vocal_stem_path=a.vocal_stem, meter_hint=a.meter, style_mode=a.style)
     json.dump(r, open(os.path.join(a.out, "result.json"), "w", encoding="utf8"), ensure_ascii=False, indent=1); print({k: v for k, v in r.items() if k != "timing"})

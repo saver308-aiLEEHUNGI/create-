@@ -2,27 +2,62 @@
 /**
  * 내 방의 곡 카드 안에 붙는 "악보 만들기" 칸.
  * 전 회원 무료, 한 달에 5곡(score_plans.free.monthly_limit 을 서버가 알려준다).
- * 완성되면 사이트 안에서 직접 고치고 저장(ScoreEditor)하거나 PDF·MusicXML을 내려받는다.
+ * 기본 입력: 가사(텍스트 붙여 넣기 또는 .txt/.lrc/.srt 파일 업로드 — 가사는 기본으로 넣어 주세요).
+ * 선택 입력(더 정확하게 만들기): 보컬 스템 직접 업로드(WAV/MP3) · BPM · 박자표 · 조성 · 수노 창법 정리 3모드.
+ * 완성되면 사이트 안에서 직접 고치고 저장(ScoreEditor)하거나 PDF·MusicXML·MIDI·검산 음원을 내려받는다.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import ScoreEditor from "./ScoreEditor";
 import { SCORE_FILE_LABEL, scoreFetch, type ScoreDetailResponse, type ScoreListResponse, type ScoreQuota } from "@/lib/score/client";
 import type { ScoreEdited } from "@/lib/score/client";
+import {
+  KEY_OPTIONS,
+  LYRICS_FILE_ACCEPT,
+  LYRICS_FILE_MAX_BYTES,
+  STYLE_MODES,
+  STYLE_MODE_LABEL,
+  lyricsFileKind,
+  parseLyricsFile,
+  type StyleMode,
+  type TimedLyricLine,
+} from "@/lib/score/lyrics-file";
 
 type Job = ScoreListResponse["jobs"][number];
+type StemState =
+  | { status: "uploading"; name: string; progress: number }
+  | { status: "done"; name: string; key: string }
+  | { status: "error"; name: string; msg: string };
+
+const STEM_MAX_BYTES = 80 * 1024 * 1024;
+
+/** R2 presigned PUT — 지정한 content-type 으로 파일을 직접 올린다 */
+function uploadToPutUrl(url: string, file: File, contentType: string, onProgress: (pct: number) => void): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url, true);
+    xhr.setRequestHeader("content-type", contentType);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
+    };
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`업로드 실패 (${xhr.status})`)));
+    xhr.onerror = () => reject(new Error("업로드 중 네트워크 오류가 났습니다."));
+    xhr.send(file);
+  });
+}
 
 export const SCORE_NOTICE = {
   title: "AI가 만드는 악보 초안입니다 · 전 회원 무료 (한 달에 5곡)",
   lines: [
-    "음 높이, 박자, 가사 위치, 코드가 조금 틀릴 수 있습니다.",
-    "완성된 악보는 이 화면에서 직접 고치고 저장할 수 있습니다(수정·저장은 횟수 차감 없음, 저장은 1시간 20번·하루 40번까지). 인쇄용 PDF와 MuseScore에서 고칠 수 있는 수정용 파일(MusicXML)도 함께 드립니다.",
+    "음 높이, 박자, 가사 위치, 코드가 조금 틀릴 수 있습니다. 결과 파일: 멜로디·혼성 4부 PDF/MusicXML · 가사+코드 요약 PDF · MIDI(.mid) · 🎧 L/R 검산 음원 · 보컬/반주 스템 MP3(혼성 4부는 파트별 연습 MP3 포함).",
+    "🎧 L/R 검산 음원은 왼쪽 귀(L)=악보 피아노, 오른쪽 귀(R)=원곡 보컬입니다. 이어폰으로 들으면 틀린 마디를 귀로 바로 잡을 수 있습니다.",
+    "완성된 악보는 이 화면에서 직접 고치고 저장할 수 있습니다(원클릭 조옮김 · 실시간 검산 재생 · 수정·저장은 횟수 차감 없음, 저장은 1시간 20번·하루 40번까지).",
     "한 달 무료 악보는 5곡이며 매월 1일 0시에 새로 채워집니다. 같은 곡은 처음 만든 뒤 3번까지 횟수 차감 없이 다시 만들 수 있고, 실패한 작업은 횟수에서 빠지지 않습니다.",
     "6분 이하의 곡만 만들 수 있고, 한 번에 한 곡만 만들 수 있습니다.",
   ],
   unsupportedTitle: "아직 지원하지 않는 곡",
-  unsupported: ["노래가 없는 연주곡", "랩이 중심인 곡", "6/8박자 곡, 중간에 박자가 바뀌는 곡"],
+  unsupported: ["노래가 없는 연주곡", "랩이 중심인 곡", "박자가 계속 바뀌는 곡", "6/8박자 곡(3/4 묶음으로 대신 적음)"],
   unsupportedNote: "이런 곡은 악보가 크게 틀릴 수 있고, 악보가 만들어지면 횟수가 차감됩니다.",
-  satb: "혼성 4부는 시험 기능입니다. 알토·테너·베이스는 음원을 받아 적은 것이 아니라 AI가 새로 붙인 편곡이므로, 부르기 전에 꼭 확인하고 고쳐 주세요.",
+  satb: "혼성 4부는 시험 기능입니다. 소프라노(주선율)는 원곡에서 추출하고, 알토·테너·베이스는 AI가 새로 붙인 편곡입니다. 화성학 규칙으로 자동 검사·교정하지만 부르기 전에 꼭 확인하고 고쳐 주세요.",
   credit: "악보 만들기 기능은 Ultimate Vocal Remover(Anjok07, aufr33)의 UVR-MDX-NET 모델과 Alibaba Group FunAudioLLM의 SenseVoice 모델을 사용합니다.",
 };
 
@@ -39,6 +74,10 @@ const ERR: Record<string, string> = {
   no_vocal: "노래하는 목소리를 찾지 못했습니다. 연주곡은 아직 지원하지 않습니다.",
   no_beat: "박자를 찾지 못했습니다.",
   bad_lyrics: "가사와 노래가 맞지 않습니다. 실제로 부른 가사를 넣어 주세요.",
+  bad_stem: "보컬 스템 파일을 읽을 수 없습니다. WAV/MP3 파일인지 확인해 주세요.",
+  bad_stem_type: "보컬 스템은 WAV 또는 MP3 파일만 올릴 수 있습니다.",
+  too_big_stem: "보컬 스템 파일이 너무 큽니다(80MB 이하).",
+  bad_stem_key: "보컬 스템 업로드 정보가 올바르지 않습니다. 다시 올려 주세요.",
   timeout: "시간이 너무 오래 걸려 멈췄습니다. 다시 시도해 주세요.",
   server: "악보 서버에 문제가 생겼습니다. 횟수는 차감되지 않았습니다.",
 };
@@ -87,8 +126,17 @@ export default function ScorePanel({
   const [quota, setQuota] = useState<ScoreQuota | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [lyrics, setLyrics] = useState(initialLyrics);
+  const [timedLines, setTimedLines] = useState<TimedLyricLine[]>([]);
+  const [lyricsFileMsg, setLyricsFileMsg] = useState("");
+  const [lyricsFileErr, setLyricsFileErr] = useState("");
   const [feel, setFeel] = useState("");
   const [satb, setSatb] = useState(false);
+  // 선택 입력(더 정확하게 만들기)
+  const [bpmStr, setBpmStr] = useState("");
+  const [meter, setMeter] = useState("");
+  const [keyHint, setKeyHint] = useState("");
+  const [styleMode, setStyleMode] = useState<StyleMode>("standard");
+  const [stem, setStem] = useState<StemState | null>(null);
   const [ok1, setOk1] = useState(false);
   const [ok2, setOk2] = useState(false);
   const [running, setRunning] = useState(false);
@@ -133,12 +181,101 @@ export default function ScorePanel({
     return () => clearInterval(t);
   }, [open, running, load]);
 
+  /* ---------------------------------------------- 가사 파일(.txt/.lrc/.srt) */
+  async function onLyricsFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    setLyricsFileErr("");
+    setLyricsFileMsg("");
+    const kind = lyricsFileKind(f.name);
+    if (!kind) {
+      setLyricsFileErr("가사 파일은 .txt · .lrc · .srt 만 올릴 수 있습니다.");
+      return;
+    }
+    if (f.size > LYRICS_FILE_MAX_BYTES) {
+      setLyricsFileErr("가사 파일이 너무 큽니다(512KB 이하).");
+      return;
+    }
+    try {
+      const buf = await f.arrayBuffer();
+      const res = parseLyricsFile(f.name, buf);
+      if (!res.text.trim()) {
+        setLyricsFileErr("가사 파일에서 글을 읽지 못했습니다.");
+        return;
+      }
+      setLyrics(res.text.slice(0, 8000));
+      setTimedLines(res.timed);
+      setLyricsFileMsg(
+        `${f.name} 읽음 · ${res.encoding === "euc-kr" ? "CP949(EUC-KR)" : "UTF-8"}${res.timed.length ? ` · 타임코드 ${res.timed.length}줄 인식(엔진 가사 정렬에 반영)` : " · 타임코드 없음"}`,
+      );
+    } catch {
+      setLyricsFileErr("가사 파일을 읽지 못했습니다. 파일을 확인해 주세요.");
+    }
+  }
+
+  /* ---------------------------------------------- 보컬 스템(WAV/MP3) 직접 업로드 */
+  async function onStemFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    const ext = /\.([A-Za-z0-9]+)\s*$/.exec(f.name)?.[1]?.toLowerCase();
+    if (ext !== "wav" && ext !== "mp3") {
+      setStem({ status: "error", name: f.name, msg: "보컬 스템은 WAV 또는 MP3 파일만 올릴 수 있습니다." });
+      return;
+    }
+    if (f.size > STEM_MAX_BYTES) {
+      setStem({ status: "error", name: f.name, msg: "보컬 스템 파일이 너무 큽니다(80MB 이하)." });
+      return;
+    }
+    setStem({ status: "uploading", name: f.name, progress: 0 });
+    const r = await scoreFetch<{ ok?: boolean; code?: string; key?: string; putUrl?: string; contentType?: string }>("/api/score/stem", {
+      method: "POST",
+      body: JSON.stringify({ name: f.name, size: f.size }),
+    });
+    if (!r.ok || !r.data?.ok || !r.data.putUrl || !r.data.key) {
+      setStem({ status: "error", name: f.name, msg: ERR[r.data?.code ?? ""] ?? "보컬 스템 업로드 준비에 실패했습니다." });
+      return;
+    }
+    try {
+      await uploadToPutUrl(r.data.putUrl, f, r.data.contentType ?? "audio/mpeg", (pct) => setStem({ status: "uploading", name: f.name, progress: pct }));
+      setStem({ status: "done", name: f.name, key: r.data.key });
+    } catch (er) {
+      setStem({ status: "error", name: f.name, msg: (er as Error).message || "업로드에 실패했습니다." });
+    }
+  }
+
   async function submit() {
-    setBusy(true);
     setErr("");
+    if (bpmStr) {
+      const n = Number(bpmStr);
+      if (!(n >= 40 && n <= 240)) {
+        setErr("빠르기(BPM)는 40~240 사이 숫자로 넣어 주시거나 비워 주세요(비우면 자동).");
+        return;
+      }
+    }
+    if (stem?.status === "uploading") {
+      setErr("보컬 스템을 올리는 중입니다. 끝난 뒤 다시 눌러 주세요.");
+      return;
+    }
+    setBusy(true);
+    const bpmNum = Number(bpmStr);
     const r = await scoreFetch<{ ok?: boolean; code?: string }>("/api/score", {
       method: "POST",
-      body: JSON.stringify({ trackId, title, lyrics, feel, satb, consent: ok1 && ok2 }),
+      body: JSON.stringify({
+        trackId,
+        title,
+        lyrics,
+        feel,
+        satb,
+        consent: ok1 && ok2,
+        styleMode,
+        ...(bpmStr && bpmNum >= 40 && bpmNum <= 240 ? { bpm: bpmNum } : {}),
+        ...(meter ? { meter } : {}),
+        ...(keyHint ? { key: keyHint } : {}),
+        ...(timedLines.length ? { lyricsTimed: timedLines } : {}),
+        ...(stem?.status === "done" ? { vocalStemKey: stem.key } : {}),
+      }),
     });
     if (!r.ok) setErr(errMsg(r.data?.code, quota));
     await load();
@@ -195,10 +332,41 @@ export default function ScorePanel({
         </div>
       ) : null}
 
-      <label className="flex flex-col gap-1 text-[0.78rem] font-semibold">
-        실제로 부른 가사 <span className="font-normal text-muted">(수노 가사를 그대로 붙여 넣으세요. 비워 두면 AI가 듣고 적습니다)</span>
-        <textarea className="field" value={lyrics} onChange={(e) => setLyrics(e.target.value)} rows={6} maxLength={8000} placeholder="가사를 붙여 넣으세요" />
-      </label>
+      <div className="flex flex-col gap-1 text-[0.78rem] font-semibold">
+        <span>
+          가사는 기본으로 넣어 주세요{" "}
+          <span className="font-normal text-muted">(텍스트 붙여 넣기 또는 .txt / .lrc / .srt 파일 · 비워 두면 AI가 듣고 적습니다)</span>
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <label className="btn-sub cursor-pointer px-2.5 py-1 text-[0.72rem]">
+            📄 가사 파일 올리기 (.txt · .lrc · .srt)
+            <input type="file" accept={LYRICS_FILE_ACCEPT} className="hidden" onChange={(e) => void onLyricsFileChange(e)} data-score-lyrics-file />
+          </label>
+          {lyricsFileMsg ? (
+            <span className="text-[0.68rem] font-semibold text-good" data-score-lyrics-file-info>
+              {lyricsFileMsg}
+            </span>
+          ) : null}
+          {lyricsFileErr ? (
+            <span className="text-[0.68rem] font-semibold text-danger" role="alert" data-score-lyrics-file-err>
+              {lyricsFileErr}
+            </span>
+          ) : null}
+          {timedLines.length ? (
+            <button
+              type="button"
+              className="btn-sub px-2 py-0.5 text-[0.66rem]"
+              onClick={() => {
+                setTimedLines([]);
+                setLyricsFileMsg("");
+              }}
+            >
+              타임코드 빼기
+            </button>
+          ) : null}
+        </div>
+        <textarea className="field" value={lyrics} onChange={(e) => setLyrics(e.target.value)} rows={6} maxLength={8000} placeholder="가사를 붙여 넣거나 위에서 .txt/.lrc/.srt 파일을 올려 주세요" data-score-lyrics />
+      </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1.5 text-[0.78rem] font-semibold">
@@ -219,6 +387,102 @@ export default function ScorePanel({
         </p>
       ) : null}
 
+      {/* 선택 입력 — 더 정확하게 만들기 */}
+      <details className="rounded-[10px] border border-line bg-surface px-2.5 py-2" data-score-more>
+        <summary className="cursor-pointer text-[0.78rem] font-extrabold">➕ 더 정확하게 만들기 (선택) — 보컬 스템 · 빠르기(BPM) · 박자표 · 조성 · 수노 창법 정리</summary>
+        <div className="mt-2 grid gap-2">
+          <div className="grid gap-1 text-[0.76rem]">
+            <span className="font-semibold">
+              보컬 스템 직접 올리기 <span className="font-normal text-muted">(이미 목소리를 분리해 두셨다면 올려 주세요 · WAV/MP3 · 80MB 이하 · 올리면 목소리 재분리를 건너뜁니다)</span>
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <label className="btn-sub cursor-pointer px-2.5 py-1 text-[0.72rem]">
+                🎤 보컬 스템 파일 고르기
+                <input type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" className="hidden" onChange={(e) => void onStemFileChange(e)} data-score-stem-file />
+              </label>
+              {stem?.status === "uploading" ? (
+                <span className="text-[0.7rem] text-primary">
+                  업로드 중… {stem.progress}% ({stem.name})
+                </span>
+              ) : null}
+              {stem?.status === "done" ? (
+                <>
+                  <span className="text-[0.7rem] font-semibold text-good" data-score-stem-done>
+                    ✅ {stem.name} 올림 — 악보 만들기 때 함께 씁니다
+                  </span>
+                  <button type="button" className="btn-sub px-2 py-0.5 text-[0.66rem]" onClick={() => setStem(null)}>
+                    빼기
+                  </button>
+                </>
+              ) : null}
+              {stem?.status === "error" ? (
+                <span className="text-[0.7rem] text-danger" role="alert">
+                  {stem.msg}
+                </span>
+              ) : null}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <label className="flex items-center gap-1 text-[0.76rem] font-semibold">
+              빠르기(BPM)
+              <input
+                className="score-ctl text-[0.76rem]"
+                style={{ width: 64 }}
+                inputMode="numeric"
+                placeholder="자동"
+                value={bpmStr}
+                onChange={(e) => setBpmStr(e.target.value.replace(/[^0-9]/g, "").slice(0, 3))}
+                aria-label="빠르기 BPM"
+                data-score-bpm
+              />
+              <span className="text-[0.64rem] font-normal text-muted">40~240 · 비우면 자동</span>
+            </label>
+            <label className="flex items-center gap-1 text-[0.76rem] font-semibold">
+              박자표
+              <select className="score-ctl text-[0.76rem]" value={meter} onChange={(e) => setMeter(e.target.value)} aria-label="박자표" data-score-meter>
+                <option value="">자동</option>
+                <option value="4/4">4/4</option>
+                <option value="3/4">3/4</option>
+                <option value="6/8">6/8 (3/4 묶음으로 적음)</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-1 text-[0.76rem] font-semibold">
+              조성(Key)
+              <select className="score-ctl text-[0.76rem]" value={keyHint} onChange={(e) => setKeyHint(e.target.value)} aria-label="조성" data-score-key>
+                {KEY_OPTIONS.map((k) => (
+                  <option key={k.value || "auto"} value={k.value}>
+                    {k.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="grid gap-1">
+            <span className="text-[0.76rem] font-semibold">
+              수노 창법 정리 방식 <span className="font-normal text-muted">(같은 곡도 악보에 적히는 음표가 달라집니다)</span>
+            </span>
+            <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="수노 창법 정리 모드">
+              {STYLE_MODES.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={styleMode === m}
+                  className={`rounded-full border px-2.5 py-1 text-[0.72rem] font-bold ${styleMode === m ? "border-primary bg-primary text-white" : "border-line bg-surface2 text-muted"}`}
+                  onClick={() => setStyleMode(m)}
+                  data-score-style={m}
+                >
+                  {STYLE_MODE_LABEL[m].name}
+                </button>
+              ))}
+            </div>
+            <span className="text-[0.66rem] leading-relaxed text-muted" data-score-style-desc>
+              {STYLE_MODE_LABEL[styleMode].desc}
+            </span>
+          </div>
+        </div>
+      </details>
+
       <label className="flex items-start gap-1.5 text-[0.76rem]">
         <input type="checkbox" className="mt-0.5" checked={ok1} onChange={(e) => setOk1(e.target.checked)} /> 내가 권리를 가진 곡입니다.
       </label>
@@ -226,11 +490,11 @@ export default function ScorePanel({
         <input type="checkbox" className="mt-0.5" checked={ok2} onChange={(e) => setOk2(e.target.checked)} /> 조금 틀릴 수 있는 초안이며, 완성된 뒤 직접 고쳐 저장할 수 있다는 점과 지원하지 않는 곡 안내를 읽었습니다.
       </label>
 
-      <button type="button" className="btn w-full sm:w-auto" onClick={() => void submit()} disabled={busy || running || !ok1 || !ok2} data-score-submit>
+      <button type="button" className="btn w-full sm:w-auto" onClick={() => void submit()} disabled={busy || running || !ok1 || !ok2 || stem?.status === "uploading"} data-score-submit>
         {running ? "악보 만드는 중… (보통 2~6분 걸립니다)" : busy ? "접수 중…" : "악보 만들기"}
       </button>
       {err ? (
-        <p role="alert" className="rounded-[10px] border border-danger bg-danger/10 px-2.5 py-1.5 text-[0.76rem] font-semibold text-danger">
+        <p role="alert" className="rounded-[10px] border border-danger bg-danger/10 px-2.5 py-1.5 text-[0.76rem] font-semibold text-danger" data-score-error>
           {err}
         </p>
       ) : null}
@@ -258,7 +522,7 @@ export default function ScorePanel({
                 <>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {Object.entries(j.files).map(([k, u]) => (
-                      <a key={k} href={u} className="btn-sub px-2 py-1 text-[0.72rem]" target="_blank" rel="noreferrer">
+                      <a key={k} href={u} className="btn-sub px-2 py-1 text-[0.72rem]" target="_blank" rel="noreferrer" data-score-file={k}>
                         ⬇ {SCORE_FILE_LABEL[k] ?? k}
                       </a>
                     ))}

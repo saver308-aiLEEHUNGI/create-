@@ -2,7 +2,7 @@
  * 악보 기능 서버 전용 도우미 — Supabase(service role), Cloudflare R2, Modal 서버 서명 통신.
  * 비밀값(SCORE_SECRET 등)은 서버 환경변수에서만 읽고 화면·로그에 내보내지 않는다.
  */
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { S3Client, GetObjectCommand, PutObjectCommand, HeadObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
@@ -29,17 +29,41 @@ function r2(): S3Client {
   });
 }
 
-export const TYPE = { pdf: "application/pdf", xml: "application/vnd.recordare.musicxml+xml" } as const;
+export const TYPE = { pdf: "application/pdf", xml: "application/vnd.recordare.musicxml+xml", midi: "audio/midi", mp3: "audio/mpeg" } as const;
 export const FILES = {
   melody_pdf: ["멜로디 악보.pdf", "pdf"],
   melody_xml: ["멜로디 악보 (수정용).musicxml", "xml"],
   satb_pdf: ["혼성 4부.pdf", "pdf"],
   satb_xml: ["혼성 4부 (수정용).musicxml", "xml"],
+  chord_sheet_pdf: ["가사·코드 요약 악보.pdf", "pdf"],
+  midi: ["멜로디 MIDI.mid", "midi"],
+  verify_mp3: ["L-R 검산 음원 (L=악보·R=보컬).mp3", "mp3"],
+  vocal_mp3: ["보컬 스템.mp3", "mp3"],
+  inst_mp3: ["반주 스템.mp3", "mp3"],
+  satb_S_focus_mp3: ["소프라노 파트 강조.mp3", "mp3"],
+  satb_A_focus_mp3: ["알토 파트 강조.mp3", "mp3"],
+  satb_T_focus_mp3: ["테너 파트 강조.mp3", "mp3"],
+  satb_B_focus_mp3: ["베이스 파트 강조.mp3", "mp3"],
+  satb_S_minus_mp3: ["소프라노 빼고 MR.mp3", "mp3"],
+  satb_A_minus_mp3: ["알토 빼고 MR.mp3", "mp3"],
+  satb_T_minus_mp3: ["테너 빼고 MR.mp3", "mp3"],
+  satb_B_minus_mp3: ["베이스 빼고 MR.mp3", "mp3"],
 } as const;
 export type FileKey = keyof typeof FILES;
 export const FILE_KEYS = Object.keys(FILES) as FileKey[];
+/** 원본 음원에서 한 번만 만드는 파일(편집 저장 때 다시 그리는 폴더가 아니라 제자리 파일을 항상 가리킨다) */
+export const STATIC_KEYS: FileKey[] = ["vocal_mp3", "inst_mp3", "satb_S_focus_mp3", "satb_A_focus_mp3", "satb_T_focus_mp3", "satb_B_focus_mp3", "satb_S_minus_mp3", "satb_A_minus_mp3", "satb_T_minus_mp3", "satb_B_minus_mp3"];
+/** 편집 저장(PUT) 때 다시 만드는 파일 */
+export const RENDER_KEYS: FileKey[] = ["melody_pdf", "melody_xml", "satb_pdf", "satb_xml", "chord_sheet_pdf", "midi", "verify_mp3"];
 /** 원본 초안은 scores/{job}/{k}, 수정본은 scores/{job}/{rev}/{k}. 수정본이 원본 파일을 덮어쓰지 않는다. */
-export const fileKey = (job: string, k: FileKey, rev?: string | null) => (rev ? `scores/${job}/${rev}/${k}` : `scores/${job}/${k}`);
+export const fileKey = (job: string, k: FileKey, rev?: string | null) => (rev && !STATIC_KEYS.includes(k) ? `scores/${job}/${rev}/${k}` : `scores/${job}/${k}`);
+/** 수정본이 없을 때(원본) 결과 파일 목록에서 스템·연습 음원은 제자리 파일, 나머지는 그대로 */
+export function renderKeysFor(score: { satb?: unknown }, hasVerify: boolean): FileKey[] {
+  const keys: FileKey[] = ["melody_pdf", "melody_xml", "chord_sheet_pdf", "midi"];
+  if (score.satb) keys.push("satb_pdf", "satb_xml");
+  if (hasVerify) keys.push("verify_mp3");
+  return keys;
+}
 
 export const sign = (ts: string, body: string) => createHmac("sha256", env("SCORE_SECRET")).update(`${ts}.${body}`).digest("hex");
 
@@ -83,22 +107,69 @@ export async function objectExists(key: string): Promise<{ exists: boolean; size
 
 /** 더 이상 쓰지 않는 수정본 파일을 지운다. 실패해도 저장 결과에는 영향이 없다. */
 export async function deleteRevision(job: string, rev: string): Promise<void> {
-  await Promise.allSettled(FILE_KEYS.map((k) => r2().send(new DeleteObjectCommand({ Bucket: env("R2_BUCKET"), Key: fileKey(job, k, rev) }))));
+  await Promise.allSettled(FILE_KEYS.filter((k) => RENDER_KEYS.includes(k)).map((k) => r2().send(new DeleteObjectCommand({ Bucket: env("R2_BUCKET"), Key: `scores/${job}/${rev}/${k}` }))));
+}
+
+/** R2 객체의 서명된 GET 주소(내부 전달용: Modal 이 보컬 스템·원곡을 내려받을 때) */
+export async function signedGetUrl(key: string, expiresIn = 3600): Promise<string> {
+  return getSignedUrl(r2(), new GetObjectCommand({ Bucket: env("R2_BUCKET"), Key: key }), { expiresIn });
+}
+
+/** 악보 원본 자리에 있는 보컬 스템(편집 재렌더 시 L/R 검산 음원을 다시 만들 때) */
+export const staticKeyOf = (job: string, k: FileKey) => `scores/${job}/${k}`;
+
+export interface StartJobOptions {
+  satb: boolean;
+  feel?: string;
+  bpm?: number;
+  meter?: string;
+  key?: string;
+  style_mode?: string;
+  lyrics_timed?: Array<{ start: number; end?: number; text: string }>;
 }
 
 export interface StartJobInput {
   id: string;
+  userId: string;
   audioKey: string;
   title: string;
   lyrics: string;
-  options: { satb: boolean; feel?: string; bpm?: number };
+  options: StartJobOptions;
+  /** 회원이 직접 올린 보컬 스템의 R2 key (score-stems/{user}/...) */
+  vocalStemKey?: string | null;
+}
+
+const STEM_KEY_RE = (userId: string) => new RegExp(`^score-stems/${userId}/[0-9a-f-]{36}\\.(wav|mp3)$`, "i");
+export const isOwnStemKey = (userId: string, key: string) => Boolean(userId) && STEM_KEY_RE(userId).test(key);
+export const newStemKey = (userId: string, ext: "wav" | "mp3") => `score-stems/${userId}/${randomUUID()}.${ext}`;
+export async function stemPutUrl(key: string, contentType: string, bytes: number) {
+  // 브라우저 업로드용 — 신고한 크기·형식을 서명에 묶는다(다르면 R2 가 거절)
+  const cmd = new PutObjectCommand({ Bucket: env("R2_BUCKET"), Key: key, ContentType: contentType, ContentLength: bytes });
+  return getSignedUrl(r2(), cmd, { expiresIn: 900, signableHeaders: new Set(["content-type"]) });
+}
+
+/** 실시간 검산 재생용 같은 주소 스트림 토큰(서버가 서명) */
+export function audioToken(jobId: string, kind: "vocal" | "inst", ttlSec = 6 * 3600): { ts: string; sig: string } {
+  const ts = String(Math.floor(Date.now() / 1000) + ttlSec);
+  return { ts, sig: sign(ts, `${jobId}:${kind}:audio`) };
+}
+export function verifyAudioToken(jobId: string, kind: string, ts: string | null, sig: string | null): boolean {
+  if (!ts || !sig || !/^\d+$/.test(ts) || Number(ts) < Math.floor(Date.now() / 1000)) return false;
+  const a = Buffer.from(sign(ts, `${jobId}:${kind}:audio`));
+  const b = Buffer.from(sig);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** R2 객체 읽기(오디오 스트림 통로에서 사용, Range 요청 지원) */
+export async function r2GetObject(key: string, range?: string | null) {
+  return r2().send(new GetObjectCommand({ Bucket: env("R2_BUCKET"), Key: key, ...(range ? { Range: range } : {}) }));
 }
 
 /** 새 악보 작업을 Modal submit 엔드포인트로 넘긴다 (비동기: Modal 이 만들어 callback 으로 알려준다) */
 export async function startJob(job: StartJobInput) {
   const s3 = r2();
   const Bucket = env("R2_BUCKET");
-  const keys = FILE_KEYS.filter((k) => job.options.satb || k.startsWith("melody"));
+  const keys = FILE_KEYS.filter((k) => (k === "satb_pdf" || k === "satb_xml" || k.startsWith("satb_") ? job.options.satb : true));
   const upload_urls = Object.fromEntries(
     await Promise.all(
       keys.map(async (k) => [
@@ -107,11 +178,16 @@ export async function startJob(job: StartJobInput) {
       ]),
     ),
   );
+  const options: StartJobOptions & { vocal_stem_url?: string } = { ...job.options };
+  if (job.vocalStemKey) {
+    if (!isOwnStemKey(job.userId, job.vocalStemKey)) throw new Error("bad_stem_key");
+    options.vocal_stem_url = await signedGetUrl(job.vocalStemKey, 3600);
+  }
   const body = JSON.stringify({
     job_id: job.id,
     title: job.title,
     lyrics: job.lyrics,
-    options: job.options,
+    options,
     upload_urls,
     audio_url: await getSignedUrl(s3, new GetObjectCommand({ Bucket, Key: job.audioKey }), { expiresIn: 3600 }),
     callback_url: `${env("SCORE_SITE_URL")}/api/score/callback`,
@@ -133,14 +209,21 @@ function renderUrl(): string {
 }
 
 /**
- * 편집한 score_json 을 Modal render 엔드포인트(동기)로 보내 MusicXML·PDF 를 다시 만들어 R2 의 rev 폴더에 올린다.
+ * 편집한 score_json 을 Modal render 엔드포인트(동기)로 보내 MusicXML·PDF·요약 PDF·MIDI 를 다시 만들어 R2 의 rev 폴더에 올린다.
+ * vocalUrl 과 timing(offset·u) 이 있으면 L/R 검산 음원(verify_mp3)도 다시 만든다.
  * (rev 가 null 이면 원본 자리. 예전 방식으로 덮어써진 원본을 복구할 때만 쓴다)
- * 결과 파일이 실제로 R2 에 있는지 HEAD 로 확인한다.
  */
-export async function renderScore(jobId: string, score: ScoreJson, title: string, rev: string | null): Promise<{ ok: boolean; seconds?: number; files: FileKey[]; error?: string }> {
+export async function renderScore(
+  jobId: string,
+  score: ScoreJson,
+  title: string,
+  rev: string | null,
+  opts?: { vocalUrl?: string; timing?: { offset: number; u: number } },
+): Promise<{ ok: boolean; seconds?: number; files: FileKey[]; error?: string }> {
   const s3 = r2();
   const Bucket = env("R2_BUCKET");
-  const keys = FILE_KEYS.filter((k) => (score.satb ? true : k.startsWith("melody")));
+  const hasVerify = Boolean(opts?.vocalUrl && opts?.timing);
+  const keys = renderKeysFor(score, hasVerify);
   const upload_urls = Object.fromEntries(
     await Promise.all(
       keys.map(async (k) => [
@@ -149,7 +232,13 @@ export async function renderScore(jobId: string, score: ScoreJson, title: string
       ]),
     ),
   );
-  const body = JSON.stringify({ job_id: jobId, title, score_json: score, upload_urls });
+  const body = JSON.stringify({
+    job_id: jobId,
+    title,
+    score_json: score,
+    upload_urls,
+    ...(hasVerify ? { vocal_url: opts!.vocalUrl, timing: opts!.timing } : {}),
+  });
   const ts = String(Math.floor(Date.now() / 1000));
   const r = await fetch(renderUrl(), {
     method: "POST",
@@ -163,10 +252,11 @@ export async function renderScore(jobId: string, score: ScoreJson, title: string
   if (!r || !r.ok) return { ok: false, files: [], error: r ? `http_${r.status}` : "network" };
   const d = (await r.json().catch(() => null)) as { ok?: boolean; seconds?: number; files?: string[]; error?: string } | null;
   if (!d?.ok) return { ok: false, files: [], error: d?.error ?? "render_failed" };
-  const uploaded = (d.files ?? []).filter((k): k is FileKey => (FILE_KEYS as string[]).includes(k));
-  // 업로드 확인 — 요청한 키가 모두 R2 에 있는지
+  // 업로드 확인 — 필수 파일은 반드시 있어야 하고, 부가 파일(요약 PDF·MIDI·검산 MP3)은 없으면 목록에서 뺀다
+  const optional: string[] = ["chord_sheet_pdf", "midi", "verify_mp3"];
   const checks = await Promise.all(keys.map(async (k) => ({ k, h: await objectExists(fileKey(jobId, k, rev)) })));
-  const missing = checks.filter((c) => !c.h.exists || !c.h.size).map((c) => c.k);
-  if (missing.length) return { ok: false, files: [], error: "missing_upload" };
-  return { ok: true, seconds: d.seconds, files: uploaded.length ? uploaded : keys };
+  const missingReq = checks.filter((c) => !(c.h.exists && c.h.size) && !optional.includes(c.k)).map((c) => c.k);
+  if (missingReq.length) return { ok: false, files: [], error: "missing_upload" };
+  const present = checks.filter((c) => c.h.exists && c.h.size).map((c) => c.k);
+  return { ok: true, seconds: d.seconds, files: present.length ? present : keys };
 }
