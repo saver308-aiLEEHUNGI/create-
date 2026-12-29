@@ -126,7 +126,7 @@ def prepare_vocal_16k(path, log=print):
 
 # ------------------------------------------------- 2) SenseVoice CTC (받아쓰기·정렬) ----
 class SenseVoice:
-    def __init__(self):
+    def __init__(self, lang="ko"):
         import kaldi_native_fbank as knf  # noqa: F401  (없으면 LyricError)
         model = os.path.join(MODEL_DIR, "sensevoice", "model.int8.onnx")
         tok_path = os.path.join(MODEL_DIR, "sensevoice", "tokens.txt")
@@ -136,7 +136,8 @@ class SenseVoice:
         md = self.s.get_modelmeta().custom_metadata_map
         self.nm = np.array([float(q) for q in md["neg_mean"].split(",")], "f4")
         self.iv = np.array([float(q) for q in md["inv_stddev"].split(",")], "f4")
-        self.lang = int(md["lang_ko"])
+        # lang: ko(기본·기존 동작과 동일) | en | ja | zh | yue | auto — 모델 메타데이터의 lang_<x> 값을 쓴다
+        self.lang = int(md.get("lang_" + str(lang or "ko"), md["lang_ko"]))
         self.itn = int(md["without_itn"])
         rows = [l.rsplit(" ", 1) for l in open(tok_path, encoding="utf8").read().split("\n") if l]
         self.tok = {a: int(b) for a, b in rows}
@@ -401,11 +402,11 @@ def group_events_to_lines(events, duration, max_chars=26, pause_sec=1.15):
     return out[:120]
 
 
-def transcribe_lines(audio_path, duration, log=print):
+def transcribe_lines(audio_path, duration, log=print, lang="ko"):
     """음원만 있을 때: 보컬 분리 → SenseVoice → 줄·시각 자동 생성. 실패 시 LyricError."""
     vocal16, src = prepare_vocal_16k(audio_path, log=log)
     log(f"가사 자동 받아쓰기 중 (보컬 {'분리' if src == 'separated' else '원곡'})")
-    sv = SenseVoice()
+    sv = SenseVoice(lang=lang)
     ids, ps = sv.top_tokens(vocal16)
     events = events_from_tokens(ids, ps, sv.inv)
     lines = group_events_to_lines(events, duration)
@@ -414,7 +415,7 @@ def transcribe_lines(audio_path, duration, log=print):
     return lines
 
 
-def align_lines(audio_path, texts, duration, log=print):
+def align_lines(audio_path, texts, duration, log=print, lang="ko"):
     """가사 텍스트만 있을 때: 보컬 분리 → SenseVoice 강제 정렬 → 줄마다 시작 시각 목록."""
     texts = [_clean_line_text(t) for t in texts]
     units, line_of_unit = [], []
@@ -428,7 +429,7 @@ def align_lines(audio_path, texts, duration, log=print):
         raise LyricError("bad_lyrics", "정렬할 가사 글자가 없습니다.")
     vocal16, src = prepare_vocal_16k(audio_path, log=log)
     log(f"가사 시간 자동 정렬 중 (보컬 {'분리' if src == 'separated' else '원곡'}, {len(units)}음절)")
-    sv = SenseVoice()
+    sv = SenseVoice(lang=lang)
     on, hit = sv.align_units(vocal16, units)
     # 줄마다: 첫 음절이 놓인 프레임 → 시작 시각
     starts = [None] * len(texts)

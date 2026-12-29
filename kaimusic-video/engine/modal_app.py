@@ -10,6 +10,8 @@
   · probe         — 경로 ③ 완성본 영상의 메타·해상도·길이·오디오를 가볍게 검증(CPU 1·1GiB, 동기, 가벼운 이미지). 렌더비 0원.
   · ytsubmit      — 유튜브 업로드 작업 접수(서명). upload_youtube 를 spawn.
   · upload_youtube— R2 MP4 → YouTube videos.insert(resumable). 끝나면 callback_url 로 서명해 알린다.
+  · lyricsync     — 숏폼 MV 메이커용 가사·싱크 자동 추출 공개 API(FastAPI ASGI, CORS 제한·15MB·IP 레이트 리밋).
+                    lyric_align(보컬 분리 UVR + SenseVoice)으로 가사 줄·타임코드(LRC/JSON)를 돌려준다.
 """
 import hashlib, hmac, json, os, tempfile, time, urllib.parse, urllib.request
 from pathlib import Path
@@ -80,6 +82,10 @@ render_image = (
     .add_local_file(HERE / "lyric_align.py", "/root/lyric_align.py")
 )
 app = modal.App("kaimusic-video", image=image)
+# 숏폼 MV 메이커 가사·싱크 API 전용 이미지 — render_image 위에 lyric_sync_api.py 한 겹만 얹는다(기존 캐시 그대로)
+sync_image = render_image.add_local_file(HERE / "lyric_sync_api.py", "/root/lyric_sync_api.py")
+# 가사·싱크 API 레이트 리밋 저장소(IP당 시간 10·하루 30, 전체 하루 300)
+LIMITS = modal.Dict.from_name("kaimusic-video-lyricsync-limits", create_if_missing=True)
 try:
     from fastapi import Request                  # 서버 안에서만 필요. PC에는 없어도 배포된다
 except ImportError:
@@ -218,3 +224,13 @@ async def ytsubmit(request: "Request"):
         return JSONResponse({"ok": False}, status_code=401)
     await upload_youtube.spawn.aio(json.loads(body))
     return {"ok": True}
+
+
+@app.function(image=sync_image, cpu=4, memory=8192, timeout=600, max_containers=4)
+@modal.asgi_app(label="lyricsync")
+def lyricsync():
+    """숏폼 MV 메이커용 — 음원 → 가사 줄·타임코드(LRC·JSON) 공개 API.
+    URL: https://saver308-aileehungi--lyricsync.us-east.modal.run
+    (CORS·15MB·레이트 리밋·오디오 시그니처 검사는 lyric_sync_api.py 안에서 한다)"""
+    from lyric_sync_api import build_app
+    return build_app(LIMITS)
