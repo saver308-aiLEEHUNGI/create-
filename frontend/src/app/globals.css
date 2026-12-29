@@ -427,6 +427,52 @@ input[type="checkbox"] {
   flex-shrink: 0;
 }
 
+/* ---------- 상단 헤더 한 줄 고정 (360px 안드로이드 실폰 포함 모든 폭) ----------
+   .btn / .btn-sub 는 이 파일의 뒤쪽에 정의되어 Tailwind 유틸(text-*, px-*, py-*)보다
+   나중에 적용된다. 그래서 헤더 컨트롤의 글자 크기·패딩·줄바꿈은 여기서 직접 고정한다.
+   로고·요금제·로그인/계정 버튼은 절대 두 줄로 꺾이지 않고 가로 넘침도 없다. */
+.hdr-bar {
+  gap: 12px;
+  padding: 10px 16px;
+}
+.hdr-logo {
+  gap: 10px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.hdr-logo-text {
+  font-size: 1.06rem;
+  letter-spacing: -0.025em;
+  white-space: nowrap;
+}
+.hdr-ctrl {
+  flex-shrink: 0;
+  white-space: nowrap;
+  min-height: 40px;
+  line-height: 1.15;
+}
+@media (max-width: 480px) {
+  .hdr-bar {
+    gap: 8px;
+    padding: 8px 12px;
+  }
+  .hdr-logo {
+    gap: 8px;
+  }
+  .hdr-logo-text {
+    font-size: 0.98rem;
+  }
+  .btn-sub.hdr-ctrl {
+    gap: 4px;
+    padding: 8px 10px;
+    font-size: 0.74rem;
+  }
+  .btn.hdr-ctrl {
+    padding: 9px 13px;
+    font-size: 0.8rem;
+  }
+}
+
 .nav-item {
   display: flex;
   align-items: center;

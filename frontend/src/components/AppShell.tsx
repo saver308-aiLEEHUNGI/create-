@@ -133,11 +133,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="app-bg min-h-dvh">
       <header ref={headerRef} className="glass sticky top-0 z-30 border-b border-line">
-        <div className="mx-auto flex max-w-shell items-center justify-between gap-3 px-4 py-2.5">
-          <Link href="/" className="flex shrink-0 items-center gap-2.5">
+        {/* 모바일 360px 에서도 로고·요금제·로그인이 절대 두 줄로 꺾이지 않는다 —
+            크기·패딩·nowrap 규칙은 globals.css 의 .hdr-bar / .hdr-logo / .hdr-ctrl 담당 */}
+        <div className="hdr-bar mx-auto flex max-w-shell items-center justify-between">
+          <Link href="/" className="hdr-logo flex shrink-0 items-center" data-hdr-logo>
             <LogoMark />
             <span className="flex flex-col leading-none whitespace-nowrap">
-              <span className="whitespace-nowrap text-[1.06rem] font-black tracking-tight">K-AI MUSIC</span>
+              <span className="hdr-logo-text whitespace-nowrap font-black">K-AI MUSIC</span>
               <span className="mt-0.5 hidden text-[0.58rem] font-extrabold tracking-[0.2em] text-muted sm:block">
                 KOREA AI MUSIC
               </span>
@@ -150,21 +152,19 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <Link
               href={PRICING_NAV.href}
-              className={`btn-sub inline-flex items-center gap-1 whitespace-nowrap px-2.5 py-1.5 text-[0.72rem] sm:px-3 sm:text-[0.74rem] ${isActive(pathname, PRICING_NAV.href) ? "border-primary text-primary" : ""}`}
+              className={`btn-sub hdr-ctrl ${isActive(pathname, PRICING_NAV.href) ? "border-primary text-primary" : ""}`}
               data-nav-pricing
+              data-hdr-ctrl="pricing"
             >
               💳 요금제
             </Link>
             {/* 모바일에서는 서브바의 💬 문의 · 의견 알약으로 대신한다 (btn-sub 의 display 가 hidden 유틸을 덮지 않게 바깥 span 으로 숨김) */}
             <span className="hidden sm:inline-flex">
-              <Link
-                href="/cs"
-                className={`btn-sub whitespace-nowrap px-3 py-1.5 text-[0.74rem] ${isActive(pathname, "/cs") ? "border-primary text-primary" : ""}`}
-              >
+              <Link href="/cs" className={`btn-sub hdr-ctrl ${isActive(pathname, "/cs") ? "border-primary text-primary" : ""}`} data-hdr-ctrl="cs">
                 💬 문의 · 의견
               </Link>
             </span>
-            {demo ? <span className="tag tag-sel">체험 모드</span> : null}
+            {demo ? <span className="tag tag-sel hdr-ctrl hidden sm:inline-flex">체험 모드</span> : null}
             {user ? (
               <>
                 <span className="hidden rounded-full border border-line bg-surface2 px-2.5 py-1 font-mono text-[0.74rem] font-bold sm:inline">
@@ -173,20 +173,25 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span className="hidden text-[0.74rem] font-semibold text-muted md:inline">
                   {user.name} · {plan?.label}
                 </span>
-                <button type="button" className="btn-sub whitespace-nowrap px-3 py-1.5 text-[0.74rem]" onClick={() => void signOut()}>
+                <button
+                  type="button"
+                  className="btn-sub hdr-ctrl"
+                  data-hdr-ctrl="logout"
+                  onClick={() => void signOut()}
+                >
                   로그아웃
                 </button>
               </>
             ) : loading ? (
-              <span
-                className="btn-sub whitespace-nowrap px-3 py-1.5 text-[0.74rem] opacity-70"
-                aria-live="polite"
-                data-session-loading
-              >
-                세션 확인 중…
+              <span className="btn-sub hdr-ctrl opacity-70" aria-live="polite" data-session-loading data-hdr-ctrl="loading">
+                <span className="spin-dot" aria-hidden="true" />
+                <span className="hidden sm:inline" aria-hidden="true">
+                  세션 확인 중…
+                </span>
+                <span className="sr-only">세션 확인 중…</span>
               </span>
             ) : (
-              <button type="button" className="btn whitespace-nowrap px-4 py-2 text-[0.8rem]" onClick={openLogin}>
+              <button type="button" className="btn hdr-ctrl" data-hdr-ctrl="login" onClick={openLogin}>
                 로그인
               </button>
             )}
