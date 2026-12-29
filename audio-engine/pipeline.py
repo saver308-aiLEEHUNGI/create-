@@ -39,6 +39,12 @@ from dsp import (
     stereo_width,
     true_peak_db,
 )
+from enhancements import (
+    apply_adaptive_cleanup,
+    apply_dynamic_breathing,
+    resolve_adaptive_cleanup,
+    resolve_dynamic_breathing,
+)
 from instruments import estimate_bpm, estimate_root, render_instruments
 from separator import center_cancel, separate_six_stems
 
@@ -100,36 +106,74 @@ def _pan_gains(pan: float) -> tuple[float, float]:
     return float(np.cos(angle)), float(np.sin(angle))
 
 
-def _mix_stems(stems: dict[str, np.ndarray], params: list[dict]) -> tuple[np.ndarray, list[str], list[dict]]:
+# #5 숨은 버그 수리 — 스템 이름 별칭(alias).
+# Demucs 6스템 분리는 htdemucs 의 `other` 를 우리 이름 `chorus` 로 매핑한다(separator.py).
+# 그런데 기본 프리셋/화면 설정은 4스템 시절 이름 `other`(반주)를 보내서 stems.get("other") 가
+# 조용히 None 이 되고 -0.6 dB 반주 감쇄가 전혀 적용되지 않았다. 아래 별칭으로 어느 쪽 이름이
+# 와도 실제 스템에 연결하고, 연결된 실제 스템 이름을 리포트에 남긴다.
+STEM_ALIASES: dict[str, str] = {
+    "other": "chorus",
+    "accompaniment": "chorus",
+    "inst": "chorus",
+    "instrumental": "chorus",
+    "backing": "chorus",
+    "harmony": "chorus",
+    "piano": "keys",
+    "synth": "keys",
+    "vocal": "vocals",
+    "drum": "drums",
+}
+
+
+def _resolve_stem_name(stems: dict[str, np.ndarray], name: str) -> str | None:
+    """요청 스템 이름 → stems dict 에 실제로 있는 이름(직접 이름 → 별칭 순)."""
+    if name in stems:
+        return name
+    alias = STEM_ALIASES.get(name)
+    if alias and alias in stems:
+        return alias
+    # 반대 방향 — 요청이 'chorus'/'keys' 인데 옛 스템 dict 가 'other'/'piano' 를 줄 때
+    for req, canonical in STEM_ALIASES.items():
+        if canonical == name and req in stems:
+            return req
+    return None
+
+
+def _mix_stems(
+    stems: dict[str, np.ndarray], params: list[dict]
+) -> tuple[np.ndarray, list[str], list[dict], list[str]]:
     n = max((s.shape[-1] for s in stems.values()), default=0)
     out = np.zeros((2, n), dtype=np.float32)
     muted: list[str] = []
     applied: list[dict] = []
+    unmatched: list[str] = []
     seen: set[str] = set()
     for p in params:
         name = str(p.get("name"))
-        stem = stems.get(name)
-        if stem is None:
+        resolved = _resolve_stem_name(stems, name)
+        if resolved is None:
+            unmatched.append(name)
             continue
-        seen.add(name)
+        seen.add(resolved)
         gain_db = float(p.get("gain_db", 0.0))
         if p.get("muted"):
             muted.append(name)
+            applied.append({"name": name, "resolved": resolved, "gain_db": 0.0, "pan": p.get("pan", 0.0), "muted": True})
             continue
         gl, gr = _pan_gains(float(p.get("pan", 0.0)))
         g = float(10 ** (gain_db / 20))
-        layer = _fit(stem, n)
+        layer = _fit(stems[resolved], n)
         out[0] += layer[0] * g * gl
         out[1] += layer[1] * g * gr
-        applied.append({"name": name, "gain_db": gain_db, "pan": p.get("pan", 0.0)})
-    # 4스템 UI 등에서 빠진 스템(guitar, piano 등)은 버리지 않고 원음 비율(0dB)로 유지
+        applied.append({"name": name, "resolved": resolved, "gain_db": gain_db, "pan": p.get("pan", 0.0)})
+    # 4스템 UI 등에서 빠진 스템(guitar, keys 등)은 버리지 않고 원음 비율(0dB)로 유지
     for name, stem in stems.items():
         if name in seen:
             continue
         layer = _fit(stem, n)
         out[0] += layer[0]
         out[1] += layer[1]
-    return out, muted, applied
+    return out, muted, applied, unmatched
 
 
 def _simple_chain(x: np.ndarray, sr: int, params: dict, report: dict) -> np.ndarray:
@@ -234,7 +278,7 @@ def _master_chain(x: np.ndarray, sr: int, params: dict, report: dict) -> np.ndar
         stems, separation = separate_six_stems(x, sr, prefer=prefer)
         report["applied"]["separation"] = separation
 
-        mix, muted, applied = _mix_stems(stems, stem_params)
+        mix, muted, applied, unmatched = _mix_stems(stems, stem_params)
         if applied or muted:
             # 스템 합이 0이 되지 않도록(전부 제거) 원본으로 대체
             if float(np.max(np.abs(mix))) < 1e-6:
@@ -243,6 +287,16 @@ def _master_chain(x: np.ndarray, sr: int, params: dict, report: dict) -> np.ndar
             x = mix
         report["applied"]["stems"] = applied
         report["applied"]["muted_stems"] = muted
+        report["applied"]["unmatched_stems"] = unmatched
+        # #5: 반주(other → chorus 별칭 포함)에 실제로 적용된 게인을 리포트에 남긴다
+        other_gain = 0.0
+        for item in applied:
+            if item.get("resolved") in ("chorus", "other") or item.get("name") in ("other", "chorus", "accompaniment", "inst", "instrumental", "backing"):
+                other_gain = float(item.get("gain_db", 0.0))
+                break
+        report["applied"]["other_gain_db"] = round(other_gain, 2)
+    else:
+        report["applied"]["other_gain_db"] = 0.0
 
     instruments = params.get("add_instruments") or []
     if instruments:
@@ -307,7 +361,7 @@ def render(
     report: dict[str, Any] = {
         "mode": mode,
         "applied": {},
-        "engine": "kaim-audio-engine 0.2.0",
+        "engine": "kaim-audio-engine 0.3.0",
     }
 
     step(10)
@@ -367,6 +421,26 @@ def render(
         report["applied"]["phase_mode"] = "analog (soft saturation)"
     else:
         report["applied"]["phase_mode"] = "linear (zero-phase EQ)"
+
+    # ---- 품질 업그레이드 (기본 ON · 파라미터로 끌 수 있음) --------------------
+    # #1 구간별 호흡 다이내믹 마스터링 → #4 Suno 하쉬니스·먹먹함 적응형 다듬기
+    # 둘 다 끄면 입력 배열을 한 샘플도 바꾸지 않는다(기존 동작과 100 % 동일).
+    db_enabled, db_amount, db_hints = resolve_dynamic_breathing(params)
+    x, breathing_report = apply_dynamic_breathing(x, sr, enabled=db_enabled, amount=db_amount, hints=db_hints)
+    cleanup_enabled, cleanup_max_db = resolve_adaptive_cleanup(params)
+    x, cleanup_report = apply_adaptive_cleanup(x, sr, enabled=cleanup_enabled, max_db=cleanup_max_db)
+    report["applied"]["dynamic_breathing"] = breathing_report
+    report["applied"]["deharsh_db"] = cleanup_report["deharsh_db"]
+    report["applied"]["mud_cut_db"] = cleanup_report["mud_cut_db"]
+    report["applied"]["adaptive_cleanup"] = cleanup_report
+    report["applied"].setdefault("other_gain_db", 0.0)
+    # 과장 없이 투명하게 — 실제 적용된 값만 최상위 upgrades 에도 그대로 요약
+    report["upgrades"] = {
+        "dynamic_breathing": breathing_report,
+        "deharsh_db": cleanup_report["deharsh_db"],
+        "mud_cut_db": cleanup_report["mud_cut_db"],
+        "other_gain_db": report["applied"]["other_gain_db"],
+    }
 
     if sr != target_sr:
         x = resample_audio(x, sr, target_sr)

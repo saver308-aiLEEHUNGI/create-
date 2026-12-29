@@ -46,7 +46,7 @@ from analysis import analyze_file
 from dsp import available_pitch_engine
 from pipeline import render, verify_output
 
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 ENGINE_API_KEY = os.environ.get("ENGINE_API_KEY", "").strip()
 CALLBACK_SECRET = os.environ.get("WORKER_CALLBACK_SECRET", "").strip()
 MAX_INPUT_BYTES = int(os.environ.get("MAX_INPUT_BYTES", str(400 * 1024 * 1024)))
@@ -128,6 +128,12 @@ class RenderParams(BaseModel):
     # 레퍼런스 곡 자동 매칭 (선택)
     reference_url: str | None = None  # 기준곡 WAV/FLAC presigned R2 GET URL
     match_strength: float = Field(default=0.0, ge=0.0, le=1.0)  # 0 = 끔, 1 = 기준곡에 최대한 맞춤
+    # #1 구간별 호흡 다이내믹 마스터링 — 기본 ON. bool 또는 {"enabled": bool, "amount": 0~1, "sections": [...]}
+    dynamic_breathing: Any = True
+    # #4 Suno 메탈릭 하쉬니스 · 먹먹함 적응형 다듬기 — 기본 ON. bool 또는 {"enabled": bool, "max_db": 0~2.5}
+    adaptive_cleanup: Any = True
+    # 선택적 섹션 힌트 — "[Verse] … [Chorus] …" 문자열 또는 [{"label":"chorus","start":초,"end":초}]
+    section_hints: Any = None
 
 
 class OutputSpec(BaseModel):
@@ -362,6 +368,7 @@ def health() -> dict[str, Any]:
         "pitch_engine": available_pitch_engine(),
         "reference_match": "kaim-refmatch-32band-v1",
         "limiter": "lookahead-truepeak-v2",
+        "upgrades": "dynamic-breathing-v1,adaptive-cleanup-v1,stem-alias-v1",
         "run_sync": RUN_SYNC,
         "callback_signing": bool(CALLBACK_SECRET),
     }

@@ -7,6 +7,7 @@ import { Alert, Card, Meter, SectionTitle, SliderRow, Tag } from "@/components/u
 import { FilePick, MasterPanel, QuickPanel, type QuickMutes } from "./ProPanels";
 import { DropZone, ProcessingSteps, StepBar, StepHead, type StudioStep } from "./StudioParts";
 import { SampleDemos } from "./SampleDemos";
+import { AbEnvPlayer } from "./AbEnvPlayer";
 import { SunoPromptHelper } from "./SunoPromptHelper";
 import { apiFetch, ApiClientError, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { collectSoundDirecting } from "@/lib/sound-directing";
@@ -112,11 +113,6 @@ export function StudioView() {
   const [fileError, setFileError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
-
-  const [abMode, setAbMode] = useState<"before" | "after">("after");
-  const [matchVol, setMatchVol] = useState(true);
-  const abAudioRef = useRef<HTMLAudioElement | null>(null);
-  const pendingSeek = useRef<{ time: number; play: boolean } | null>(null);
 
   const step1Ref = useRef<HTMLDivElement>(null);
   const step2Ref = useRef<HTMLDivElement>(null);
@@ -239,7 +235,6 @@ export function StudioView() {
     setNotice(null);
     setError(null);
     setFileError(null);
-    setAbMode("after");
   }
 
   async function uploadFile(raw: File): Promise<UploadResult> {
@@ -394,7 +389,6 @@ export function StudioView() {
         { method: "POST", body: JSON.stringify(payload) },
       );
 
-      setAbMode("after");
       setJob({
         id: res.jobId,
         songId: null,
@@ -441,6 +435,21 @@ export function StudioView() {
         applied?: {
           pitch_engine?: "rubberband" | "fallback" | "none";
           reference_match?: { enabled?: boolean; tonal_distance_before_db?: number; tonal_distance_after_db?: number };
+          dynamic_breathing?: {
+            enabled?: boolean;
+            applied?: boolean;
+            mode?: string;
+            chorus_boost_db?: number;
+            verse_gain_db?: number;
+            pre_dip_db?: number;
+            pre_dip_sec?: number;
+            chorus_width_pct?: number;
+            chorus_sections?: number;
+            verse_sections?: number;
+          };
+          deharsh_db?: number;
+          mud_cut_db?: number;
+          other_gain_db?: number;
         };
         demo?: boolean;
       }
@@ -448,31 +457,9 @@ export function StudioView() {
 
   const inLufs = report?.input?.lufs;
   const outLufs = report?.output?.lufs;
-  const canMatchVol = typeof inLufs === "number" && typeof outLufs === "number" && Math.abs(outLufs - inLufs) > 0.05;
-
-  /* 음량 맞춤 A/B — 더 큰 쪽을 낮춰 같은 음량으로 비교 */
-  function matchGain(kind: "before" | "after"): number {
-    if (!matchVol || !canMatchVol) return 1;
-    const d = (outLufs as number) - (inLufs as number);
-    const g = Math.pow(10, -Math.abs(d) / 20);
-    if (d > 0) return kind === "after" ? g : 1;
-    return kind === "before" ? g : 1;
-  }
-
-  useEffect(() => {
-    const a = abAudioRef.current;
-    if (a) a.volume = matchGain(abMode);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [abMode, matchVol, inLufs, outLufs, job?.id]);
-
-  function switchAb(next: "before" | "after") {
-    if (next === abMode) return;
-    const a = abAudioRef.current;
-    if (a) pendingSeek.current = { time: a.currentTime, play: !a.paused };
-    setAbMode(next);
-  }
-
   const beforeLabel = mode === "quick_pro" ? "원본(보컬 스템)" : "원본(전)";
+  const appliedUpgrades = report?.applied;
+  const breathing = appliedUpgrades?.dynamic_breathing;
   const modeNote =
     tab === "simple"
       ? "곡 하나만 올리고 장르·프리셋만 고르면 AI가 알아서 다듬어요."
@@ -1007,52 +994,15 @@ export function StudioView() {
                 </p>
               </div>
 
-              {/* A/B 플레이어 */}
+              {/* A/B 플레이어 — Web Audio GainNode 음량 맞춤 + BiquadFilter 4대 환경 청음 */}
               {job.resultUrl ? (
-                <div className="mt-3 rounded-2xl border border-line bg-surface2 p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="ab-switch" role="group" aria-label="원본과 마스터 전환">
-                      <button type="button" className={`ab-btn ${abMode === "before" ? "on" : ""}`} onClick={() => switchAb("before")}>
-                        A · {beforeLabel}
-                      </button>
-                      <button
-                        type="button"
-                        className={`ab-btn after ${abMode === "after" ? "on" : ""}`}
-                        onClick={() => switchAb("after")}
-                      >
-                        B · ✨ 마스터
-                      </button>
-                    </div>
-                    {canMatchVol ? (
-                      <label className="flex items-center gap-1.5 text-[0.74rem] font-bold">
-                        <input type="checkbox" checked={matchVol} onChange={(e) => setMatchVol(e.target.checked)} />
-                        🔊 음량 같게 맞춰 듣기
-                      </label>
-                    ) : null}
-                  </div>
-                  <audio
-                    ref={abAudioRef}
-                    controls
-                    src={(abMode === "before" ? beforeUrl : job.resultUrl) ?? undefined}
-                    className="mt-2 w-full"
-                    onLoadedMetadata={(e) => {
-                      const p = pendingSeek.current;
-                      if (!p) return;
-                      pendingSeek.current = null;
-                      try {
-                        e.currentTarget.currentTime = Math.min(p.time, e.currentTarget.duration || p.time);
-                      } catch {
-                        /* 메타데이터 없음 */
-                      }
-                      if (p.play) void e.currentTarget.play().catch(() => {});
-                    }}
-                  />
-                  <p className="mt-1.5 text-[0.7rem] leading-relaxed text-muted">
-                    {canMatchVol && matchVol
-                      ? "음량 차이를 자동으로 맞춘 공정 비교예요. 음색·질감·선명함 차이만 들려요."
-                      : "원본과 마스터의 실제 음량 그대로 들려줍니다. ‘음량 같게 맞춰 듣기’를 켜면 공정하게 비교할 수 있어요."}
-                  </p>
-                </div>
+                <AbEnvPlayer
+                  beforeUrl={beforeUrl}
+                  afterUrl={job.resultUrl}
+                  beforeLabel={beforeLabel}
+                  inputLufs={typeof inLufs === "number" ? inLufs : null}
+                  outputLufs={typeof outLufs === "number" ? outLufs : null}
+                />
               ) : (
                 <div className="mt-3 rounded-2xl border border-line bg-surface2 p-3">
                   {beforeUrl ? <audio controls src={beforeUrl} className="w-full" /> : null}
@@ -1112,6 +1062,16 @@ export function StudioView() {
                   {report?.applied?.pitch_engine && report.applied.pitch_engine !== "none" ? (
                     <p className="text-[0.72rem] text-muted">
                       🎵 키 조절 엔진: {report.applied.pitch_engine === "rubberband" ? "Rubberband (포먼트 보존)" : "폴백 엔진"}
+                    </p>
+                  ) : null}
+                  {appliedUpgrades ? (
+                    <p className="text-[0.72rem] leading-relaxed text-muted" data-testid="upgrades-report">
+                      🫁 구간별 호흡:{" "}
+                      {breathing?.applied
+                        ? `절 ${breathing.verse_gain_db ?? 0} dB · 후렴 +${breathing.chorus_boost_db ?? 0} dB · 직전 딥 ${breathing.pre_dip_db ?? 0} dB(${breathing.pre_dip_sec ?? 0}초) · 폭 ${breathing.chorus_width_pct ?? 100}% (후렴 ${breathing.chorus_sections ?? 0}곳)`
+                        : "적용 없음(에너지 대비 없음 또는 끔)"}{" "}
+                      · 🎯 하쉬니스 {appliedUpgrades.deharsh_db ?? 0} dB · 먹먹함 {appliedUpgrades.mud_cut_db ?? 0} dB
+                      {typeof appliedUpgrades.other_gain_db === "number" ? ` · 반주 ${appliedUpgrades.other_gain_db} dB` : ""}
                     </p>
                   ) : null}
                   <p className="text-[0.72rem] text-muted">

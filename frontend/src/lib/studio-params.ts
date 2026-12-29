@@ -225,6 +225,10 @@ export const studioRequestSchema = z
       })
       .optional(),
     addInstruments: z.array(z.enum(["drum", "bass", "strings", "piano", "brass", "perc"])).max(6).default([]),
+    /** #1 구간별 호흡 다이내믹 마스터링 (엔진 기본 ON) */
+    dynamicBreathing: z.boolean().default(true),
+    /** #4 Suno 메탈릭 하쉬니스·먹먹함 적응형 다듬기 (엔진 기본 ON) */
+    adaptiveCleanup: z.boolean().default(true),
     output: z
       .object({
         bitDepth: z.union([z.literal(24), z.literal(32)]).default(24),
@@ -279,6 +283,8 @@ export function defaultStudioRequest(mode: StudioMode): StudioRequest {
     stems: DEFAULT_STEMS.map((s) => ({ ...s })),
     quickPro: { ...DEFAULT_QUICK_PRO },
     addInstruments: [],
+    dynamicBreathing: true,
+    adaptiveCleanup: true,
     output: { bitDepth: 24, sampleRate: 48000, phaseMode: "linear" },
   };
 }

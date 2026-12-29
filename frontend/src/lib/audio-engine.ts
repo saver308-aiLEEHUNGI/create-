@@ -34,6 +34,9 @@ export interface RenderParams {
     gate: string;
   } | null;
   addInstruments: string[];
+  /** 품질 업그레이드 — 엔진 기본 ON, 끌 수 있음 */
+  dynamicBreathing: boolean;
+  adaptiveCleanup: boolean;
   phaseMode: "linear" | "analog";
   /** 레퍼런스 기준곡 R2 presigned GET URL (선택) */
   referenceUrl: string | null;
@@ -85,6 +88,8 @@ function toWorkerBody(payload: RenderPayload) {
           }
         : null,
       add_instruments: payload.params.addInstruments,
+      dynamic_breathing: payload.params.dynamicBreathing,
+      adaptive_cleanup: payload.params.adaptiveCleanup,
       phase_mode: payload.params.phaseMode,
       reference_url: payload.params.referenceUrl,
       match_strength: payload.params.matchStrength,

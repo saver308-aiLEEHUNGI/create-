@@ -172,6 +172,8 @@ export async function POST(req: Request) {
       stems: request.stems ?? [],
       quickPro: request.quickPro ?? null,
       addInstruments: request.addInstruments,
+      dynamicBreathing: request.dynamicBreathing,
+      adaptiveCleanup: request.adaptiveCleanup,
       phaseMode: request.output.phaseMode,
       referenceUrl,
       matchStrength,
