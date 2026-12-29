@@ -498,15 +498,17 @@ def find_notes(v16, G, al, words, f0, g, timed=None):
                 inside += int(vv.sum())
                 if vv.any(): devs.append(np.abs(m[vv] - p))
         mean_dev = float(np.concatenate(devs).mean()) if devs else 9.0
-        pitch_f = float(np.clip(1.0 - max(0.0, mean_dev - 0.35) / 1.2, 0.0, 1.0))
-        align_f = float(np.clip(0.55 + 0.45 * min(1.0, hit_arr[i] / (med_hit * 0.75 + 1e-9)), 0.0, 1.0))
+        step = u * coarse                              # 박자 눈금 한 칸(16분음표 또는 8분음표)의 길이(초)
+        pitch_f = float(np.clip(1.0 - max(0.0, mean_dev - 0.6) / 1.3, 0.0, 1.0))
+        align_f = float(np.clip(0.8 + 0.2 * min(1.0, hit_arr[i] / (med_hit * 0.7 + 1e-9)), 0.0, 1.0))
         voiced_ratio = inside / max(1, total)
-        rhythm_f = float(np.clip(1.0 - max(0.0, onset_dev - 0.25 * u) / (0.75 * u), 0.0, 1.0)) * (0.6 + 0.4 * min(1.0, voiced_ratio / 0.5))
+        onset_term = float(np.clip(1.0 - max(0.0, onset_dev - 0.3 * step) / (0.9 * step), 0.0, 1.0))
+        rhythm_f = onset_term * (1.0 if voiced_ratio >= 0.15 else 0.7 + 2.0 * voiced_ratio)
         conf = float(np.clip(pitch_f * align_f * rhythm_f, 0.0, 1.0))
-        if mean_dev > 1.0: issue = "pitch"
-        elif rhythm_f < 0.6: issue = "rhythm"
-        elif med_hit > 0.02 and hit_arr[i] < max(0.02, 0.22 * med_hit): issue = "lyric"
-        elif conf < 0.55: issue = "pitch" if mean_dev > 0.7 else "rhythm"
+        if mean_dev > 1.2: issue = "pitch"
+        elif onset_dev > 0.7 * step or voiced_ratio < 0.1: issue = "rhythm"
+        elif med_hit > 0.02 and hit_arr[i] < 0.015: issue = "lyric"
+        elif conf < 0.55: issue = "pitch" if mean_dev > 0.9 else "rhythm"
         else: issue = "ok"
         o["conf"] = round(conf, 3); o["issue"] = issue
     g.notes = out
