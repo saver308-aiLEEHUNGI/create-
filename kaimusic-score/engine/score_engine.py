@@ -374,6 +374,9 @@ def find_notes(v16, G, al, words, f0, g, timed=None):
     #   simple   쉬운 악보형   — 항상 8분음표 칸, 장식음·비브라토 흔들림 병합
     coarse = 1 if style == "faithful" else 2 if style == "simple" else (2 if fast else 1)
     voiced = (f0.confidence > (.5 if fast else .75)) & (f0.loudness_db > np.percentile(f0.loudness_db, 90) - 27)
+    # 느슨한(weak) 프레임 — 숨섞여/조용히 불러 confidence 가 낮은 음절도 직전 음을 복사하지 않고
+    # 실제로 들린 음높이를 재도록, voiced 가 비는 칸에서만 2차로 쓰는 프레임 집합.
+    weak = (f0.confidence > .05) & (f0.loudness_db > np.percentile(f0.loudness_db, 90) - 40)
     syl = [dict(c=c, ws=i == 0, we=i == len(w) - 1) for w in words for i, c in enumerate(w)]
     on, hit = al.align(G, [s["c"] for s in syl]); known = [i for i, o in enumerate(on) if o is not None]
     if len(known) < 4: raise ScoreError("bad_lyrics", "가사와 노래가 맞지 않습니다. 가사를 확인해 주세요.")
@@ -417,9 +420,13 @@ def find_notes(v16, G, al, words, f0, g, timed=None):
     t = (g.tonic + 3) % 12 if g.minor else g.tonic; sc = {(t + k) % 12 for k in (0, 2, 4, 5, 7, 9, 11)} | ({(t + 8) % 12} if g.minor else set())
     pen = (3.2 if fast else 3.6) * (.24 if style == "faithful" else .75 if style == "simple" else .45)
     def seg(s0, s1):
-        F = [m[voiced & (T >= g.t0 + s * u + (.03 if s == s0 else 0)) & (T < g.t0 + (s + 1) * u)] for s in range(s0, s1)]
+        win = lambda s: (T >= g.t0 + s * u + (.03 if s == s0 else 0)) & (T < g.t0 + (s + 1) * u)
+        F = [m[win(s) & voiced] for s in range(s0, s1)]
         A = np.concatenate(F)
-        if not len(A): return None
+        if not len(A):                              # voiced 가 하나도 없는 음절(숨섞인 약한 소리)만 느슨한 프레임으로 다시 (직전 음 복사 방지)
+            F = [m[win(s) & weak] for s in range(s0, s1)]
+            A = np.concatenate(F)
+            if not len(A): return None
         ps = range(int(np.percentile(A, 3)) - 1, int(np.percentile(A, 97)) + 3); best = {0: (0, [])}
         for e in range(1, s1 - s0 + 1):
             b = None
@@ -580,7 +587,7 @@ def arrange_satb(g, b0, b1):
 SATB_RANGE = {"S": (60, 79), "A": (55, 74), "T": (48, 67), "B": (40, 60)}   # S C4~G5, A G3~D5, T C3~G4, B E2~C4
 
 
-# ------------------------------------------------------------ 6-0. 주선율 옥타브 정규화 (낮게 잡힌 멜로디 → 높은음자리표·소프라노 음역)
+# ------------------------------------------------------------ 6-0. 주선율 옥타브 정규화 (혼성 4부 소프라노 음역 / 단선 멜로디는 원음 그대로)
 MELODY_MIN_MEDIAN = 57        # 단선 멜로디: 전체 중앙값이 A3(57) 미만이면 +1옥타브 (높은음자리표 가독성)
 SATB_S_MIN_MEDIAN = 60        # 혼성 4부 소프라노: C4(60) 미만이면 +1옥타브 (C4~G5)
 MELODY_MAX_NOTE = 79          # G5 — 옥타브를 올린 뒤 최고음이 이 높이를 넘지 않게 제한
@@ -590,10 +597,14 @@ OCTAVE_SWITCH_PENALTY = 9.0   # 구간 옥타브 전환 벌점 (동적 계획법
 
 
 def normalize_melody_octave(notes, satb=False):
-    """주선율(notes=[{'n': [(a, e, p), ...]}, ...])의 옥타브를 음역에 맞게 다듬는다. notes 의 n 을 직접 바꾼다.
-    ① 전체 중앙 음높이가 기준(satb: C4=60, 단선: A3=57)보다 낮으면 주선율 전체를 +12 반음 올린다(최고음이 G5=79를 넘지 않는 만큼만 반복).
-    ② 남성 저음 절·F0 옥타브 하향처럼 테시투라보다 한 옥타브 가까이 낮게 이어지는 저음 구간은 동적 계획법(상태 0 / +1옥타브, 전환 벌점)으로 구간째 한 옥타브 올린다.
-    ③ 밴드 아래에 남은 고립된 저음 음(앞뒤 음 중앙값에 +1옥타브 쪽이 더 가까움)도 한 옥타브 올린다.
+    """주선율(notes=[{'n': [(a, e, p), ...]}, ...])의 옥타브를 다듬는다. notes 의 n 을 직접 바꾼다.
+    · 단선 멜로디(satb=False): 원곡이 실제로 부른 음높이 그대로 적는다 — 옥타브를 옮기지 않는다.
+      (이전에는 높은음자리표 가독성을 위해 저음 주선율을 +1옥타브 올렸지만, 실제 보컬 F0 와 대조하면
+       1절 같은 저음 구간이 통째로 한 옥타브 높게 적혀 '음정이 틀림'의 최대 원인이 되었다 → 되돌림.)
+    · 혼성 4부(satb=True): 소프라노 음역(C4~G5)에 맞게
+      ① 전체 중앙 음높이가 C4(60)보다 낮으면 주선율 전체를 +12 반음 올린다(최고음이 G5(79)를 넘지 않는 만큼만 반복).
+      ② 남성 저음 절·F0 옥타브 하향처럼 테시투라보다 한 옥타브 가까이 낮게 이어지는 저음 구간은 동적 계획법(상태 0 / +1옥타브, 전환 벌점)으로 구간째 한 옥타브 올린다.
+      ③ 밴드 아래에 남은 고립된 저음 음(앞뒤 음 중앙값에 +1옥타브 쪽이 더 가까움)도 한 옥타브 올린다.
     반환: dict(octaves, section_notes, outlier_notes, before_median, after_median, lo, hi, warnings=[...])
     """
     out = dict(octaves=0, section_notes=0, outlier_notes=0, before_median=0.0, after_median=0.0, lo=None, hi=None, warnings=[])
@@ -602,14 +613,16 @@ def normalize_melody_octave(notes, satb=False):
     ps = pitches()
     if not ps: return out
     out["before_median"] = float(np.median(ps))
-    min_median = SATB_S_MIN_MEDIAN if satb else MELODY_MIN_MEDIAN
+    if not satb:                                  # 단선 멜로디는 이조하지 않는다 — 원곡이 부른 음높이 = 악보 음높이
+        out["after_median"] = out["before_median"]
+        return out
+    min_median = SATB_S_MIN_MEDIAN
     while out["octaves"] < 2 and float(np.median(ps)) < min_median:   # ① 전체 옥타브 올림
         if float(np.percentile(ps, 95)) + 12 > MELODY_MAX_NOTE: break  # 최고음이 G5를 크게 넘어갈 만큼은 올리지 않는다
         for o in notes: o["n"] = [(a, e, p + 12) for a, e, p in o["n"]]
         ps = pitches(); out["octaves"] += 1
     if out["octaves"]:
-        out["warnings"].append("낮게 잡힌 주선율을 혼성 4부 소프라노 음역에 맞게 +1옥타브 올렸습니다." if satb
-                               else "낮게 잡힌 주선율을 높은음자리표에 맞게 +1옥타브 올려 표기했습니다.")
+        out["warnings"].append("낮게 잡힌 주선율을 혼성 4부 소프라노 음역에 맞게 +1옥타브 올렸습니다.")
     # ② 저음 구간 되돌림 — 동적 계획법(상태 0: 그대로, 상태 1: +1옥타브)
     M = float(np.median(ps)); lo = M - OCTAVE_BELOW_BAND; hi = M + OCTAVE_ABOVE_BAND
     out["lo"], out["hi"] = lo, hi
@@ -903,10 +916,16 @@ def _spans(s, e, B):
 
 # ------------------------------------------------------------ 7-1. 편집용 score_json
 def _name_table(fifths):
+    """조표(fifths)에 맞는 음이름 표. 조성 안의 7음은 조표대로(예: B장조 F#·C#·D#·G#·A#),
+    조성 밖 반음(반음계 변화음)은 겹올림표(F##)·겹내림표를 피하고 가장 간단한 이름(자연음 우선)으로 적는다."""
     names = {}
-    for i in range(fifths - 3, fifths + 9):
+    for i in range(fifths - 1, fifths + 6):                     # 조성의 7음 (단일 임시표까지만)
         L = "FCGDAEB"[(i + 1) % 7]; a = (i + 1) // 7
         names[(i * 7) % 12] = L + ("#" * a if a > 0 else "-" * -a)
+    simple = (["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"] if fifths < 0
+              else ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"])
+    for pc in range(12):
+        if pc not in names: names[pc] = simple[pc]
     return names
 
 
@@ -961,9 +980,7 @@ def _events_for(notes, b0, b1, g, chords):
 
 def _part(notes, b0, b1, g, cl, name, ch=None, first=True, voice="노래"):
     from music21 import stream, note, meter, key, tempo, harmony, tie, instrument, bar
-    B = g.bar; f = g.fifths; names = {}
-    for i in range(f - 3, f + 9):
-        L = "FCGDAEB"[(i + 1) % 7]; a = (i + 1) // 7; names[(i * 7) % 12] = L + ("#" * a if a > 0 else "-" * -a)
+    B = g.bar; f = g.fifths; names = _name_table(f)
     P = stream.Part(id=name or "V"); P.partName = voice; P.partAbbreviation = name; M = [stream.Measure(number=i + 1) for i in range(b1 - b0)]
     ins = instrument.Vocalist(); ins.partName = voice; ins.partAbbreviation = name; ins.instrumentName = voice; ins.midiProgram = 52; M[0].insert(0, ins)
     M[0].append([cl, key.KeySignature(f), meter.TimeSignature(f"{g.beats}/4")])
@@ -1067,7 +1084,8 @@ def transcribe(audio, lyrics, title, out_dir, bpm=None, key=None, feel=None, sat
     c, b, chroma, first = beat_grid(inst, g, bpm, feel, meter=meter_hint); find_key(chroma, m[ok] - g.tuning, g, key); find_chords(c, b, first, g)
     find_notes(v16, G, al, words, f0, g, timed=lyrics_timed)
     if lyrics_timed and getattr(g, "timed_used", False): g.warnings.append("타임코드 가사(.lrc/.srt)의 시각을 가사 위치에 함께 반영했습니다.")
-    # 주선율 옥타브 정규화 — 낮게 잡힌 주선율(중앙값 < A3)은 높은음자리표에 맞게 +1옥타브 올려 적는다
+    # 주선율 옥타브 — 단선 멜로디(satb=False)는 원곡이 부른 음높이 그대로 둔다(이조하지 않음).
+    # 혼성 4부(S)만 아래에서 소프라노 음역(C4~G5)에 맞게 따로 정규화한다.
     mel_norm = normalize_melody_octave(g.notes, satb=False)
     g.warnings.extend(w for w in mel_norm["warnings"] if w not in g.warnings)
     S_raw = [dict(o, n=list(o["n"])) for o in g.notes] if satb else None   # 소프라노는 정규화 전 원본에서 따로 맞춘다(기준이 다르다)

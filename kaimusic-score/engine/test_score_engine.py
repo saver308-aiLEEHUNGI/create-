@@ -335,16 +335,35 @@ class MelodyOctaveTest(unittest.TestCase):
         self.assertEqual(rep["after_detail"]["cross"], 0)
         self.assertLess(rep["after_detail"]["cross"], cnt0["cross"])
 
-    def test_low_melody_single_line_lifted_with_warning(self):
-        # A2~F#3 — 단선 멜로디가 높은음자리표 아래 덧줄로 계속 내려가는 경우
+    def test_low_melody_single_line_kept_at_original_pitch(self):
+        # A2~F#3 — 단선 멜로디는 원곡이 실제로 부른 음높이 그대로 적는다(가독성 때문에 이조하지 않는다).
+        # 이전 버전은 높은음자리표 가독성을 위해 +1옥타브 올렸지만, 실제 보컬 F0 와 대조하면
+        # 1절 같은 저음 구간이 통째로 한 옥타브 높게 적혀 '음정이 틀림'의 최대 원인이 되었다.
         pitches = [45, 47, 49, 50, 47, 49, 52, 54, 52, 49, 47, 45, 49, 52, 54, 52]
         notes = self._notes(pitches)
         info = se.normalize_melody_octave(notes, satb=False)
         ps = [p for o in notes for _, _, p in o["n"]]
-        self.assertEqual(info["octaves"], 1)
-        self.assertEqual(ps, [p + 12 for p in pitches])
-        self.assertGreaterEqual(float(np.median(ps)), se.MELODY_MIN_MEDIAN)   # A3(57) 이상
-        self.assertIn("낮게 잡힌 주선율을 높은음자리표에 맞게 +1옥타브 올려 표기했습니다.", info["warnings"])
+        self.assertEqual(info["octaves"], 0)
+        self.assertEqual(info["section_notes"], 0)
+        self.assertEqual(info["outlier_notes"], 0)
+        self.assertEqual(ps, pitches)                              # 원곡 음높이 그대로 — 이조 없음
+        self.assertEqual(info["before_median"], info["after_median"])
+        self.assertEqual(info["warnings"], [])
+
+    def test_name_table_avoids_double_accidentals(self):
+        # B 장조 반음계 변화음(F## 등)은 겹올림표 대신 간단한 이름(G)으로 적는다
+        for f in range(-7, 8):
+            names = se._name_table(f)
+            self.assertEqual(set(names), set(range(12)))
+            for pc, nm in names.items():
+                acc = nm.count("#") - nm.count("-")
+                self.assertLessEqual(abs(acc), 1, (f, pc, nm))
+        b = se._name_table(5)                                       # B 장조 5샵
+        self.assertEqual(b[7], "G")                                 # G (예전 F##)
+        self.assertEqual(b[0], "C")                                 # C (예전 B#)
+        self.assertEqual(b[5], "F")                                 # F (예전 E#)
+        for pc, want in ((11, "B"), (1, "C#"), (3, "D#"), (4, "E"), (6, "F#"), (8, "G#"), (10, "A#")):
+            self.assertEqual(b[pc], want)                           # 조성 7음은 조표대로 그대로
 
     def test_normal_range_melody_untouched(self):
         # E4~C#5 정상 음역(중앙값 68.5) — 단선·혼성 4부 어느 쪽도 절대 건드리지 않는다
@@ -372,6 +391,49 @@ class MelodyOctaveTest(unittest.TestCase):
         self.assertEqual(ps[:32], [p + 12 for p in pitches[:32]])   # 저음 절은 한 옥타브 위로
         self.assertEqual(ps[32:], pitches[32:])                     # 정상 파트는 그대로
         self.assertTrue(any("저음으로 잡힌 주선율" in w for w in info["warnings"]))
+
+
+class PitchPickTest(unittest.TestCase):
+    """find_notes 음높이 선택 — 조용히/숨섞여 부른 음절(confidence 가 낮은 칸)도 직전 음을 복사하지 않고
+    실제 들린 음높이를 재는지(weak 프레임 2차 사용) 검증한다."""
+
+    class _F0:
+        pass
+
+    class _Al:
+        def align(self, G, chars):
+            return [0, 17, 34, 50], [0.9] * len(chars)   # 60ms 단위 -> 0.0, 1.02, 2.04, 3.0s 시작
+
+    def _run(self, second_conf):
+        sr = 16000; dur = 6.0
+        T = np.arange(int(dur / 0.016)) * 0.016
+        f = PitchPickTest._F0()
+        f.timestamps = T
+        pitch = np.full(len(T), 100.0); conf = np.zeros(len(T)); loud = np.full(len(T), -90.0)
+        segs = ((0.0, 1.0, 261.63, 0.95), (1.0, 1.75, 329.63, second_conf),
+                (2.0, 3.0, 293.66, 0.95), (3.0, 4.0, 261.63, 0.95))   # C4 / E4(약) / D4 / C4
+        for a, b, hz, cf in segs:
+            mk = (T >= a) & (T < b)
+            pitch[mk] = hz; conf[mk] = cf; loud[mk] = -20.0 if cf > .5 else -25.0
+        f.pitch_hz = pitch; f.confidence = conf; f.loudness_db = loud
+        g = se.Song(bpm=60, beats=4, t0=0.0, u=0.25, tonic=0, minor=False, tuning=0.0, chords={})
+        g.style = "standard"
+        v16 = np.zeros(int(sr * dur), dtype="f4")
+        se.find_notes(v16, None, PitchPickTest._Al(), se.clean_lyrics("가나다라"), f, g)
+        return [o["n"][0][2] for o in g.notes], g.notes
+
+    def test_low_confidence_syllable_uses_its_own_pitch_not_previous(self):
+        ps, notes = self._run(second_conf=0.10)   # 2음절 E4(64) 를 confidence 0.1(숨섞인 약한 소리)로 부름
+        self.assertEqual(ps[0], 60)               # C4
+        self.assertEqual(ps[1], 64)               # 예전엔 직전 음 60 을 그대로 복사했었다
+        self.assertEqual(ps[2:], [62, 60])        # D4, C4
+
+    def test_zero_confidence_falls_back_to_previous_note(self):
+        # 아예 소리가 없는 칸(weak 도 없음)은 예전처럼 직전 음을 잇는다(하위 호환)
+        ps, _ = self._run(second_conf=0.0)
+        self.assertEqual(ps[0], 60)
+        self.assertEqual(ps[1], 60)
+        self.assertEqual(ps[2:], [62, 60])
 
 
 class ApiCompatTest(unittest.TestCase):
