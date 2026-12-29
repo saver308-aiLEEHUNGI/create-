@@ -985,9 +985,9 @@ export default function VideoPanel({
                   </span>
                 ) : null}
               </div>
-              {j.lines > 0 ? (
+              {j.lines > 0 || j.result?.sync_source ? (
                 <div className="mt-0.5 text-[0.68rem] text-muted">
-                  가사 {j.lines}줄{j.english_lines ? ` · 영어 병행 ${j.english_lines}줄` : ""} · 싱크{" "}
+                  가사 {j.lines || (j.result?.auto_lyrics?.length ?? 0)}줄{j.english_lines ? ` · 영어 병행 ${j.english_lines}줄` : ""} · 싱크{" "}
                   {SYNC_SOURCE_LABEL[j.result?.sync_source ?? j.sync_mode ?? ""] ??
                     (j.sync_mode === "lrc" ? "LRC" : j.sync_mode === "manual" ? "직접 입력" : "자동")}
                 </div>
