@@ -16,6 +16,7 @@ const PAGE_LABELS: { prefix: string; label: string }[] = [
   { prefix: "/room", label: "👤 내 방" },
   { prefix: "/blind", label: "🎧 블라인드 평가단" },
   { prefix: "/bgm", label: "☕ 매장 BGM" },
+  { prefix: "/pricing", label: "💳 요금제" },
   { prefix: "/expert", label: "🎓 전문가 콘솔" },
   { prefix: "/cs", label: "💬 문의 · 의견" },
   { prefix: "/survey-stats", label: "📊 유료 전환 의향 설문" },
@@ -61,6 +62,8 @@ const MORE_NAV: { href: string; icon: string; label: string; adminOnly?: boolean
   { href: "/survey-stats", icon: "📊", label: "전환 설문", adminOnly: true },
   { href: "/admin", icon: "🧾", label: "관리자", adminOnly: true },
 ];
+
+const PRICING_NAV = { href: "/pricing", icon: "💳", label: "요금제" };
 
 function isActive(pathname: string, href: string): boolean {
   return href === "/" ? pathname === "/" : pathname.startsWith(href);
@@ -144,7 +147,14 @@ export function AppShell({ children }: { children: ReactNode }) {
             </span>
           </Link>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <Link
+              href={PRICING_NAV.href}
+              className={`btn-sub inline-flex items-center gap-1 px-2.5 py-1.5 text-[0.72rem] sm:px-3 sm:text-[0.74rem] ${isActive(pathname, PRICING_NAV.href) ? "border-primary text-primary" : ""}`}
+              data-nav-pricing
+            >
+              💳 요금제
+            </Link>
             <Link
               href="/cs"
               className={`btn-sub hidden px-3 py-1.5 text-[0.74rem] sm:inline-flex ${isActive(pathname, "/cs") ? "border-primary text-primary" : ""}`}
@@ -204,6 +214,15 @@ export function AppShell({ children }: { children: ReactNode }) {
               </>
             ) : null}
             <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto lg:hidden">
+              <Link
+                href={PRICING_NAV.href}
+                className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[0.7rem] font-semibold ${
+                  isActive(pathname, PRICING_NAV.href) ? "border-primary bg-primary-soft text-primary" : "border-line text-muted"
+                }`}
+                data-nav-pricing-pill
+              >
+                {PRICING_NAV.icon} {PRICING_NAV.label}
+              </Link>
               {visibleMoreNav().map((item) => (
                 <Link
                   key={item.href}
@@ -238,6 +257,10 @@ export function AppShell({ children }: { children: ReactNode }) {
               {item.label}
             </Link>
           ))}
+          <Link href={PRICING_NAV.href} className={`nav-item ${isActive(pathname, PRICING_NAV.href) ? "active" : ""}`} data-nav-pricing-side>
+            <span className="nav-ico">{PRICING_NAV.icon}</span>
+            {PRICING_NAV.label}
+          </Link>
           <div className="my-3 border-t border-line" />
           <div className="px-3 pb-1.5 text-[0.62rem] font-extrabold uppercase tracking-[0.16em] text-muted">운영·관리</div>
           {visibleMoreNav().map((item) => (

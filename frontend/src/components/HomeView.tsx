@@ -342,6 +342,11 @@ export function HomeView() {
                 <p className="price-note" data-pricing-notice>
                   {PRICING_POSITION_NOTICE}
                 </p>
+                <div className="mt-2 flex justify-end">
+                  <Link href="/pricing" className="btn-sub px-3 py-1.5 text-[0.76rem]" data-pricing-more>
+                    💳 전체 요금제 보기 →
+                  </Link>
+                </div>
               </section>
             ) : null}
 
