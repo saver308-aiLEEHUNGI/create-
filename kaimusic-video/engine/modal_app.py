@@ -12,6 +12,9 @@
   · upload_youtube— R2 MP4 → YouTube videos.insert(resumable). 끝나면 callback_url 로 서명해 알린다.
   · lyricsync     — 숏폼 MV 메이커용 가사·싱크 자동 추출 공개 API(FastAPI ASGI, CORS 제한·15MB·IP 레이트 리밋).
                     lyric_align(보컬 분리 UVR + SenseVoice)으로 가사 줄·타임코드(LRC/JSON)를 돌려준다.
+                    v1.1: POST 는 lyricsync_job 을 spawn 해 202 job_id 만 주고, GET /result/{job_id} 로 결과를 받는다.
+                    (완곡 4~6분은 보컬 분리만 ~165초 — Modal 웹 요청 150초 HTTP 상한을 넘지 않게 한다.)
+  · lyricsync_job — lyricsync 가 띄우는 무거운 분석 작업(보컬 분리+SenseVoice, timeout 600초).
 """
 import hashlib, hmac, json, os, tempfile, time, urllib.parse, urllib.request
 from pathlib import Path
@@ -227,10 +230,31 @@ async def ytsubmit(request: "Request"):
 
 
 @app.function(image=sync_image, cpu=4, memory=8192, timeout=600, max_containers=4)
+def lyricsync_job(payload: dict):
+    """숏폼 MV 메이커 ✨ 가사·싱크 자동 추출 — 실제 분석 작업(비동기).
+    POST / 가 검증·레이트 리밋 뒤 이 함수를 spawn 하고 job_id 를 돌려주며,
+    GET /result/{job_id} 가 FunctionCall.from_id(job_id).get(timeout=0) 으로 결과를 받아간다."""
+    from lyric_sync_api import run_job
+    return run_job(payload)
+
+
+def _lyricsync_poll(job_id: str):
+    """(결과 dict 또는 None, 완료 여부). 완료 전이면 TimeoutError → (None, False)."""
+    try:
+        call = modal.FunctionCall.from_id(job_id)
+        return call.get(timeout=0), True
+    except TimeoutError:
+        return None, False
+    except Exception as e:                       # 작업이 예외로 죽었거나 잘못된 job_id
+        print("lyricsync poll 실패:", type(e).__name__, str(e)[:200])
+        return {"ok": False, "code": "server", "error": "분석 작업이 실패했습니다. 잠시 후 다시 시도해 주세요."}, True
+
+
+@app.function(image=sync_image, cpu=4, memory=8192, timeout=600, max_containers=4)
 @modal.asgi_app(label="lyricsync")
 def lyricsync():
     """숏폼 MV 메이커용 — 음원 → 가사 줄·타임코드(LRC·JSON) 공개 API.
     URL: https://saver308-aileehungi--lyricsync.us-east.modal.run
     (CORS·15MB·레이트 리밋·오디오 시그니처 검사는 lyric_sync_api.py 안에서 한다)"""
     from lyric_sync_api import build_app
-    return build_app(LIMITS)
+    return build_app(LIMITS, job_spawn=lyricsync_job.spawn, job_poll=_lyricsync_poll)

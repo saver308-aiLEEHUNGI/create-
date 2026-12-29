@@ -3,9 +3,20 @@
   POST <URL>/            multipart/form-data : file=<음원>  + 선택 필드 start · duration · lang · lyrics
   POST <URL>/sync        위와 동일
   POST <URL>/?start=14&duration=30&lang=ko   Content-Type: audio/* 원본 바이트 본문
+  GET  <URL>/result/{job_id}  분석 작업 결과 (v1.1 — 비동기 작업)
   GET  <URL>/health      상태 확인
 
-  성공: 200 { ok:true, lines:[{start,end,text}], lrc, text, duration, method, ... }
+  v1.1 (2026-12-30) — 완곡(4~6분)은 보컬 분리(UVR)만 약 165초가 걸려 Modal 웹 요청의 150초 HTTP 상한에 걸린다.
+  (150초를 넘기면 Modal 이 303 으로 돌리는데 그 응답에는 CORS 헤더가 없어 브라우저 fetch 가 막힌다.)
+  그래서 POST 는 검증·레이트 리밋 뒤 무거운 분석을 Modal 함수(lyricsync_job)로 띄우고 202 parking 응답을,
+  클라이언트는 GET /result/{job_id} 로 완료까지 나눠 받는다.
+    POST  → 202 { ok:true, pending:true, job_id:"fc-...", status:"pending" }
+    GET   → 202 { ok:true, pending:true, job_id }            (아직 분석 중)
+            200 { ok:true, lines:[...], lrc, text, ... }     (완료 — 아래 성공 응답과 같음)
+            200 { ok:false, code, error }                    (분석 실패 — 아래 실패 코드)
+  job_spawn 이 없는 로컬 단위시험(build_app(store) 만 넘김)에서는 예전처럼 POST 가 바로 200 으로 응답한다.
+
+  성공: { ok:true, lines:[{start,end,text}], lrc, text, duration, method, ... }
   실패: { ok:false, code, error } + HTTP 상태코드 (400·403·413·415·422·429·500)
 
   · 가사 없이 보내면  method="asr"   — 보컬 분리(UVR) + SenseVoice 받아쓰기로 줄·시각 자동 생성
@@ -14,6 +25,7 @@
   · CORS: https://shortform-mv-maker.vercel.app + http://localhost:* / http://127.0.0.1:* 만 허용
   · 남용 방지: 15MB 상한, 실제 오디오 시그니처 검사, IP당 시간 10회·하루 30회, 전체 하루 300회
 """
+import traceback
 import email.parser
 import email.policy
 import json
@@ -38,7 +50,8 @@ RATE_PER_HOUR = 10     # IP당 시간당
 RATE_PER_DAY = 30      # IP당 하루
 GLOBAL_PER_DAY = 300   # 전체 하루 상한 (과금 폭탄 방지)
 KST_OFFSET = 9 * 3600  # 하루 한도는 한국 시간 자정(UTC 15:00)에 초기화
-API_VERSION = "1.0.0"
+API_VERSION = "1.1.0"
+JOB_ID_RE = re.compile(r"^fc-[A-Za-z0-9]{8,80}$")
 
 _LANGS = ("ko", "en", "ja", "zh", "yue", "auto")
 
@@ -162,6 +175,21 @@ def _lyric_api_error(e):
 
 
 # ---------------------------------------------------------------- 핵심 처리 ----
+def run_job(payload):
+    """비동기 작업(lyricsync_job) 본체 — payload → 응답 dict. 실패도 예외 대신 {ok:false, code, error, status} 로 돌려준다."""
+    t0 = float(payload.get("t0") or time.time())
+    try:
+        return _process_audio(
+            payload["data"], payload["ext"], payload.get("start"), payload.get("duration"),
+            payload.get("lyrics") or "", payload.get("lang") or "ko", t0,
+        )
+    except ApiError as e:
+        return {"ok": False, "code": e.code, "error": e.message, "status": e.status}
+    except Exception:
+        traceback.print_exc()
+        return {"ok": False, "code": "server", "error": "서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.", "status": 500}
+
+
 def _process_audio(data, ext, start, duration, lyrics_text, lang, t0):
     """검증을 마친 음원 바이트 → 가사 줄·LRC. 실패는 ApiError 로 던진다."""
     import lyric_align as la
@@ -330,7 +358,10 @@ def _maybe_cleanup(store, now):
 
 
 # ------------------------------------------------------------------ FastAPI ----
-def build_app(store):
+def build_app(store, job_spawn=None, job_poll=None):
+    """store: 레이트 리밋 저장소(modal.Dict 또는 dict).
+    job_spawn(payload) -> job_id 가 있으면 v1.1 비동기 작업 모드 (POST 202 → GET /result/{job_id}).
+    job_poll(job_id) -> (결과 dict 또는 None, 완료 여부 bool)."""
     from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse
     from starlette.concurrency import run_in_threadpool
@@ -353,7 +384,28 @@ def build_app(store):
     @web.get("/health")
     async def health():
         return {"ok": True, "service": "kaimusic-video-lyricsync", "version": API_VERSION, "time": int(time.time()),
+                "mode": "async" if job_spawn is not None else "sync",
                 "limits": {"max_file_mb": MAX_FILE_BYTES // (1024 * 1024), "per_hour": RATE_PER_HOUR, "per_day": RATE_PER_DAY}}
+
+    @web.get("/result/{job_id}")
+    async def result(job_id: str):
+        """비동기 분석 작업 결과 폴링 — 완료 전이면 202 pending, 완료면 200 (성공 또는 {ok:false, code, error})."""
+        if job_poll is None:
+            return fail(404, "not_found", "이 서버는 비동기 작업 결과 조회를 쓰지 않습니다.")
+        if not JOB_ID_RE.match(job_id or ""):
+            return fail(400, "bad_job", "작업 번호(job_id)가 올바르지 않습니다.")
+        try:
+            res, done = await run_in_threadpool(job_poll, job_id)
+        except Exception:
+            traceback.print_exc()
+            return fail(500, "server", "작업 결과를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.")
+        if not done:
+            return JSONResponse({"ok": True, "pending": True, "job_id": job_id}, status_code=202)
+        if isinstance(res, dict) and res.get("ok"):
+            return JSONResponse(res)
+        if isinstance(res, dict) and res.get("code") and res.get("error"):
+            return JSONResponse({"ok": False, "code": str(res.get("code")), "error": str(res.get("error"))})
+        return JSONResponse({"ok": False, "code": "server", "error": "분석 작업이 실패했습니다. 잠시 후 다시 시도해 주세요."})
 
     async def sync(request: Request):
         t0 = time.time()
@@ -461,12 +513,24 @@ def build_app(store):
                 status_code=429, headers=rheaders,
             )
 
+        if job_spawn is not None:
+            # v1.1 — 무거운 분석은 Modal 함수(lyricsync_job)로 띄우고 바로 202 로 답한다(150초 HTTP 상한·CORS 문제 회피)
+            payload = {"data": data, "ext": ext, "start": start, "duration": duration,
+                       "lyrics": lyrics_text, "lang": lang, "t0": t0}
+            try:
+                call = await run_in_threadpool(job_spawn, payload)
+                job_id = getattr(call, "object_id", None) or str(call)
+            except Exception:
+                traceback.print_exc()
+                return JSONResponse({"ok": False, "code": "server", "error": "분석 작업을 시작하지 못했습니다. 잠시 후 다시 시도해 주세요."},
+                                    status_code=500, headers=rheaders)
+            return JSONResponse({"ok": True, "pending": True, "job_id": job_id}, status_code=202, headers=rheaders)
+
         try:
             out = await run_in_threadpool(_process_audio, data, ext, start, duration, lyrics_text, lang, t0)
         except ApiError as e:
             return JSONResponse({"ok": False, "code": e.code, "error": e.message}, status_code=e.status, headers=rheaders)
         except Exception:
-            import traceback
             traceback.print_exc()
             return JSONResponse({"ok": False, "code": "server", "error": "서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."},
                                 status_code=500, headers=rheaders)
