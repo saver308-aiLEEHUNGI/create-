@@ -220,6 +220,149 @@ class ChordSheetTest(unittest.TestCase):
         self.assertIn("&lt;위험&amp;제목&gt;", pages[0])
 
 
+class GuitarCapoTest(unittest.TestCase):
+    """기타 카포 추천 + 코드 운지 다이어그램 + 가사·코드 요약 PDF 1쪽 상단 삽입 (2026-12-29)."""
+
+    def test_capo_examples_from_brief(self):
+        b = se.recommend_capo("B")
+        self.assertFalse(b["no_capo"])
+        self.assertEqual((b["options"][0]["capo"], b["options"][0]["shape_key"]), (4, "G"))
+        self.assertIn("Capo 4 (G폼", b["message"])
+        want_bb = se.recommend_capo("Bb")
+        self.assertEqual((want_bb["options"][0]["capo"], want_bb["options"][0]["shape_key"]), (3, "G"))
+        self.assertIn("Capo 3 (G폼", want_bb["message"])
+        c = se.recommend_capo("C")
+        self.assertTrue(c["no_capo"])
+        self.assertEqual(c["options"], [])
+        self.assertIn("카포 없이 오픈 코드로 연주 가능", c["message"])
+        gsm = se.recommend_capo("G#m")
+        self.assertFalse(gsm["no_capo"])
+        self.assertTrue(gsm["minor"])
+        self.assertEqual((gsm["options"][0]["capo"], gsm["options"][0]["shape_key"]), (4, "Em"))
+
+    def test_open_keys_stay_without_capo(self):
+        for k in ("C", "G", "D", "A", "E", "Am", "Em", "Dm"):
+            r = se.recommend_capo(k)
+            self.assertTrue(r["no_capo"], k)
+            self.assertIn("카포 없이 오픈 코드로 연주 가능", r["message"], k)
+        # 못 읽는 조성은 추천을 건너뛴다
+        self.assertFalse(se.recommend_capo("")["valid"])
+
+    def test_second_option_and_mapping(self):
+        r = se.recommend_capo("B", ["F#", "B", "E", "G#m", "D#m", "C#m"])
+        self.assertEqual([o["capo"] for o in r["options"]], [4, 2])
+        self.assertEqual(r["options"][1]["shape_key"], "A")
+        pairs = {q["from"]: q["to"] for q in r["mapping"]}
+        self.assertEqual(pairs, {"B": "G", "F#": "D", "E": "C", "G#m": "Em", "D#m": "Bm", "C#m": "Am"})
+        self.assertEqual(r["mapping_text"], "B → G · F# → D · E → C · G#m → Em · D#m → Bm · C#m → Am")
+
+    def test_chord_shapes_have_correct_tones(self):
+        # 6현 표준 조율(E A D G B e)로 운지표의 모든 프렛 음이 코드 구성음 안에 있는지 검산
+        open_pc = (4, 9, 2, 7, 11, 4)
+        ivs = {"": (0, 4, 7), "m": (0, 3, 7), "7": (0, 4, 7, 10), "m7": (0, 3, 7, 10), "maj7": (0, 4, 7, 11),
+               "sus4": (0, 5, 7), "sus2": (0, 2, 7), "dim": (0, 3, 6), "aug": (0, 4, 8)}
+        for sym in ("C", "G", "D", "A", "E", "Am", "Em", "Dm", "F", "Bm", "Bb", "C#m", "G#m", "F#m7", "Gsus4", "C#sus2", "Bdim", "Eaug"):
+            sh = se.chord_shape(sym)
+            self.assertIsNotNone(sh, sym)
+            self.assertEqual(len(sh["frets"]), 6, sym)
+            mm = se.CHORD_RE.match(sym)
+            root = (se.KEY_ROOT_PC[mm.group(1)] + {"#": 1, "b": -1}.get(mm.group(2), 0)) % 12
+            want = {(root + i) % 12 for i in ivs[mm.group(3) or ""]}
+            got = {(open_pc[i] + f) % 12 for i, f in enumerate(sh["frets"]) if f >= 0}
+            self.assertTrue(want <= got, (sym, sh["frets"], sorted(want), sorted(got)))
+            self.assertTrue(got <= want or sym == "C7", (sym, sh["frets"], sorted(want), sorted(got)))
+            pos = [f for f in sh["frets"] if f > 0]
+            if pos: self.assertLessEqual(max(pos), sh["base"] + 4, (sym, sh["base"]))
+        # 바레·시작 프렛 표시
+        self.assertEqual(se.chord_shape("F")["barre"], (0, 5, 1))
+        self.assertEqual(se.chord_shape("Bm")["barre"], (1, 5, 2))
+        self.assertEqual(se.chord_shape("C#m")["base"], 4)
+        self.assertIsNone(se.chord_shape("C")["barre"])
+        self.assertIsNone(se.chord_shape("N.C."))
+
+    def test_diagram_svg_vector_content(self):
+        SVG = "{http://www.w3.org/2000/svg}"
+        svg = se.guitar_chord_diagram_svg("Bm", x=10, y=20, cell_w=84.8, label="Bm", sublabel="원키 D#m")
+        root = ET.fromstring(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">{svg}</svg>')  # XML 로 정상 파싱
+        self.assertEqual(len(list(root.iter(SVG + "line"))), 12)    # 프렛선 6(너트 포함) + 줄 6
+        self.assertEqual(len(list(root.iter(SVG + "circle"))), 3)   # 바레에 가려진 두 줄을 뺀 손가락 점
+        self.assertEqual(len(list(root.iter(SVG + "rect"))), 1)     # 바레 막대
+        txt = "".join(root.itertext())
+        for tok in ("Bm", "원키 D#m", "X"):
+            self.assertIn(tok, txt)
+        self.assertNotIn("O", txt)                                    # Bm 은 개방현이 없다
+        self.assertIn("4fr", se.guitar_chord_diagram_svg("C#m"))      # 시작 프렛 표시
+        self.assertIn("O", se.guitar_chord_diagram_svg("Em"))         # 개방현 O
+        c_svg = se.guitar_chord_diagram_svg("C")
+        self.assertEqual(c_svg.count(">X</text>"), 1)                  # C 는 6번줄만 뮤트
+        self.assertEqual(c_svg.count(">O</text>"), 2)                  # 개방현 G·e 두 줄
+
+    def test_sheet_page1_contains_intro_capo_and_diagrams(self):
+        bars = [_bar([_note(66, 0, 4, "가")], [dict(beat=0, symbol="B"), dict(beat=2, symbol="F#")]),
+                _bar([_note(68, 0, 4, "나")], [dict(beat=0, symbol="E")]),
+                _bar([_note(70, 0, 4, "다")], [dict(beat=0, symbol="G#m")]),
+                _bar([_note(71, 0, 4, "라")], [dict(beat=0, symbol="D#m"), dict(beat=2, symbol="C#m")])]
+        sj = dict(v=1, title="기타 시험곡", bpm=110, beats=4, key="B", tonic=11, minor=False, fifths=5, bars=bars, satb=None)
+        pages = se.chord_sheet_pages(sj, sj["title"])
+        p0 = pages[0]
+        ET.fromstring(p0)
+        self.assertIn("기타 카포 추천: Capo 4 (G폼: G–D–C–Em–Bm–Am) · 또는 Capo 2 (A폼)", p0)
+        self.assertIn("원키 → 연주 코드: B → G · F# → D · E → C · G#m → Em · D#m → Bm · C#m → Am", p0)
+        self.assertIn("원키 B장조 (♯ 5개)", p0)
+        self.assertIn("+1키 올려 C장조(조표 0개) 권장", p0)
+        for tok in ("원키 B", "원키 F#", "원키 E", "원키 G#m", "원키 D#m", "원키 C#m"):
+            self.assertIn(tok, p0)
+        self.assertGreaterEqual(p0.count("<circle"), 6)        # 손가락 점
+        self.assertEqual(p0.count('rx="2.7"'), 1)              # Bm 바레 막대 1개
+        self.assertEqual(p0.count('font-size="10.4"'), 6)      # 운지표 코드 이름 6개(중복 제거)
+        self.assertIn("가", p0)
+        self.assertIn("라", p0)                                  # 가사 본문도 그대로
+        # 운지표는 1쪽 맨 위(첫 마디 번호보다 위)에 들어간다
+        self.assertLess(p0.index('font-size="10.4"'), p0.index('>1</text>'))
+
+    def test_sheet_no_capo_and_12_chord_cap(self):
+        bars = [_bar([_note(60, 0, 4, "가")], [dict(beat=0, symbol=s)]) for s in ("C", "Am", "F", "G", "Em", "Dm")]
+        sj = dict(v=1, title="오픈곡", bpm=100, beats=4, key="C", tonic=0, minor=False, fifths=0, bars=bars, satb=None)
+        p0 = se.chord_sheet_pages(sj, sj["title"])[0]
+        self.assertIn("카포 없이 오픈 코드로 연주 가능", p0)
+        self.assertNotIn("Capo", p0)
+        many = [_bar([_note(60, 0, 4, "가")], [dict(beat=0, symbol=s)]) for s in ("C", "Am", "F", "G", "Em", "Dm", "C7", "D7", "E7", "G7", "A7", "B7", "Cmaj7", "Dsus4")]
+        intro = se._guitar_intro_svg(dict(sj, bars=many))[0]
+        self.assertEqual(intro.count('font-size="10.4"'), 12)   # 다이어그램은 최대 12개만
+
+    def test_pdf_written_with_pages_and_size(self):
+        import logging
+        logging.getLogger("pypdf").setLevel(logging.ERROR)
+        from pypdf import PdfReader
+        sj = _sample_score(satb=False)
+        sj["key"] = "B"; sj["tonic"] = 11; sj["fifths"] = 5
+        sj["bars"][0]["chords"] = [dict(beat=0, symbol="B"), dict(beat=2, symbol="F#")]
+        sj["bars"][1]["chords"] = [dict(beat=0, symbol="E"), dict(beat=2, symbol="G#m")]
+        with tempfile.TemporaryDirectory() as d:
+            p = se.write_chord_sheet_pdf(sj, os.path.join(d, "chord_sheet_guitar.pdf"), sj["title"])
+            self.assertTrue(os.path.exists(p))
+            self.assertGreater(os.path.getsize(p), 5000)        # 빈 파일 아님
+            rd = PdfReader(p)
+            self.assertGreaterEqual(len(rd.pages), 1)
+            # cairosvg(운영)와 같은 쪽 크기 — 595×842 px(96dpi) = 446.25×631.5 pt
+            self.assertAlmostEqual(float(rd.pages[0].mediabox.width), 446.25, delta=1)
+            self.assertAlmostEqual(float(rd.pages[0].mediabox.height), 631.5, delta=1)
+            txt = rd.pages[0].extract_text() or ""
+            self.assertIn("Capo 4", txt)
+            self.assertIn("가사·코드 요약", txt)
+            # 여러 쪽 분량도 정상 생성
+            bars = [_bar([_note(60, 0, 4, "가")], [dict(beat=0, symbol="B")]) for _ in range(90)]
+            p2 = se.write_chord_sheet_pdf(dict(sj, bars=bars), os.path.join(d, "many.pdf"), "긴곡")
+            self.assertGreaterEqual(len(PdfReader(p2).pages), 2)
+
+    def test_instrument_tip_line(self):
+        self.assertEqual(se._instrument_tip(11, False, "B"),
+                         "원키 B장조 (♯ 5개) · 바이올린/플루트는 K-AI MUSIC 편집기에서 +1키 올려 C장조(조표 0개) 권장")
+        self.assertIn("원키 그대로", se._instrument_tip(0, False, "C"))
+        self.assertIn("원키 그대로", se._instrument_tip(5, False, "F"))   # ♭1개
+        self.assertIn("내려", se._instrument_tip(2, False, "D"))          # ♯2개 → C장조
+
+
 class ReviewSummaryTest(unittest.TestCase):
     def test_grade_thresholds(self):
         self.assertEqual(se._grade(None, None), "neutral")

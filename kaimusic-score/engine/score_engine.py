@@ -1424,22 +1424,356 @@ def _wrap_units(text, max_units):
     return lines or [""]
 
 
+def _wrap_list(prefix, items, sep, max_units):
+    """항목(예: 'B → G')을 통째로 유지한 채 구분자(sep) 자리에서만 줄을 바꾼다."""
+    lines, cur, w = [], prefix, sum(_unit_len(c) for c in prefix)
+    for it in items:
+        iw = sum(_unit_len(c) for c in it)
+        at_start = cur == prefix                      # 첫 항목은 prefix 뒤에 구분자 없이 붙인다
+        sw = 0.0 if at_start else sum(_unit_len(c) for c in sep)
+        if cur and w + sw + iw > max_units:
+            lines.append(cur); cur, w = it, iw
+        elif cur: cur += ("" if at_start else sep) + it; w += sw + iw
+        else: cur, w = it, iw
+    if cur: lines.append(cur)
+    return lines or [""]
+
+
 def _svg_esc(s):
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
+# ------------------------------------------------------------ 11-1. 기타 카포 추천 · 코드 운지 다이어그램
+KEY_ROOT_PC = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+_KEY_NAMES_MAJOR = ("C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
+_KEY_NAMES_MINOR = ("Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m", "Am", "Bbm", "Bm")
+# 키별 '오픈 코드 폼으로 치기 쉬운 정도' (0 = 아주 쉬움 … 5 = 바레 필수)
+_KEY_EASE_MAJOR = {0: 0.0, 7: 0.0, 2: 0.5, 9: 0.5, 4: 1.2, 5: 2.6, 10: 3.8, 11: 4.2, 6: 4.2, 1: 4.6, 3: 4.4, 8: 4.8}
+_KEY_EASE_MINOR = {9: 0.0, 4: 0.0, 2: 0.4, 11: 1.8, 6: 1.8, 1: 2.3, 7: 2.4, 5: 2.8, 0: 2.9, 10: 3.4, 3: 3.8, 8: 4.2}
+_CAPO_FRET_PENALTY = 0.15      # 카포를 한 프렛 높일 때마다 붙는 약간의 불리함
+_NO_CAPO_BONUS = 0.8           # 이미 오픈 키면 카포 없이 치는 쪽을 우선
+_CAPO_SECOND_GAP = 0.5         # 2순위 카포는 1순위와 이만큼 가까울 때만 함께 보여 준다
+_CAPO_MAX_FRET = 7
+_CAPO_FUNC_MAJOR = (0, 7, 5, 9, 4, 2, 11, 1, 3, 6, 8, 10)   # I V IV vi iii ii (그 밖은 반음계 순)
+_CAPO_FUNC_MINOR = (0, 10, 8, 3, 7, 5, 2, 11, 1, 4, 6, 9)   # i VII VI III v iv ii° (그 밖은 반음계 순)
+_SHARP_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+
+
+def parse_key_name(key):
+    """'B', 'Bb', 'F#m', 'G#m', 'C#min' → (tonic_pc, minor, tonic_text). 읽지 못하면 None."""
+    m = re.fullmatch(r"\s*([A-Ga-g])([#b♯♭]?)\s*(m|min|minor|단조|maj|major|장조)?\s*", str(key or ""))
+    if not m: return None
+    acc = {"#": 1, "♯": 1, "b": -1, "♭": -1}.get(m.group(2), 0)
+    pc = (KEY_ROOT_PC[m.group(1).upper()] + acc) % 12
+    minor = (m.group(3) or "") in ("m", "min", "minor", "단조")
+    txt = m.group(1).upper() + ("" if acc == 0 else ("#" if acc > 0 else "b"))
+    return pc, minor, txt
+
+
+def _key_fifths(pc, minor):
+    f = ((pc + (3 if minor else 0)) * 7) % 12
+    return f - 12 if f > 6 else f
+
+
+def key_name(pc, minor, prefer=None):
+    if prefer: return prefer + ("m" if minor else "")
+    return _KEY_NAMES_MINOR[pc] if minor else _KEY_NAMES_MAJOR[pc]
+
+
+def key_korean(pc, minor, prefer=None):
+    nm = key_name(pc, minor, prefer)
+    return (nm[:-1] if minor else nm) + ("단조" if minor else "장조")
+
+
+def _key_spelling(pc, minor):
+    nm = _name_table(_key_fifths(pc, minor))
+    return [nm[i].replace("-", "b") for i in range(12)]
+
+
+def _chord_root_pc(symbol):
+    m = CHORD_RE.match(str(symbol or ""))
+    if not m: return None
+    return (KEY_ROOT_PC[m.group(1)] + {"#": 1, "b": -1}.get(m.group(2), 0)) % 12
+
+
+def transpose_chord(symbol, semitones, spelling=None):
+    """코드 이름을 반음 수만큼 옮긴다(예: B를 -4 → G, G#m을 -4 → Em). 품질(m·7·sus4 등)은 그대로."""
+    m = CHORD_RE.match(str(symbol or ""))
+    if not m: return str(symbol or "")
+    pc = (KEY_ROOT_PC[m.group(1)] + {"#": 1, "b": -1}.get(m.group(2), 0) + int(semitones)) % 12
+    root = spelling[pc] if spelling else _SHARP_NAMES[pc]
+    return root + (m.group(3) or "")
+
+
+def _diatonic_chords(pc, minor):
+    """조성의 기본 삼화음 6개를 기능 순서(I–V–IV–vi–iii–ii / i–v–VI–III–VII–iv)로."""
+    sp = _key_spelling(pc, minor)
+    degs = ((0, ""), (7, ""), (5, ""), (9, "m"), (4, "m"), (2, "m")) if not minor else ((0, "m"), (7, "m"), (8, ""), (3, ""), (10, ""), (5, "m"))
+    return [sp[(pc + d) % 12] + q for d, q in degs]
+
+
+def _ordered_used_chords(sj, pc=None, minor=False):
+    """곡에서 실제 쓰인 코드(중복 제거)를 기능 순서(I → V → IV → vi → iii → ii …)로. 쓰인 코드가 없으면 조성의 기본 삼화음."""
+    seen, out = set(), []
+    for bar in sj.get("bars") or []:
+        for c in bar.get("chords") or []:
+            s = str(c.get("symbol") or "").strip()
+            if s and s not in seen and CHORD_RE.match(s):
+                seen.add(s); out.append(s)
+    if not out and pc is not None:
+        out = _diatonic_chords(pc, minor)
+    if pc is not None:
+        order = _CAPO_FUNC_MINOR if minor else _CAPO_FUNC_MAJOR
+        rank = {d: i for i, d in enumerate(order)}
+        out.sort(key=lambda s: rank.get((_chord_root_pc(s) - pc) % 12, 99))
+    return out
+
+
+def recommend_capo(key, chords=None):
+    """곡 조성으로 기타 카포 프렛(1~7)을 고른다.
+    · 이미 C/G/D/A/E·Am/Em/Dm 같은 오픈 키면 no_capo=True — '카포 없이 오픈 코드로 연주 가능'.
+    · 아니면 카포를 끼워 가장 쉬운 오픈 폼(shape_key)으로 칠 수 있는 프렛 1~2개(options)와
+      원키 → 연주 코드 대응표(mapping)를 돌려준다.
+    반환: dict(valid, key, key_label, tonic, minor, fifths, no_capo, options=[dict(capo, shape_key, shape_label,
+          shape_pc, open_chords, mapping, mapping_text, score)], mapping=[{'from','to'}], mapping_text, message)
+    """
+    parsed = parse_key_name(key)
+    if not parsed:
+        return dict(valid=False, key=str(key or ""), key_label=str(key or ""), tonic=None, minor=False, fifths=None,
+                    no_capo=True, options=[], mapping=[], mapping_text="", message="")
+    pc, minor, txt = parsed
+    used, seen = [], set()
+    for c in (chords or []):
+        s = str(c or "").strip()
+        if CHORD_RE.match(s) and s not in seen:
+            seen.add(s); used.append(s)
+    if not used: used = _diatonic_chords(pc, minor)
+    order = _CAPO_FUNC_MINOR if minor else _CAPO_FUNC_MAJOR
+    rank = {d: i for i, d in enumerate(order)}
+    used.sort(key=lambda c: rank.get((_chord_root_pc(c) - pc) % 12, 99))
+    ease = _KEY_EASE_MINOR if minor else _KEY_EASE_MAJOR
+    scored = []
+    for n in range(0, _CAPO_MAX_FRET + 1):
+        sh = (pc - n) % 12
+        sc = ease[sh] + _CAPO_FRET_PENALTY * n - (_NO_CAPO_BONUS if n == 0 else 0.0)
+        scored.append((round(sc, 3), n, sh))
+    scored.sort()
+    no_capo = scored[0][1] == 0
+
+    def option(sc, n, sh):
+        sp = _key_spelling(sh, minor)
+        mapping = [{"from": c, "to": transpose_chord(c, -n, sp)} for c in used]
+        sh_names = [q["to"] for q in mapping]
+        return dict(capo=n, shape_key=key_name(sh, minor), shape_label=key_name(sh, minor) + "폼", shape_pc=sh,
+                    open_chords=sh_names, mapping=mapping,
+                    mapping_text=" · ".join(f"{q['from']} → {q['to']}" for q in mapping), score=sc)
+
+    options = []
+    if not no_capo:
+        best_sc = scored[0][0]
+        for sc, n, sh in scored:
+            if n == 0: continue
+            if options and sc > best_sc + _CAPO_SECOND_GAP: break
+            options.append(option(sc, n, sh))
+            if len(options) >= 2: break
+    if no_capo or not options:
+        used_txt = " · ".join(used)
+        no_capo = True
+        mapping = [{"from": c, "to": c} for c in used]
+        message = f"카포 없이 오픈 코드로 연주 가능 (원키 {key_korean(pc, minor, txt)}: {used_txt})"
+        mapping_text = "사용 코드: " + used_txt
+    else:
+        b = options[0]
+        message = f"Capo {b['capo']} ({b['shape_label']}: {'–'.join(b['open_chords'])})"
+        if len(options) > 1: message += f" · 또는 Capo {options[1]['capo']} ({options[1]['shape_label']}: {'–'.join(options[1]['open_chords'])})"
+        mapping, mapping_text = b["mapping"], b["mapping_text"]
+    return dict(valid=True, key=key_name(pc, minor, txt), key_label=key_korean(pc, minor, txt), tonic=pc, minor=minor,
+                fifths=_key_fifths(pc, minor), no_capo=no_capo, options=options, mapping=mapping,
+                mapping_text=mapping_text, message=message)
+
+
+# 기타 6현 운지표: [6번줄(저음 E) → 1번줄(고음 e)], x=뮤트(-1) · 0=개방 · 숫자=프렛
+_OPEN_GUITAR_SHAPES = {
+    "C": "x32010", "Cmaj7": "x32000", "C7": "x32310", "Csus4": "x33011", "Cm": "x35543", "Cm7": "x35343",
+    "D": "xx0232", "Dm": "xx0231", "D7": "xx0212", "Dmaj7": "xx0222", "Dsus4": "xx0233", "Dsus2": "xx0230", "Dm7": "xx0211",
+    "E": "022100", "Em": "022000", "E7": "020100", "Em7": "020000", "Emaj7": "021100", "Esus4": "022200", "Esus2": "024400",
+    "F": "133211", "Fm": "133111", "F7": "131211", "Fmaj7": "xx3210", "Fm7": "131111",
+    "G": "320003", "Gm": "355333", "G7": "320001", "Gmaj7": "320002", "Gm7": "353333",
+    "A": "x02220", "Am": "x02210", "A7": "x02020", "Am7": "x02010", "Amaj7": "x02120", "Asus4": "x02230", "Asus2": "x02200",
+    "B": "x24442", "Bm": "x24432", "B7": "x21202", "Bm7": "x24232", "Bmaj7": "x24342",
+    "Bb": "x13331", "Bbm": "x13321", "Bb7": "x13131", "Bbmaj7": "x13231", "Bbm7": "x13121",
+    "C#": "x46664", "C#m": "x46654", "C#7": "x46464", "C#m7": "x46454", "C#maj7": "x46564",
+    "F#": "244322", "F#m": "244222", "F#7": "242322", "F#m7": "242222", "F#maj7": "243322",
+    "G#": "466544", "G#m": "466444", "G#7": "464544", "G#m7": "464444", "G#maj7": "465544",
+    "Eb": "x68886", "Ebm": "x68876", "Ebm7": "x68676", "Ebmaj7": "x68786",
+}
+# 이동 폼: None = 그 줄 뮤트(-1), 숫자 = 기준 프렛(f)에서 더 누르는 프렛
+_GUITAR_E_FORM = {"": (0, 2, 2, 1, 0, 0), "m": (0, 2, 2, 0, 0, 0), "7": (0, 2, 0, 1, 0, 0), "m7": (0, 2, 0, 0, 0, 0),
+                  "maj7": (0, 2, 1, 1, 0, 0), "sus4": (0, 2, 2, 2, 0, 0), "sus2": (0, 2, 4, 4, 0, 0), "dim": (0, 1, 2, 0, None, 0), "aug": (0, 3, 2, 1, 1, 0)}
+_GUITAR_A_FORM = {"": (0, 2, 2, 2, 0), "m": (0, 2, 2, 1, 0), "7": (0, 2, 0, 2, 0), "m7": (0, 2, 0, 1, 0),
+                  "maj7": (0, 2, 1, 2, 0), "sus4": (0, 2, 2, 3, 0), "sus2": (0, 2, 2, 0, 0), "dim": (0, 1, 2, 1, None), "aug": (0, 3, 2, 2, 1)}
+_GUITAR_DIAG_ROWS = 5          # 운지표 프렛 칸 수(고정)
+_GUITAR_DIAG_H = 90.0          # 한 칸(이름 + 운지표 + 원키 이름) 높이
+
+
+def _parse_shape(text):
+    return tuple(-1 if ch in ("x", "X") else int(ch) for ch in text)
+
+
+def _detect_barre(frets):
+    """가장 낮은 프렛이 세 줄 이상을 가로지르면 바레 막대로 그린다(예: F 133211 → 1프렛 0~5줄)."""
+    pos = [f for f in frets if f > 0]
+    if not pos: return None
+    lo = min(pos); idx = [i for i, f in enumerate(frets) if f == lo]
+    if len(idx) < 2: return None
+    i0, i1 = idx[0], idx[-1]
+    if i1 - i0 < 3: return None                       # 세 줄 이하(A 코드 222 등)는 손가락 점으로
+    if all(frets[i] >= lo for i in range(i0, i1 + 1)): return (i0, i1, lo)
+    return None
+
+
+def chord_shape(symbol):
+    """기타 6현 운지 하나. dict(symbol, frets=(6개, -1=뮤트·0=개방·프렛), base=그림 시작 프렛, barre=(i0,i1,fret)|None).
+    흔한 오픈 코드는 표에서, 나머지(예: Gsus4·C#sus2)는 E·A 폼 이동 바레 코드로 만든다. 기호를 읽지 못하면 None."""
+    m = CHORD_RE.match(str(symbol or ""))
+    if not m: return None
+    sym = m.group(1) + (m.group(2) or "") + (m.group(3) or "")
+    q = m.group(3) or ""
+    if sym in _OPEN_GUITAR_SHAPES:
+        frets = _parse_shape(_OPEN_GUITAR_SHAPES[sym])
+    else:
+        pc = (KEY_ROOT_PC[m.group(1)] + {"#": 1, "b": -1}.get(m.group(2), 0)) % 12
+        f6 = (pc - 4) % 12 or 12; f5 = (pc - 9) % 12 or 12
+        if f6 <= f5: frets = tuple(-1 if d is None else f6 + d for d in _GUITAR_E_FORM[q])
+        else: frets = (-1,) + tuple(-1 if d is None else f5 + d for d in _GUITAR_A_FORM[q])
+    pos = [f for f in frets if f > 0]
+    base = 1 if (not pos or (min(pos) <= 2 and max(pos) <= 4)) else min(pos)
+    return dict(symbol=sym, frets=frets, base=base, barre=_detect_barre(frets))
+
+
+def guitar_chord_diagram_svg(symbol, shape=None, x=0.0, y=0.0, cell_w=84.8, label=None, sublabel=None,
+                             ink="#1c1a17", accent="#8a5a00", muted="#9a8f7a"):
+    """한 코드의 기타 6현 운지 다이어그램(SVG 조각). (x, y)는 칸 왼쪽 위, 칸 높이 88pt.
+    프렛선 5칸 · 줄 6개 · 뮤트 X / 개방 O · 손가락 점 · 바레 막대 · 시작 프렛(2fr) 표시."""
+    sh = shape if shape is not None else chord_shape(symbol)
+    if sh is None: return ""
+    frets, base, barre = sh["frets"], sh["base"], sh["barre"]
+    GW, FG, ROWS = 44.0, 9.9, _GUITAR_DIAG_ROWS
+    TOP = y + 27.0
+    sx0 = x + (cell_w - GW) / 2.0
+    sx = lambda i: sx0 + i * GW / 5.0
+    out = [f'<text x="{x + cell_w / 2:.1f}" y="{y + 11.5:.1f}" text-anchor="middle" font-family="Noto Sans CJK KR" font-size="10.4" font-weight="700" fill="{accent}">{_svg_esc(label or sh["symbol"])}</text>']
+    out.append(f'<line x1="{sx0:.1f}" y1="{TOP:.1f}" x2="{sx(5):.1f}" y2="{TOP:.1f}" stroke="{ink}" stroke-width="{2.0 if base == 1 else 0.9}"/>')
+    for k in range(1, ROWS + 1):
+        yy = TOP + k * FG
+        out.append(f'<line x1="{sx0:.1f}" y1="{yy:.1f}" x2="{sx(5):.1f}" y2="{yy:.1f}" stroke="{ink}" stroke-width="0.6"/>')
+    for i in range(6):
+        out.append(f'<line x1="{sx(i):.1f}" y1="{TOP:.1f}" x2="{sx(i):.1f}" y2="{TOP + ROWS * FG:.1f}" stroke="{ink}" stroke-width="{0.9 if i < 3 else 0.6}"/>')
+    if base > 1:
+        out.append(f'<text x="{sx0 - 3.2:.1f}" y="{TOP + 6.4:.1f}" text-anchor="end" font-family="Noto Sans CJK KR" font-size="6.2" fill="{muted}">{base}fr</text>')
+    if barre:
+        i0, i1, bf = barre
+        cy = TOP + (bf - base + 0.5) * FG
+        out.append(f'<rect x="{sx(i0) - 3.2:.1f}" y="{cy - 2.7:.1f}" width="{sx(i1) - sx(i0) + 6.4:.1f}" height="5.4" rx="2.7" fill="{ink}"/>')
+    for i, f in enumerate(frets):
+        cx = sx(i)
+        if f == -1:
+            out.append(f'<text x="{cx:.1f}" y="{TOP - 3.8:.1f}" text-anchor="middle" font-family="Noto Sans CJK KR" font-size="7.4" font-weight="700" fill="{ink}">X</text>')
+        elif f == 0:
+            out.append(f'<text x="{cx:.1f}" y="{TOP - 3.8:.1f}" text-anchor="middle" font-family="Noto Sans CJK KR" font-size="7.4" font-weight="700" fill="{ink}">O</text>')
+        else:
+            if barre and barre[0] <= i <= barre[1] and f == barre[2]: continue
+            cy = TOP + (f - base + 0.5) * FG
+            out.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="2.9" fill="{ink}"/>')
+    if sublabel:
+        out.append(f'<text x="{x + cell_w / 2:.1f}" y="{y + 86.5:.1f}" text-anchor="middle" font-family="Noto Sans CJK KR" font-size="6.6" fill="{muted}">{_svg_esc(sublabel)}</text>')
+    return "".join(out)
+
+
+def _instrument_tip(pc, minor, prefer=None):
+    """현악기·관악기 참고 한 줄: 원키와 조표 개수 + 바이올린/플루트 등이 옮겨 연주하기 좋은 키."""
+    f = _key_fifths(pc, minor)
+    cur = f"원키 {key_korean(pc, minor, prefer)} (" + ("조표 없음" if f == 0 else f"{'♯' if f > 0 else '♭'} {abs(f)}개") + ")"
+    if abs(f) <= 1:
+        return cur + " · 바이올린/플루트도 원키 그대로 연주하기 좋습니다 (조표 " + ("0개" if f == 0 else f"{'♯' if f > 0 else '♭'} {abs(f)}개") + ")"
+    best = None
+    for d in range(-6, 7):
+        if d == 0: continue
+        tpc = (pc + d) % 12; tf = _key_fifths(tpc, minor)
+        if abs(tf) > 1: continue
+        sc = abs(tf) + 0.4 * abs(d)
+        if best is None or sc < best[0]: best = (sc, d, tpc, tf)
+    if best is None: return cur
+    _, d, tpc, tf = best
+    mv = f"+{d}키 올려" if d > 0 else f"{d}키 내려"
+    acc = "조표 0개" if tf == 0 else f"조표 {'♯' if tf > 0 else '♭'} {abs(tf)}개"
+    return f"{cur} · 바이올린/플루트는 K-AI MUSIC 편집기에서 {mv} {key_korean(tpc, minor)}({acc}) 권장"
+
+
+def _guitar_intro_svg(sj, W=595, ML=34, MR=34):
+    """1쪽 맨 위(제목 바로 아래·가사 전) 박스: 기타 카포 추천 + 원키→연주 코드 대응 + 코드 운지 다이어그램 + 다른 악기 1줄.
+    반환: (SVG 조각 문자열, 박스 아래 y). 조성을 읽지 못하면 ("", 54)."""
+    parsed = parse_key_name(sj.get("key"))
+    if parsed: pc, minor, ktxt = parsed
+    else:
+        t = sj.get("tonic")
+        if not (isinstance(t, int) and 0 <= t <= 11): return "", 54
+        pc, minor, ktxt = t, bool(sj.get("minor")), None
+    used = _ordered_used_chords(sj, pc, minor)
+    rec = recommend_capo(key_name(pc, minor, ktxt), used or None)
+    pairs = rec["mapping"][:12]
+    tip = _instrument_tip(pc, minor, ktxt)
+    bx, bw = ML, W - ML - MR
+    pad = 9.0; inner = bw - 2 * pad
+    top = 54.0
+    out, cur = [], top + pad
+    if rec["no_capo"]:
+        head = f"기타: 카포 없이 오픈 코드로 연주 가능 — 원키 {key_korean(pc, minor, ktxt)}"
+        sub = f"원키 {key_korean(pc, minor, ktxt)} — 아래 운지 그대로 연주하세요."
+        prefix = "사용 코드: "; mitems = [q["from"] for q in pairs]
+    else:
+        b = rec["options"][0]
+        head = f"기타 카포 추천: Capo {b['capo']} ({b['shape_label']}: {'–'.join(b['open_chords'])})"
+        if len(rec["options"]) > 1:
+            o2 = rec["options"][1]
+            head += f" · 또는 Capo {o2['capo']} ({o2['shape_label']})"
+        sub = f"{b['capo']}번 프렛에 카포를 끼우고 아래 운지로 잡으면 원키 {key_korean(pc, minor, ktxt)}로 들립니다."
+        prefix = "원키 → 연주 코드: "; mitems = [f"{q['from']} → {q['to']}" for q in pairs]
+    for ln in _wrap_list("", head.split(" · "), " · ", inner / 10.2):
+        out.append(f'<text x="{bx + pad:.1f}" y="{cur + 9.5:.1f}" font-family="Noto Sans CJK KR" font-size="10.2" font-weight="800" fill="#8a5a00">{_svg_esc(ln)}</text>'); cur += 13.2
+    out.append(f'<text x="{bx + pad:.1f}" y="{cur + 7:.1f}" font-family="Noto Sans CJK KR" font-size="8.0" fill="#6b6255">{_svg_esc(sub)}</text>'); cur += 11.5
+    for ln in _wrap_list(prefix, mitems, " · ", inner / 7.9):
+        out.append(f'<text x="{bx + pad:.1f}" y="{cur + 7.5:.1f}" font-family="Noto Sans CJK KR" font-size="7.9" fill="#1c1a17">{_svg_esc(ln)}</text>'); cur += 10.6
+    cur += 2.5
+    if pairs:
+        cell_w = inner / 6.0
+        for ri in range(0, len(pairs), 6):
+            for ci, q in enumerate(pairs[ri:ri + 6]):
+                to_, from_ = q["to"], q["from"]
+                out.append(guitar_chord_diagram_svg(to_, x=bx + pad + ci * cell_w, y=cur, cell_w=cell_w, label=to_,
+                                                    sublabel=(f"원키 {from_}" if from_ != to_ else None)))
+            cur += _GUITAR_DIAG_H
+        cur += 1.0
+    if tip:
+        for ln in _wrap_units(tip, inner / 7.8):
+            out.append(f'<text x="{bx + pad:.1f}" y="{cur + 7.5:.1f}" font-family="Noto Sans CJK KR" font-size="7.8" fill="#6b6255">{_svg_esc(ln)}</text>'); cur += 10.4
+    cur += pad - 2.0
+    box = f'<rect x="{bx:.1f}" y="{top:.1f}" width="{bw:.1f}" height="{cur - top:.1f}" rx="5" fill="#fbf7ec" stroke="#e3dccb" stroke-width="0.8"/>'
+    return box + "".join(out), cur + 6.0
+
+
 def chord_sheet_pages(sj, title):
-    """마디별 가사·코드만 뽑은 A4 페이지 SVG 목록(2단 흐름)."""
+    """마디별 가사·코드만 뽑은 A4 페이지 SVG 목록(2단 흐름). 1쪽 맨 위에는 기타 카포 추천·운지 다이어그램."""
     bars = sj.get("bars") or []; beats = int(sj.get("beats") or 4)
     W, H = 595, 842; ML, MR, MB = 34, 34, 30; GAP = 14; COLW = (W - ML - MR - GAP) / 2.0; X = [ML, ML + COLW + GAP]
     meta = f"♩={int(sj.get('bpm') or 100)} · {beats}/4 · 조 {sj.get('key') or '-'} · {len(bars)}마디"
-    head_h = 54; max_units = (COLW - 6) / 8.4
+    head_h = 54; intro_svg, page1_top = _guitar_intro_svg(sj, W, ML, MR); max_units = (COLW - 6) / 8.4
     cells = []
     for bi, bar in enumerate(bars):
         chs = [f"{c.get('symbol', '')}" + ("" if int(c.get("beat", 0)) == 0 else f"({int(c.get('beat', 0)) + 1}박)") for c in (bar.get("chords") or []) if c.get("symbol")]
         lyr = "".join(str(ev.get("lyric") or "") for ev in (bar.get("events") or []))
         cells.append((bi + 1, "  ".join(chs), lyr))
-    pages, state = [], dict(col=0, y=head_h, body=[])
+    pages, state = [], dict(col=0, y=page1_top, body=[])
     def flush():
         pages.append(state["body"]); state["body"] = []; state["col"] = 0; state["y"] = head_h
     for num, chs, lyr in cells:
@@ -1448,7 +1782,7 @@ def chord_sheet_pages(sj, title):
         if state["y"] + cell_h > H - MB:
             state["col"] += 1
             if state["col"] >= 2: flush()
-            else: state["y"] = head_h
+            else: state["y"] = page1_top if not pages else head_h
         x0 = X[state["col"]]
         parts = [f'<text x="{x0:.1f}" y="{state["y"] + 9:.1f}" font-family="Noto Sans CJK KR" font-size="7.2" fill="#9a8f7a">{num}</text>']
         ny = state["y"] + (14 if chs else 8)
@@ -1463,17 +1797,30 @@ def chord_sheet_pages(sj, title):
     for pi, body in enumerate(pages):
         head = [f'<text x="{ML}" y="30" font-family="Noto Sans CJK KR" font-size="15" font-weight="800" fill="#1c1a17">{_svg_esc(title)} — 가사·코드 요약</text>',
                 f'<text x="{ML}" y="45" font-family="Noto Sans CJK KR" font-size="8.4" fill="#6b6255">{_svg_esc(meta)} · {pi + 1}/{len(pages)}쪽</text>']
-        out.append(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}">' + f'<rect width="{W}" height="{H}" fill="#fffdf8"/>' + "".join(head) + "".join(body) + "</svg>")
+        intro = intro_svg if pi == 0 else ""
+        out.append(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}">' + f'<rect width="{W}" height="{H}" fill="#fffdf8"/>' + "".join(head) + intro + "".join(body) + "</svg>")
     return out
 
 
+def _svg_to_pdf_bytes(svg):
+    """SVG → PDF 1쪽. Modal 이미지에는 cairosvg(libcairo)가 있고, 로컬처럼 카이로가 없으면 PyMuPDF 로 대체한다."""
+    try:
+        import cairosvg
+        return cairosvg.svg2pdf(bytestring=svg.encode("utf-8"), output_width=595, output_height=842)
+    except Exception:
+        import pymupdf
+        # cairosvg 는 595×842 px 를 96dpi 로 읽어 446.25×631.5 pt 로 내보낸다 — 로컬 대체 경로도 같은 쪽 크기로
+        s = re.sub(r'width="595" height="842"', 'width="446.25" height="631.5"', svg, count=1)
+        d = pymupdf.open(stream=s.encode("utf-8"), filetype="svg")
+        try: return d.convert_to_pdf()
+        finally: d.close()
+
+
 def write_chord_sheet_pdf(sj, path, title):
-    import cairosvg
     from pypdf import PdfReader, PdfWriter
     w = PdfWriter()
     for svg in chord_sheet_pages(sj, title or sj.get("title") or "제목 없음"):
-        pdfb = cairosvg.svg2pdf(bytestring=svg.encode("utf-8"), output_width=595, output_height=842)
-        w.add_page(PdfReader(io.BytesIO(pdfb)).pages[0])
+        w.add_page(PdfReader(io.BytesIO(_svg_to_pdf_bytes(svg))).pages[0])
     with open(path, "wb") as f: w.write(f)
     return path
 
