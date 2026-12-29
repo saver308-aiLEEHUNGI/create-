@@ -97,6 +97,7 @@ export async function POST(req: Request) {
   const lyricsTimed = sanitizeTimedLines(b.lyricsTimed);
   const options: StartJobOptions = {
     satb: b.satb === true,
+    duet: b.duet === true,
     ...(b.feel === "slow" || b.feel === "fast" ? { feel: b.feel as string } : {}),
     ...(bpm >= 40 && bpm <= 240 ? { bpm } : {}),
     ...(meter ? { meter } : {}),

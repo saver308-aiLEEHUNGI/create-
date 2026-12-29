@@ -52,6 +52,7 @@ const SAVE_ERR: Record<string, string> = {
   bad_satb: "4부 구성이 올바르지 않습니다.",
   bar_count: "마디 수는 바꿀 수 없습니다.",
   satb_mismatch: "4부 구성은 바꿀 수 없습니다.",
+  duet_mismatch: "2부 구성은 바꿀 수 없습니다.",
   save_busy: "앞서 누른 저장이 아직 끝나지 않았습니다. 잠시 후 다시 눌러 주세요. (고친 내용은 화면에 그대로 있습니다)",
   save_limit: "짧은 시간에 저장을 많이 하셨습니다. 잠시 후 다시 저장해 주세요. (고친 내용은 화면에 그대로 있습니다)",
   too_big_score: "악보 내용이 너무 큽니다.",

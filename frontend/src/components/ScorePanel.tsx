@@ -48,7 +48,7 @@ function uploadToPutUrl(url: string, file: File, contentType: string, onProgress
 export const SCORE_NOTICE = {
   title: "AI가 만드는 악보 초안입니다 · 전 회원 무료 (한 달에 5곡)",
   lines: [
-    "음 높이, 박자, 가사 위치, 코드가 조금 틀릴 수 있습니다. 결과 파일: 멜로디·혼성 4부 PDF/MusicXML · 가사+코드 요약 PDF · MIDI(.mid) · 🎧 L/R 검산 음원 · 보컬/반주 스템 MP3(혼성 4부는 파트별 연습 MP3 포함).",
+    "음 높이, 박자, 가사 위치, 코드가 조금 틀릴 수 있습니다. 결과 파일: 멜로디·2부(S+A)·혼성 4부 PDF/MusicXML · 가사+코드 요약 PDF · MIDI(.mid) · 🎧 L/R 검산 음원 · 보컬/반주 스템 MP3(2부·4부는 파트별 연습 MP3 포함).",
     "🎧 L/R 검산 음원은 왼쪽 귀(L)=악보 피아노, 오른쪽 귀(R)=원곡 보컬입니다. 이어폰으로 들으면 틀린 마디를 귀로 바로 잡을 수 있습니다.",
     "완성된 악보는 이 화면에서 직접 고치고 저장할 수 있습니다(원클릭 조옮김 · 실시간 검산 재생 · 수정·저장은 횟수 차감 없음, 저장은 1시간 20번·하루 40번까지).",
     "한 달 무료 악보는 5곡이며 매월 1일 0시에 새로 채워집니다. 같은 곡은 처음 만든 뒤 3번까지 횟수 차감 없이 다시 만들 수 있고, 실패한 작업은 횟수에서 빠지지 않습니다.",
@@ -58,6 +58,7 @@ export const SCORE_NOTICE = {
   unsupported: ["노래가 없는 연주곡", "랩이 중심인 곡", "박자가 계속 바뀌는 곡", "6/8박자 곡(3/4 묶음으로 대신 적음)"],
   unsupportedNote: "이런 곡은 악보가 크게 틀릴 수 있고, 악보가 만들어지면 횟수가 차감됩니다.",
   satb: "혼성 4부는 시험 기능입니다. 소프라노(주선율)는 원곡에서 추출하고, 알토·테너·베이스는 AI가 새로 붙인 편곡입니다. 화성학 규칙으로 자동 검사·교정하지만 부르기 전에 꼭 확인하고 고쳐 주세요.",
+  arrangement: "2부·4부의 알토·테너·베이스는 AI 편곡 · 시험 기능입니다. 화성학 규칙으로 자동 검사·교정하지만 부르기 전에 꼭 확인하고 고쳐 주세요.",
   credit: "악보 만들기 기능은 Ultimate Vocal Remover(Anjok07, aufr33)의 UVR-MDX-NET 모델과 Alibaba Group FunAudioLLM의 SenseVoice 모델을 사용합니다.",
 };
 
@@ -131,6 +132,7 @@ export default function ScorePanel({
   const [lyricsFileErr, setLyricsFileErr] = useState("");
   const [feel, setFeel] = useState("");
   const [satb, setSatb] = useState(false);
+  const [duet, setDuet] = useState(false);
   // 선택 입력(더 정확하게 만들기)
   const [bpmStr, setBpmStr] = useState("");
   const [meter, setMeter] = useState("");
@@ -268,6 +270,7 @@ export default function ScorePanel({
         lyrics,
         feel,
         satb,
+        duet,
         consent: ok1 && ok2,
         styleMode,
         ...(bpmStr && bpmNum >= 40 && bpmNum <= 240 ? { bpm: bpmNum } : {}),
@@ -377,13 +380,50 @@ export default function ScorePanel({
             <option value="fast">보통·빠른 곡</option>
           </select>
         </label>
-        <label className="flex items-center gap-1.5 text-[0.78rem] font-semibold">
-          <input type="checkbox" checked={satb} onChange={(e) => setSatb(e.target.checked)} /> 혼성 4부 편곡도 받기 <b className="text-gold">(시험 기능)</b>
-        </label>
       </div>
-      {satb ? (
-        <p role="note" className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] leading-relaxed text-muted">
-          {SCORE_NOTICE.satb}
+
+      {/* 편성 선택 — 1부(멜로디)는 항상 기본 포함, 2부(S+A)·4부(SATB)는 토글 */}
+      <div className="grid gap-1" role="group" aria-label="악보 편성 선택" data-score-arrangement>
+        <span className="text-[0.78rem] font-semibold">
+          편성 선택 <span className="font-normal text-muted">(1부 멜로디는 항상 포함 · 여러 개 함께 고를 수 있습니다)</span>
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            aria-pressed="true"
+            className="rounded-full border border-primary bg-primary px-3 py-1 text-[0.76rem] font-extrabold text-white"
+            data-score-part="solo"
+          >
+            1부 멜로디 <span className="text-[0.62rem] font-bold opacity-90">기본 포함</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={duet}
+            className={`rounded-full border px-3 py-1 text-[0.76rem] font-extrabold ${duet ? "border-primary bg-primary text-white" : "border-line bg-surface2 text-muted"}`}
+            onClick={() => setDuet((v) => !v)}
+            data-score-part="duet"
+          >
+            2부 (S+A) <span className="text-[0.62rem] font-bold opacity-90">소프라노+알토</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={satb}
+            className={`rounded-full border px-3 py-1 text-[0.76rem] font-extrabold ${satb ? "border-primary bg-primary text-white" : "border-line bg-surface2 text-muted"}`}
+            onClick={() => setSatb((v) => !v)}
+            data-score-part="satb"
+          >
+            4부 (SATB) <span className="text-[0.62rem] font-bold opacity-90">혼성 합창단</span>
+          </button>
+        </div>
+        <span className="text-[0.66rem] leading-relaxed text-muted" data-score-arrangement-desc>
+          지금 편성: <b>1부 멜로디</b>
+          {duet ? " + 2부 (S+A)" : ""}
+          {satb ? " + 4부 (SATB)" : ""} · 2부는 여성 중창·작은 교회·듀엣용, 4부는 혼성 합창단용
+        </span>
+      </div>
+      {duet || satb ? (
+        <p role="note" className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] leading-relaxed text-muted" data-score-arrangement-note>
+          {SCORE_NOTICE.arrangement}
         </p>
       ) : null}
 

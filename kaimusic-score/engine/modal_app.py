@@ -100,7 +100,7 @@ def make_score(job: dict):
             res = transcribe(src, job.get("lyrics", ""), job.get("title", ""), os.path.join(d, "out"),
                              bpm=o.get("bpm"), key=o.get("key"), feel=o.get("feel"), satb=bool(o.get("satb")), progress=print,
                              vocal_stem_path=stem_path, bpm_hint=o.get("bpm"), meter_hint=o.get("meter"), key_hint=o.get("key"),
-                             lyrics_timed=o.get("lyrics_timed"), style_mode=o.get("style_mode"))
+                             lyrics_timed=o.get("lyrics_timed"), style_mode=o.get("style_mode"), duet=bool(o.get("duet")))
             files = res.pop("files")
             for k, p in files.items():
                 u = (job.get("upload_urls") or {}).get(k)

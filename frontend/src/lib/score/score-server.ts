@@ -35,6 +35,13 @@ export const FILES = {
   melody_xml: ["멜로디 악보 (수정용).musicxml", "xml"],
   satb_pdf: ["혼성 4부.pdf", "pdf"],
   satb_xml: ["혼성 4부 (수정용).musicxml", "xml"],
+  duet_pdf: ["2부 (S+A).pdf", "pdf"],
+  duet_xml: ["2부 (S+A) (수정용).musicxml", "xml"],
+  duet_midi: ["2부 (S+A) MIDI.mid", "midi"],
+  duet_S_focus_mp3: ["2부 소프라노 파트 강조.mp3", "mp3"],
+  duet_A_focus_mp3: ["2부 알토 파트 강조.mp3", "mp3"],
+  duet_S_minus_mp3: ["2부 소프라노 빼고 MR.mp3", "mp3"],
+  duet_A_minus_mp3: ["2부 알토 빼고 MR.mp3", "mp3"],
   chord_sheet_pdf: ["가사·코드 요약 악보.pdf", "pdf"],
   midi: ["멜로디 MIDI.mid", "midi"],
   verify_mp3: ["L-R 검산 음원 (L=악보·R=보컬).mp3", "mp3"],
@@ -52,15 +59,17 @@ export const FILES = {
 export type FileKey = keyof typeof FILES;
 export const FILE_KEYS = Object.keys(FILES) as FileKey[];
 /** 원본 음원에서 한 번만 만드는 파일(편집 저장 때 다시 그리는 폴더가 아니라 제자리 파일을 항상 가리킨다) */
-export const STATIC_KEYS: FileKey[] = ["vocal_mp3", "inst_mp3", "satb_S_focus_mp3", "satb_A_focus_mp3", "satb_T_focus_mp3", "satb_B_focus_mp3", "satb_S_minus_mp3", "satb_A_minus_mp3", "satb_T_minus_mp3", "satb_B_minus_mp3"];
+export const STATIC_KEYS: FileKey[] = ["vocal_mp3", "inst_mp3", "satb_S_focus_mp3", "satb_A_focus_mp3", "satb_T_focus_mp3", "satb_B_focus_mp3", "satb_S_minus_mp3", "satb_A_minus_mp3", "satb_T_minus_mp3", "satb_B_minus_mp3",
+  "duet_S_focus_mp3", "duet_A_focus_mp3", "duet_S_minus_mp3", "duet_A_minus_mp3"];
 /** 편집 저장(PUT) 때 다시 만드는 파일 */
-export const RENDER_KEYS: FileKey[] = ["melody_pdf", "melody_xml", "satb_pdf", "satb_xml", "chord_sheet_pdf", "midi", "verify_mp3"];
+export const RENDER_KEYS: FileKey[] = ["melody_pdf", "melody_xml", "satb_pdf", "satb_xml", "duet_pdf", "duet_xml", "duet_midi", "chord_sheet_pdf", "midi", "verify_mp3"];
 /** 원본 초안은 scores/{job}/{k}, 수정본은 scores/{job}/{rev}/{k}. 수정본이 원본 파일을 덮어쓰지 않는다. */
 export const fileKey = (job: string, k: FileKey, rev?: string | null) => (rev && !STATIC_KEYS.includes(k) ? `scores/${job}/${rev}/${k}` : `scores/${job}/${k}`);
 /** 수정본이 없을 때(원본) 결과 파일 목록에서 스템·연습 음원은 제자리 파일, 나머지는 그대로 */
-export function renderKeysFor(score: { satb?: unknown }, hasVerify: boolean): FileKey[] {
+export function renderKeysFor(score: { satb?: unknown; duet?: unknown }, hasVerify: boolean): FileKey[] {
   const keys: FileKey[] = ["melody_pdf", "melody_xml", "chord_sheet_pdf", "midi"];
   if (score.satb) keys.push("satb_pdf", "satb_xml");
+  if (score.duet) keys.push("duet_pdf", "duet_xml", "duet_midi");
   if (hasVerify) keys.push("verify_mp3");
   return keys;
 }
@@ -120,6 +129,8 @@ export const staticKeyOf = (job: string, k: FileKey) => `scores/${job}/${k}`;
 
 export interface StartJobOptions {
   satb: boolean;
+  /** 2부(S+A: 소프라노+알토) 편성 — 기본 false */
+  duet?: boolean;
   feel?: string;
   bpm?: number;
   meter?: string;
@@ -169,7 +180,7 @@ export async function r2GetObject(key: string, range?: string | null) {
 export async function startJob(job: StartJobInput) {
   const s3 = r2();
   const Bucket = env("R2_BUCKET");
-  const keys = FILE_KEYS.filter((k) => (k === "satb_pdf" || k === "satb_xml" || k.startsWith("satb_") ? job.options.satb : true));
+  const keys = FILE_KEYS.filter((k) => (k.startsWith("satb_") ? job.options.satb : k.startsWith("duet_") ? Boolean(job.options.duet) : true));
   const upload_urls = Object.fromEntries(
     await Promise.all(
       keys.map(async (k) => [

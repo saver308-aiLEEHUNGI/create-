@@ -898,7 +898,9 @@ def _harmony_scan(grids, chord_slots, B, ranges=SATB_RANGE):
         if t > 0:
             for i, a in enumerate(voices):
                 for b in voices[i + 1:]:
-                    pa0, pb0, pa1, pb1 = grids[a][t - 1], grids[b][t - 1], grids[a][t], grids[b][t]
+                    ga, gb = grids.get(a), grids.get(b)
+                    if ga is None or gb is None: continue
+                    pa0, pb0, pa1, pb1 = ga[t - 1], gb[t - 1], ga[t], gb[t]
                     if None in (pa0, pb0, pa1, pb1): continue
                     da, db = pa1 - pa0, pb1 - pb0
                     if da == 0 or db == 0 or (da > 0) != (db > 0): continue
@@ -1066,6 +1068,130 @@ def fix_satb_harmony(g, A, T, Bs, CH, b0, b1, max_rounds=3):
     return A, T, Bs, report
 
 
+# ------------------------------------------------------------ 6-2. 2부(S+A) 편곡·화성 검사 (선택)
+DUET_VOICES = ("S", "A")
+
+
+def _duet_scan(g, S_notes, A, CH, b0, b1):
+    """2부(S+A) 짝만 전수 검사한다(16분 칸). 반환: (cnt dict, sorted bars)."""
+    lo, hi = b0 * g.bar, b1 * g.bar
+    slots = _chord_slot_map(CH, g, b0, b1)
+    grids = {"S": _voice_grid(S_notes, lo, hi), "A": _voice_grid(A, lo, hi)}
+    return _harmony_scan(grids, slots, g.bar)
+
+
+def fix_duet_harmony(g, A, CH, b0, b1, max_rounds=3):
+    """2부(S+A)의 알토(A)를 화성학 규칙으로 자동 검사·교정한다. 소프라노(g.notes)는 건드리지 않는다.
+    규칙: 알토 음역 · S<A 성부 교차 금지 · S-A 반음/장7도·트라이턴 충돌 회피 · 병행 5도·8도 완화.
+    그래도 남으면 알토를 소프라노 유니즌으로 내려 확실히 없앤다.
+    반환: (A, report)."""
+    lo, hi = b0 * g.bar, b1 * g.bar; B = g.bar
+    slots = _chord_slot_map(CH, g, b0, b1)
+    n = hi - lo
+    gridS = _voice_grid(g.notes, lo, hi); gridA, ownerA = _voice_grid(A, lo, hi, True)
+    before_cnt, _ = _harmony_scan({"S": gridS, "A": gridA}, slots, B); before_issues = sum(before_cnt.values())
+
+    def set_pitch(t, newp):
+        own = ownerA[t]
+        if own is None: return False
+        oi, si = own; a, e, old = A[oi]["n"][si]
+        if int(newp) == int(old): return False
+        A[oi]["n"][si] = (a, e, int(newp))
+        for k in range(max(0, a - lo), min(n, e - lo)):
+            if ownerA[k] == own: gridA[k] = int(newp)
+        return True
+
+    def hard_bad(t, p):
+        """교차·음역·불협화음 — 병행 5·8도보다 먼저 없애야 하는 위반."""
+        sp = gridS[t]
+        if not (SATB_RANGE["A"][0] <= p <= SATB_RANGE["A"][1]): return True
+        if sp is not None:
+            if sp < p: return True
+            d = abs(sp - p) % 12; pcs = _chord_pcs(slots[t])
+            if d in (1, 11) or (d == 6 and (sp % 12 not in pcs or p % 12 not in pcs)): return True
+        return False
+
+    def bad_at(t, p):
+        if hard_bad(t, p): return True
+        sp = gridS[t]
+        if t > 0 and sp is not None and gridS[t - 1] is not None and gridA[t - 1] is not None:
+            dv, dq = p - gridA[t - 1], sp - gridS[t - 1]
+            if dv != 0 and dq != 0 and (dv > 0) == (dq > 0):
+                i0, i1 = abs(gridS[t - 1] - gridA[t - 1]) % 12, abs(sp - p) % 12
+                if (i0 == 7 and i1 == 7) or (i0 == 0 and i1 == 0): return True
+        return False
+
+    for _ in range(max_rounds):
+        cnt, _ = _harmony_scan({"S": gridS, "A": gridA}, slots, B)
+        if sum(cnt.values()) == 0: break
+        changed = False
+        for t in range(n):
+            cur = gridA[t]
+            if cur is None or not bad_at(t, cur): continue
+            sp = gridS[t]; pcs = _chord_pcs(slots[t]) | {(int(slots[t][0]) + 10) % 12}
+            top = min(SATB_RANGE["A"][1], sp) if sp is not None else SATB_RANGE["A"][1]
+            if top < SATB_RANGE["A"][0]: top = SATB_RANGE["A"][1]
+            cands = sorted([p for p in range(SATB_RANGE["A"][0], top + 1) if p % 12 in pcs and p != cur], key=lambda p: (abs(p - cur), -p))
+            pick = next((p for p in cands if not bad_at(t, p)), None)
+            if pick is None:
+                prev = gridA[t - 1] if t > 0 else None
+                if prev is not None and not hard_bad(t, prev): pick = int(prev)      # 제자리(움직임 0) → 병행 없음
+                else: pick = next((p for p in cands if not hard_bad(t, p)), None)
+            if pick is None and sp is not None and SATB_RANGE["A"][0] <= sp <= SATB_RANGE["A"][1]:
+                pick = int(sp)                                   # 소프라노 유니즌(교차·충돌 0)
+            if pick is not None and set_pitch(t, pick): changed = True
+        if not changed: break
+    # 안전 폴백 — 남은 교차·반음/장7도 충돌은 알토를 소프라노 유니즌으로
+    unison_fallbacks = 0
+    for t in range(n):
+        sp, ap = gridS[t], gridA[t]
+        if sp is None or ap is None: continue
+        d = abs(sp - ap) % 12; pcs = _chord_pcs(slots[t])
+        bad = sp < ap or d in (1, 11) or (d == 6 and (sp % 12 not in pcs or ap % 12 not in pcs))
+        if bad and SATB_RANGE["A"][0] <= sp <= SATB_RANGE["A"][1] and set_pitch(t, sp): unison_fallbacks += 1
+    after_cnt, after_bars = _harmony_scan({"S": gridS, "A": gridA}, slots, B)
+    report = dict(before_issues=int(before_issues), after_issues=int(sum(after_cnt.values())),
+                  fixed_count=int(max(0, before_issues - sum(after_cnt.values()))),
+                  remaining_bars=[int(x) for x in after_bars], unison_fallbacks=int(unison_fallbacks),
+                  before_detail={k: int(v) for k, v in before_cnt.items()}, after_detail={k: int(v) for k, v in after_cnt.items()})
+    return A, report
+
+
+def build_harmony_voices(g, notes, b0, b1, satb=False, duet=False):
+    """주선율 notes 사본으로 화성 성부를 만든다.
+    satb=True → 소프라노(S)+알토(A)+테너(T)+베이스(B) 4부, duet=True → 소프라노(S)+알토(A) 2부.
+    둘 다 True 면 한 번 편곡한 S/A/T/B 를 4부·2부 결과에 함께 쓴다(2부는 그중 S+A 만).
+    소프라노는 normalize_melody_octave(..., satb=True) 로 음역 정규화, A/T/B 는 arrange_satb → fix_satb_harmony(4부 검사·교정)
+    → 2부는 fix_duet_harmony(S+A 전용 재검사). 소프라노의 가사·띄어쓰기 필드(o['c'], o['we'])는 복사로 그대로 보존한다.
+    반환: dict(S, A, T, B, CH, soprano_norm, satb_report, duet_report, warnings)."""
+    S_notes = [dict(o, n=list(o["n"])) for o in notes]
+    out = dict(S=S_notes, A=None, T=None, B=None, CH=None, soprano_norm=None, satb_report=None, duet_report=None, warnings=[])
+    if not (satb or duet): return out
+    sop_norm = normalize_melody_octave(S_notes, satb=True)
+    out["soprano_norm"] = sop_norm; out["warnings"].extend(sop_norm["warnings"])
+    gs = copy.copy(g); gs.notes = S_notes
+    (A0, T0, B0), CH = arrange_satb(gs, b0, b1)
+    pre = _duet_scan(gs, S_notes, A0, CH, b0, b1) if duet else None     # 2부 전용 '교정 전' S+A 상태
+    A, T, Bs, satb_report = fix_satb_harmony(gs, A0, T0, B0, CH, b0, b1)
+    out.update(A=A, T=T, B=Bs, CH=CH, satb_report=satb_report)
+    if duet:
+        A, d_rep = fix_duet_harmony(gs, A, CH, b0, b1)
+        out["A"] = A
+        pre_cnt, _ = pre
+        after_cnt, after_bars = _duet_scan(gs, S_notes, A, CH, b0, b1)
+        sp = [p for o in S_notes for _, _, p in o["n"]]; ap = [p for o in A for _, _, p in o["n"]]
+        out["duet_report"] = dict(
+            voices="S+A", before_issues=int(sum(pre_cnt.values())), after_issues=int(sum(after_cnt.values())),
+            fixed_count=int(max(0, sum(pre_cnt.values()) - sum(after_cnt.values()))),
+            remaining_bars=[int(x) for x in after_bars], unison_fallbacks=int(d_rep["unison_fallbacks"]),
+            before_detail={k: int(v) for k, v in pre_cnt.items()}, after_detail={k: int(v) for k, v in after_cnt.items()},
+            soprano_octave_lift=int(satb_report.get("soprano_octave_lift", 0)),
+            soprano_median=round(float(np.median(sp)), 1) if sp else None,
+            alto_median=round(float(np.median(ap)), 1) if ap else None,
+            alto_range=[int(min(ap)), int(max(ap))] if ap else None)
+    return out
+
+
 # ------------------------------------------------------------ 7. 악보 그리기
 def _pieces(p, L, B):
     r = []
@@ -1216,10 +1342,11 @@ def _save(parts, path, title, wide=False):
 
 # ------------------------------------------------------------ 밖에서 부르는 함수
 def transcribe(audio, lyrics, title, out_dir, bpm=None, key=None, feel=None, satb=False, progress=lambda s: None,
-               vocal_stem_path=None, bpm_hint=None, meter_hint=None, key_hint=None, lyrics_timed=None, style_mode=None):
+               vocal_stem_path=None, bpm_hint=None, meter_hint=None, key_hint=None, lyrics_timed=None, style_mode=None, duet=False):
     """feel: "slow"(발라드) / "fast" / None(자동), meter_hint: "4/4"|"3/4"|"6/8"|None, style_mode: standard|faithful|simple.
     vocal_stem_path: 회원이 직접 올린 보컬 스템 파일(있으면 목소리 재분리를 건너뛴다).
     lyrics_timed: [{start,end,text}] 타임코드 가사(.lrc/.srt). 가사 글에 타임코드가 들어 있으면 자동으로 읽는다.
+    satb=True → 혼성 4부(SATB) 문서 추가, duet=True → 2부(S+A: 소프라노+알토) 문서·연습 MP3 추가(기본 False — 기존 반환 키 그대로).
     반환값: {'files': {...}, 'bpm':, 'key':, 'warnings': [...]}. 회원용 오류는 ScoreError."""
     import swift_f0
     from music21 import clef
@@ -1262,7 +1389,7 @@ def transcribe(audio, lyrics, title, out_dir, bpm=None, key=None, feel=None, sat
     # 혼성 4부(S)만 아래에서 소프라노 음역(C4~G5)에 맞게 따로 정규화한다.
     mel_norm = normalize_melody_octave(g.notes, satb=False)
     g.warnings.extend(w for w in mel_norm["warnings"] if w not in g.warnings)
-    S_raw = [dict(o, n=list(o["n"])) for o in g.notes] if satb else None   # 소프라노는 정규화 전 원본에서 따로 맞춘다(기준이 다르다)
+    S_raw = [dict(o, n=list(o["n"])) for o in g.notes] if (satb or duet) else None   # 소프라노는 정규화 전 원본에서 따로 맞춘다(기준이 다르다)
     progress("악보 그리기"); B = g.bar; b0 = g.notes[0]["n"][0][0] // B; b1 = (g.notes[-1]["n"][-1][1] + B - 1) // B
     p = os.path.join(out_dir, "melody"); _save([_part(g.notes, b0, b1, g, clef.TrebleClef(), "", g.chords)], p, title)
     files = {"melody_pdf": p + ".pdf", "melody_xml": p + ".musicxml"}
@@ -1270,39 +1397,58 @@ def transcribe(audio, lyrics, title, out_dir, bpm=None, key=None, feel=None, sat
               fifths=g.fifths, bars=_events_for(g.notes, b0, b1, g, g.chords), satb=None, style_mode=style_mode,
               lyrics=lyric_text)
     satb_notes = None
-    if satb:
+    duet_notes = None
+    if satb or duet:
         # 소프라노는 멜로디와 별도 사본 — 기준이 다르다(소프라노 C4=60 미만이면 +1옥타브, C4~G5)
-        S_notes = S_raw
-        sop_norm = normalize_melody_octave(S_notes, satb=True)
-        g.warnings.extend(w for w in sop_norm["warnings"] if w not in g.warnings)
-        gs = copy.copy(g); gs.notes = S_notes
-        (A, T, Bs), CH = arrange_satb(gs, b0, b1)
-        A, T, Bs, harmony_report = fix_satb_harmony(gs, A, T, Bs, CH, b0, b1)   # 화성학 규칙 기반 자동 검산·교정
-        p = os.path.join(out_dir, "satb")
-        _save([_part(S_notes, b0, b1, g, clef.TrebleClef(), "S", CH, voice="소프라노"), _part(A, b0, b1, g, clef.TrebleClef(), "A", first=False, voice="알토"),
-               _part(T, b0, b1, g, clef.Treble8vbClef(), "T", first=False, voice="테너"), _part(Bs, b0, b1, g, clef.BassClef(), "B", first=False, voice="베이스")], p, title + " (혼성 4부)", True)
-        files.update(satb_pdf=p + ".pdf", satb_xml=p + ".musicxml"); g.warnings.append("4부의 알토·테너·베이스는 AI가 새로 붙인 편곡입니다.")
-        sj["satb"] = dict(S=_events_for(S_notes, b0, b1, g, CH), A=_events_for(A, b0, b1, g, {}), T=_events_for(T, b0, b1, g, {}), B=_events_for(Bs, b0, b1, g, {}))
-        sj["harmony_report"] = harmony_report
-        if harmony_report.get("fixed_count", 0) > 0:
-            g.warnings.append(f"4부 화성 자동 검사로 {harmony_report['fixed_count']}곳을 고쳤습니다(화성학 규칙 기반 · 예술적 대위법 아님). 남은 확인 {len(harmony_report.get('remaining_bars', []))}마디.")
-        satb_notes = dict(S=S_notes, A=A, T=T, B=Bs)
+        # 4부(SATB)와 2부(S+A)는 같은 검증 파이프라인(normalize_melody_octave(satb=True) → arrange_satb → fix_satb_harmony)을 쓰고,
+        # 2부는 그중 S·A 만 뽑아 fix_duet_harmony(S+A 전용 검사)를 한 번 더 거친다.
+        hv = build_harmony_voices(g, S_raw, b0, b1, satb=satb, duet=duet)
+        S_notes, A, T, Bs, CH = hv["S"], hv["A"], hv["T"], hv["B"], hv["CH"]
+        g.warnings.extend(w for w in hv["warnings"] if w not in g.warnings)
+        harmony_report = hv["satb_report"]; duet_report = hv["duet_report"]
+        if satb:
+            p = os.path.join(out_dir, "satb")
+            _save([_part(S_notes, b0, b1, g, clef.TrebleClef(), "S", CH, voice="소프라노"), _part(A, b0, b1, g, clef.TrebleClef(), "A", first=False, voice="알토"),
+                   _part(T, b0, b1, g, clef.Treble8vbClef(), "T", first=False, voice="테너"), _part(Bs, b0, b1, g, clef.BassClef(), "B", first=False, voice="베이스")], p, title + " (혼성 4부)", True)
+            files.update(satb_pdf=p + ".pdf", satb_xml=p + ".musicxml"); g.warnings.append("4부의 알토·테너·베이스는 AI가 새로 붙인 편곡입니다.")
+            sj["satb"] = dict(S=_events_for(S_notes, b0, b1, g, CH), A=_events_for(A, b0, b1, g, {}), T=_events_for(T, b0, b1, g, {}), B=_events_for(Bs, b0, b1, g, {}))
+            sj["harmony_report"] = harmony_report
+            if harmony_report.get("fixed_count", 0) > 0:
+                g.warnings.append(f"4부 화성 자동 검사로 {harmony_report['fixed_count']}곳을 고쳤습니다(화성학 규칙 기반 · 예술적 대위법 아님). 남은 확인 {len(harmony_report.get('remaining_bars', []))}마디.")
+            satb_notes = dict(S=S_notes, A=A, T=T, B=Bs)
+        if duet:
+            # 2부(S+A) — 2단 오선(소프라노·알토), 별도 PDF·MusicXML·MIDI·파트별 연습 MP3
+            p = os.path.join(out_dir, "duet")
+            _save([_part(S_notes, b0, b1, g, clef.TrebleClef(), "S", CH, voice="소프라노"), _part(A, b0, b1, g, clef.TrebleClef(), "A", first=False, voice="알토")], p, title + " (2부 · S+A)", True)
+            files.update(duet_pdf=p + ".pdf", duet_xml=p + ".musicxml"); g.warnings.append("2부의 알토는 AI가 새로 붙인 편곡입니다(시험 기능).")
+            sj["duet"] = dict(S=_events_for(S_notes, b0, b1, g, CH), A=_events_for(A, b0, b1, g, {}))
+            sj["duet_report"] = duet_report
+            if duet_report.get("fixed_count", 0) > 0:
+                g.warnings.append(f"2부 화성 자동 검사로 {duet_report['fixed_count']}곳을 고쳤습니다(화성학 규칙 기반). 남은 확인 {len(duet_report.get('remaining_bars', []))}마디.")
+            duet_notes = dict(S=S_notes, A=A)
     sj["review_summary"] = compute_review_summary(sj)
     # 추가 산출물 — 하나가 실패해도 악보 본체는 성공시킨다
     offset = float(g.t0 + b0 * B * g.u); u = float(g.u)
     progress("검산 음원·MIDI·요약 PDF 만들기")
+    extra_files = []
+    if duet_notes:
+        extra_files.append(("duet_midi", lambda: write_duet_midi(sj, os.path.join(out_dir, "duet.mid"))))
     for key_, fn in (
         ("midi", lambda: write_midi(sj, os.path.join(out_dir, "melody.mid"))),
         ("chord_sheet_pdf", lambda: write_chord_sheet_pdf(sj, os.path.join(out_dir, "chord_sheet.pdf"), title)),
         ("vocal_mp3", lambda: write_mp3(vocal44, os.path.join(out_dir, "vocal.mp3"))),
         ("inst_mp3", lambda: write_mp3(inst44, os.path.join(out_dir, "inst.mp3"))),
         ("verify_mp3", lambda: make_verify_mp3(vocal44, sj, offset, u, os.path.join(out_dir, "verify.mp3"))),
-    ):
+    ) + tuple(extra_files):
         try: files[key_] = fn()
         except Exception:
             import traceback; traceback.print_exc()
     if satb_notes:                                    # 혼성 4부 파트별 연습 음원(내 파트 강조 + 내 파트 빼고)
         try: files.update(make_satb_practice_mp3s(satb_notes, sj, out_dir))
+        except Exception:
+            import traceback; traceback.print_exc()
+    if duet_notes:                                    # 2부(S+A) 파트별 연습 음원
+        try: files.update(make_duet_practice_mp3s(duet_notes, sj, out_dir))
         except Exception:
             import traceback; traceback.print_exc()
     return dict(files=files, bpm=round(g.bpm), beats=g.beats, key=NN[g.tonic] + ("m" if g.minor else ""), bars=b1 - b0, warnings=g.warnings, notice=NOTICE,
@@ -1381,10 +1527,20 @@ def render_score_json(sj, out_dir, fallback_title=""):
         _save([P("S", clef.TrebleClef(), "S", "소프라노", True), P("A", clef.TrebleClef(), "A", "알토", False),
                P("T", clef.Treble8vbClef(), "T", "테너", False), P("B", clef.BassClef(), "B", "베이스", False)], p, title + " (혼성 4부)", True)
         files.update(satb_pdf=p + ".pdf", satb_xml=p + ".musicxml")
+    duet = sj.get("duet")
+    if isinstance(duet, dict) and duet.get("S"):
+        P2 = lambda k, c, nm, vo, fi: _part_from_json(duet.get(k) or [], meta, c, nm, vo, fi, k == "S")
+        p = os.path.join(out_dir, "duet")
+        _save([P2("S", clef.TrebleClef(), "S", "소프라노", True), P2("A", clef.TrebleClef(), "A", "알토", False)], p, title + " (2부 · S+A)", True)
+        files.update(duet_pdf=p + ".pdf", duet_xml=p + ".musicxml")
     # MIDI 와 가사+코드 요약 PDF 는 실패해도 메인 악보 성공을 막지 않는다
     try: files["midi"] = write_midi(sj, os.path.join(out_dir, "melody.mid"))
     except Exception:
         import traceback; traceback.print_exc()
+    if isinstance(duet, dict) and duet.get("S"):
+        try: files["duet_midi"] = write_duet_midi(sj, os.path.join(out_dir, "duet.mid"))
+        except Exception:
+            import traceback; traceback.print_exc()
     try: files["chord_sheet_pdf"] = write_chord_sheet_pdf(sj, os.path.join(out_dir, "chord_sheet.pdf"), title)
     except Exception:
         import traceback; traceback.print_exc()
@@ -1487,6 +1643,14 @@ def write_midi(sj, path):
     open(path, "wb").write(build_midi(sj)); return path
 
 
+def write_duet_midi(sj, path):
+    """2부(S+A) MIDI — 멜로디·코드 트랙 + 소프라노(S)·알토(A) 트랙. (satb 없이 duet 만 있어도 만든다)"""
+    d = dict(sj); du = sj.get("duet") if isinstance(sj.get("duet"), dict) else {}
+    d["satb"] = {"S": du.get("S"), "A": du.get("A")}
+    with open(path, "wb") as f: f.write(build_midi(d))
+    return path
+
+
 # ------------------------------------------------------------ 10. L/R 검산 음원 · 파트별 연습 음원 · MP3 쓰기
 def _piano_tone(f, dur, sr, amp=0.22):
     n = max(1, int((dur + 0.06) * sr)); t = np.arange(n, dtype="f8") / sr
@@ -1550,23 +1714,35 @@ def make_verify_from_file(vocal_path, sj, timing, out_path, sr=44100):
     return make_verify_mp3(voc, sj, off, float(u), out_path, sr=sr, bitrate="160k")
 
 
-def make_satb_practice_mp3s(notes, sj, out_dir, sr=44100):
-    """혼성 4부 파트별 연습 음원: satb_{S,A,T,B}_focus_mp3(내 파트 1.0 · 나머지 0.28) / satb_{}_minus_mp3(내 파트 빼고)."""
+def _make_practice_mp3s(prefix, voice_bars, sj, out_dir, sr=44100):
+    """파트별 연습 음원 공통 생성기: {prefix}_{v}_focus_mp3(내 파트 1.0 · 나머지 0.28) / {prefix}_{v}_minus_mp3(내 파트 빼고)."""
     beats = int(sj.get("beats") or 4); u = 15.0 / float(sj.get("bpm") or 100); B = beats * 4
     total = int((len(sj.get("bars") or []) * B * u + 0.6) * sr)
-    satb = sj.get("satb") or {}
-    parts = {v: _fit_len(_synth_bars(satb.get(v) or [], beats, u, total, sr), total) for v in ("S", "A", "T", "B")}
+    voices = list(voice_bars)
+    parts = {v: _fit_len(_synth_bars(voice_bars.get(v) or [], beats, u, total, sr), total) for v in voices}
     out = {}
-    for v in ("S", "A", "T", "B"):
+    for v in voices:
         focus = np.zeros(total, "f4"); minus = np.zeros(total, "f4")
-        for w in ("S", "A", "T", "B"):
+        for w in voices:
             focus += parts[w] * (1.0 if w == v else 0.28)
             if w != v: minus += parts[w] * 0.9
         pk = float(np.abs(focus).max()); focus = focus * (0.85 / pk) if pk > 1e-6 else focus
         pk = float(np.abs(minus).max()); minus = minus * (0.85 / pk) if pk > 1e-6 else minus
-        out[f"satb_{v}_focus_mp3"] = write_mp3(focus, os.path.join(out_dir, f"satb_{v}_focus.mp3"), sr=sr, bitrate="96k")
-        out[f"satb_{v}_minus_mp3"] = write_mp3(minus, os.path.join(out_dir, f"satb_{v}_minus.mp3"), sr=sr, bitrate="96k")
+        out[f"{prefix}_{v}_focus_mp3"] = write_mp3(focus, os.path.join(out_dir, f"{prefix}_{v}_focus.mp3"), sr=sr, bitrate="96k")
+        out[f"{prefix}_{v}_minus_mp3"] = write_mp3(minus, os.path.join(out_dir, f"{prefix}_{v}_minus.mp3"), sr=sr, bitrate="96k")
     return out
+
+
+def make_satb_practice_mp3s(notes, sj, out_dir, sr=44100):
+    """혼성 4부 파트별 연습 음원: satb_{S,A,T,B}_focus_mp3(내 파트 1.0 · 나머지 0.28) / satb_{}_minus_mp3(내 파트 빼고)."""
+    satb = sj.get("satb") or {}
+    return _make_practice_mp3s("satb", {v: satb.get(v) for v in ("S", "A", "T", "B")}, sj, out_dir, sr)
+
+
+def make_duet_practice_mp3s(notes, sj, out_dir, sr=44100):
+    """2부(S+A) 파트별 연습 음원: duet_{S,A}_focus_mp3(내 파트 1.0 · 나머지 0.28) / duet_{S,A}_minus_mp3(내 파트 빼고 MR)."""
+    duet = sj.get("duet") or {}
+    return _make_practice_mp3s("duet", {v: duet.get(v) for v in ("S", "A")}, sj, out_dir, sr)
 
 
 def write_mp3(samples, path, sr=44100, bitrate="160k"):

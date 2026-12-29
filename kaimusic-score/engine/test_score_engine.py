@@ -3,6 +3,7 @@
 외부 모델(보컬 분리·SenseVoice·SwiftF0) 없이 합성 신호와 작은 score_json 으로 검증한다.
 """
 import io
+import copy
 import os
 import subprocess
 import sys
@@ -709,6 +710,150 @@ class AsrProofreadTest(unittest.TestCase):
         self.assertTrue(any("AI 받아쓰기 맞춤법·띄어쓰기 자동 보정 적용됨" in w for w in r["warnings"]))
         r2 = se.resolve_lyrics_text("", "어둠이아을가리고", proofreader=lambda t: dict(text=t, applied=False, method="none", label="교정 미적용"))
         self.assertTrue(any("자동 보정 미적용" in w for w in r2["warnings"]))
+
+
+class DuetTest(unittest.TestCase):
+    """2부(S+A) 편곡 — duet=True 만으로 소프라노+알토 성부·PDF/MusicXML/MIDI/연습 MP3 가 만들어지고,
+    duet+satb 동시 요청에도 둘 다 온전하며, 기본값(False)은 기존 반환 키를 그대로 둔다."""
+
+    def _notes(self, pitches, lyric="가"):
+        return [dict(c=lyric, we=(i % 2 == 0), n=[(i * 4, i * 4 + 4, p)]) for i, p in enumerate(pitches)]
+
+    def _chords(self, nbeats, tonic=11):
+        return {i: (tonic, 0) if (i // 4) % 2 == 0 else ((tonic + 7) % 12, 0) for i in range(nbeats)}
+
+    def _g(self, notes, nbeats=16, tonic=11):
+        g = se.Song(beats=4, tonic=tonic, minor=False, bpm=100)
+        g.notes = notes; g.chords = self._chords(nbeats, tonic)
+        return g
+
+    def _slots(self, bars, beats=4, nbars=4):
+        B = beats * 4; out = [None] * (nbars * B)
+        for bi, bar in enumerate(bars):
+            for ev in bar.get("events") or []:
+                if ev.get("rest"): continue
+                p = int(ev.get("midi", 0)); pos = int(ev.get("pos", 0)); dur = int(ev.get("dur", 0))
+                for t in range(pos, min(B, pos + dur)):
+                    out[bi * B + t] = p
+        return out
+
+    def _low_pitches(self):
+        return [47, 49, 51, 52, 49, 51, 54, 56, 54, 51, 49, 47, 51, 54, 56, 54]   # B2~G#3 수준의 낮게 잡힌 주선율
+
+    def test_build_harmony_voices_duet_only_keeps_lyrics_and_zero_cross(self):
+        notes = self._notes(self._low_pitches(), lyric="가")
+        keep = [(o["c"], o["we"]) for o in notes]
+        g = self._g(notes)
+        hv = se.build_harmony_voices(g, notes, 0, 4, satb=False, duet=True)
+        # 소프라노는 사본 — 가사·띄어쓰기 필드가 원문 그대로 보존된다
+        self.assertEqual([(o["c"], o["we"]) for o in hv["S"]], keep)
+        self.assertIsNot(hv["S"], notes); self.assertIsNot(hv["S"][0], notes[0])
+        self.assertEqual([(o["c"], o["we"]) for o in notes], keep)         # 원본 불변
+        self.assertEqual(len(hv["S"]), len(notes))
+        self.assertTrue(all(len(o["n"]) == 1 for o in hv["S"]))
+        self.assertGreaterEqual(float(np.median([p for o in hv["S"] for _, _, p in o["n"]])), 60)
+        # 알토가 있고, 2부 전용 화성 요약이 붙는다
+        self.assertTrue(hv["A"] and any(o["n"] for o in hv["A"]))
+        rep = hv["duet_report"]
+        self.assertEqual(rep["voices"], "S+A")
+        for k in ("before_issues", "after_issues", "fixed_count", "remaining_bars", "before_detail", "after_detail", "alto_range", "soprano_median", "alto_median"):
+            self.assertIn(k, rep)
+        self.assertEqual(rep["after_detail"]["cross"], 0)
+        self.assertEqual(rep["after_detail"]["clash"], 0)
+        self.assertEqual(rep["after_detail"]["range"], 0)
+        self.assertEqual(sum(rep["before_detail"].values()), rep["before_issues"])
+        self.assertEqual(sum(rep["after_detail"].values()), rep["after_issues"])
+        self.assertLessEqual(rep["after_issues"], rep["before_issues"])
+        # 성부 교차 S < A 0건 (음표에서 직접 16분 칸 전수 확인)
+        gs = copy.copy(g); gs.notes = hv["S"]
+        S_bars = se._events_for(hv["S"], 0, 4, gs, {})
+        A_bars = se._events_for(hv["A"], 0, 4, gs, {})
+        ss, aa = self._slots(S_bars), self._slots(A_bars)
+        both = [(s, a) for s, a in zip(ss, aa) if s is not None and a is not None]
+        self.assertGreater(len(both), 0)
+        self.assertEqual(sum(1 for s, a in both if s < a), 0)
+        self.assertEqual(sum(1 for s, a in both if abs(s - a) % 12 in (1, 11)), 0)
+        # 소프라노 가사 원문·띄어쓰기 100% 보존 (score_json bars 로 뽑아도 그대로)
+        orig = se._events_for(notes, 0, 4, g, {})
+        got = [e for b in S_bars for e in b["events"] if not e.get("rest") and e.get("lyric")]
+        want = [e for b in orig for e in b["events"] if not e.get("rest") and e.get("lyric")]
+        self.assertEqual([(e["lyric"], e.get("space_after")) for e in got], [(e["lyric"], e.get("space_after")) for e in want])
+
+    def test_build_harmony_voices_duet_and_satb_together(self):
+        notes = self._notes(self._low_pitches())
+        g = self._g(notes)
+        hv = se.build_harmony_voices(g, notes, 0, 4, satb=True, duet=True)
+        self.assertIsNotNone(hv["satb_report"]); self.assertIsNotNone(hv["duet_report"])
+        for v in ("S", "A", "T", "B"):
+            self.assertTrue(hv[v] and any(o["n"] for o in hv[v]), v)
+        # 4부와 2부가 같은 S/A 성부를 함께 쓴다
+        self.assertTrue(len(hv["S"]) == len(hv["A"]) > 0)
+        self.assertEqual(hv["duet_report"]["after_detail"]["cross"], 0)
+        self.assertEqual(hv["satb_report"]["after_detail"]["cross"], 0)
+
+    def test_render_score_json_duet_only_writes_duet_files(self):
+        from unittest import mock
+        beats = 4
+        mel = [_bar([_note(72, 0, 16, "도")], [dict(beat=0, symbol="C")])]
+        duet_notes = self._notes([72, 74, 76, 77])
+        g = self._g(duet_notes, nbeats=4, tonic=0)
+        hv = se.build_harmony_voices(g, duet_notes, 0, 1, satb=False, duet=True)
+        sj = dict(v=1, title="시험곡", bpm=100, beats=beats, key="C", tonic=0, minor=False, fifths=0, bars=mel, satb=None,
+                  duet=dict(S=se._events_for(hv["S"], 0, 1, g, {}), A=se._events_for(hv["A"], 0, 1, g, {})),
+                  duet_report=hv["duet_report"])
+        calls = []
+        def fake_save(parts, path, title, wide=False):
+            calls.append(dict(parts=parts, path=os.path.basename(path), title=title, wide=wide))
+            open(path + ".musicxml", "w").write("<xml/>"); open(path + ".pdf", "wb").write(b"%PDF")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(se, "_save", side_effect=fake_save):
+            files = se.render_score_json(sj, d)
+            self.assertIn("duet_pdf", files); self.assertIn("duet_xml", files); self.assertIn("duet_midi", files)
+            self.assertNotIn("satb_pdf", files); self.assertNotIn("satb_xml", files)
+            for k in ("melody_pdf", "melody_xml", "chord_sheet_pdf", "midi"):
+                self.assertIn(k, files)                                  # 기존 키 100% 유지
+            duet_call = [c for c in calls if c["path"] == "duet"][0]
+            self.assertEqual(duet_call["title"], "시험곡 (2부 · S+A)")
+            self.assertEqual(len(duet_call["parts"]), 2)
+            self.assertEqual([p.id for p in duet_call["parts"]], ["S", "A"])
+            self.assertTrue(duet_call["wide"])
+            data = open(files["duet_midi"], "rb").read()
+            self.assertEqual(data[:4], b"MThd")
+            self.assertEqual(int.from_bytes(data[10:12], "big"), 5)     # tempo + melody + chords + S + A
+            self.assertIn(b"Soprano", data); self.assertIn(b"Alto", data)
+            self.assertNotIn(b"Tenor", data); self.assertNotIn(b"Bass", data)
+            # duet 이 없는 기존 악보는 예전과 똑같다
+            files2 = se.render_score_json(dict(sj, duet=None, duet_report=None), d)
+            self.assertNotIn("duet_pdf", files2); self.assertNotIn("duet_midi", files2)
+
+    def test_duet_practice_files(self):
+        def shifted(bars, delta):
+            return [_bar([dict(ev, midi=ev["midi"] + delta, step=_nm(ev["midi"] + delta)[0], alter=_nm(ev["midi"] + delta)[1], octave=_nm(ev["midi"] + delta)[2]) if not ev.get("rest") else ev for ev in b["events"]], b["chords"]) for b in bars]
+        sj = _sample_score(satb=False)
+        sj["duet"] = dict(S=sj["bars"], A=shifted(sj["bars"], -4))
+        with tempfile.TemporaryDirectory() as d:
+            out = se.make_duet_practice_mp3s(None, sj, d)
+            self.assertEqual(set(out), {"duet_S_focus_mp3", "duet_S_minus_mp3", "duet_A_focus_mp3", "duet_A_minus_mp3"})
+            for k, p in out.items():
+                self.assertTrue(os.path.getsize(p) > 2000, k)
+                self.assertTrue(os.path.basename(p).startswith("duet_"), k)
+            s_focus = subprocess.run(["ffmpeg", "-v", "error", "-i", out["duet_S_focus_mp3"], "-f", "f32le", "-ac", "2", "-ar", "44100", "-"], capture_output=True).stdout
+            s_minus = subprocess.run(["ffmpeg", "-v", "error", "-i", out["duet_S_minus_mp3"], "-f", "f32le", "-ac", "2", "-ar", "44100", "-"], capture_output=True).stdout
+            a_focus = subprocess.run(["ffmpeg", "-v", "error", "-i", out["duet_A_focus_mp3"], "-f", "f32le", "-ac", "2", "-ar", "44100", "-"], capture_output=True).stdout
+            x = np.frombuffer(s_focus, "f4"); y = np.frombuffer(s_minus, "f4"); z = np.frombuffer(a_focus, "f4")
+            self.assertNotAlmostEqual(float(np.abs(x).mean()), float(np.abs(y).mean()), places=4)
+            self.assertLess(abs(float(np.corrcoef(x, z)[0, 1])), 0.999)
+
+    def test_transcribe_signature_duet_default_false(self):
+        import inspect
+        sig = inspect.signature(se.transcribe)
+        self.assertIn("duet", sig.parameters)
+        self.assertIs(sig.parameters["duet"].default, False)
+        self.assertIs(sig.parameters["satb"].default, False)
+        # source: satb·duet 어느 쪽만 켜도 성부 파이프라인이 돌고, 반환 키는 조건부다
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "score_engine.py"), encoding="utf8").read()
+        self.assertIn("if satb or duet:", src)
+        self.assertIn('files.update(duet_pdf=p + ".pdf", duet_xml=p + ".musicxml")', src)
+        self.assertIn('files.update(make_duet_practice_mp3s(duet_notes, sj, out_dir))', src)
 
 
 class ApiCompatTest(unittest.TestCase):

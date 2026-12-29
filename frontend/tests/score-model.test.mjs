@@ -8,6 +8,7 @@ import {
   normalizeScore,
   transposeScore,
   SATB_ORIGIN_NOTE,
+  DUET_ORIGIN_NOTE,
   midiOf,
 } from "../src/lib/score/score-model.ts";
 
@@ -206,4 +207,55 @@ test("transposeScore — 4부(SATB)도 함께 옮긴다", () => {
 test("SATB 출처 안내 문구", () => {
   assert.match(SATB_ORIGIN_NOTE, /소프라노.*원곡.*추출/);
   assert.match(SATB_ORIGIN_NOTE, /알토·테너·베이스.*AI.*편곡/);
+  assert.match(DUET_ORIGIN_NOTE, /2부·4부.*알토·테너·베이스.*AI 편곡/);
+  assert.match(DUET_ORIGIN_NOTE, /시험 기능/);
+});
+
+test("normalizeScore — 2부(duet) S/A 보존·검증·duet_report", () => {
+  const sc = baseScore();
+  const sBar = [bar([note(72, 0, 16, { confidence: 0.9, issue: "ok" })], [{ beat: 0, symbol: "C" }])];
+  const aBar = [bar([note(64, 0, 16)])];
+  sc.bars = sBar;
+  sc.duet = { S: sBar, A: aBar };
+  sc.duet_report = {
+    voices: "S+A",
+    before_issues: 4,
+    after_issues: 0,
+    fixed_count: 4,
+    remaining_bars: [],
+    before_detail: { cross: 2, clash: 2 },
+    after_detail: { cross: 0, clash: 0, range: 0, parallel: 0 },
+    alto_range: [64, 64],
+    soprano_median: 72,
+    alto_median: 64,
+  };
+  const r = normalizeScore(sc);
+  assert.equal(r.ok, true);
+  assert.equal(r.score.duet.S[0].events[0].midi, 72);
+  assert.equal(r.score.duet.A[0].events[0].midi, 64);
+  assert.equal(r.score.duet.S[0].chords[0].symbol, "C");
+  assert.equal(r.score.duet_report.voices, "S+A");
+  assert.equal(r.score.duet_report.fixed_count, 4);
+  assert.deepEqual(r.score.duet_report.after_detail, { cross: 0, clash: 0, range: 0, parallel: 0 });
+  assert.deepEqual(r.score.duet_report.alto_range, [64, 64]);
+  // 알토가 없거나 마디 수가 다르면 거부
+  assert.equal(normalizeScore({ ...sc, duet: { S: sBar } }).code, "bad_duet");
+  assert.equal(normalizeScore({ ...sc, duet: { S: sBar, A: [aBar[0], aBar[0]] } }).code, "bad_duet");
+  // duet 이 없는 기존 악보는 duet null (하위 호환)
+  assert.equal(normalizeScore(baseScore()).score.duet, null);
+});
+
+test("transposeScore — 2부(S+A)도 함께 옮긴다", () => {
+  const sc = baseScore();
+  const sBar = [bar([note(72, 0, 16)], [{ beat: 0, symbol: "C" }])];
+  sc.bars = sBar;
+  sc.duet = { S: sBar, A: [bar([note(64, 0, 16)])] };
+  const r = normalizeScore(sc);
+  assert.equal(r.ok, true);
+  const t = transposeScore(r.score, -2);
+  assert.equal(t.ok, true);
+  assert.equal(t.score.duet.S[0].events[0].midi, 70);
+  assert.equal(t.score.duet.A[0].events[0].midi, 62);
+  assert.equal(t.score.duet.S[0].chords[0].symbol, "Bb");
+  assert.equal(normalizeScore(t.score).ok, true);
 });

@@ -87,6 +87,7 @@ export async function PUT(req: Request, ctx: { params: Promise<{ jobId: string }
   // 초안의 뼈대는 바꿀 수 없다 — 마디 수, 4부 유무
   if (score.bars.length !== draft.bars.length) return NextResponse.json({ code: "bar_count" }, { status: 422 });
   if (Boolean(draft.satb) !== Boolean(score.satb)) return NextResponse.json({ code: "satb_mismatch" }, { status: 422 });
+  if (Boolean(draft.duet) !== Boolean(score.duet)) return NextResponse.json({ code: "duet_mismatch" }, { status: 422 });
   score.title = job.title;
 
   const s = db();

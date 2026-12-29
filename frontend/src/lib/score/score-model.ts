@@ -67,6 +67,28 @@ export interface ScoreSatb {
   B: ScoreBar[];
 }
 
+/** 2부(S+A) — 소프라노(주선율)와 알토(AI 편곡) 2단 악보 */
+export interface ScoreDuet {
+  S: ScoreBar[];
+  A: ScoreBar[];
+}
+
+/** 2부(S+A) 전용 화성 규칙 자동 교정 요약 */
+export interface DuetReport {
+  voices: "S+A";
+  before_issues: number;
+  after_issues: number;
+  fixed_count: number;
+  remaining_bars: number[];
+  unison_fallbacks?: number;
+  before_detail?: Record<string, number>;
+  after_detail?: Record<string, number>;
+  soprano_octave_lift?: number;
+  soprano_median?: number | null;
+  alto_median?: number | null;
+  alto_range?: [number, number] | null;
+}
+
 export interface ScoreJson {
   v: 1;
   title: string;
@@ -78,10 +100,14 @@ export interface ScoreJson {
   fifths: number;
   bars: ScoreBar[];
   satb?: ScoreSatb | null;
+  /** 2부(S+A) 편곡 — duet=True 로 만든 악보에만 있다 */
+  duet?: ScoreDuet | null;
   /** 엔진이 붙인 AI 자체 검산 요약(음표 신호등 집계) */
   review_summary?: ReviewSummary;
   /** 혼성 4부 화성학 규칙 자동 교정 결과 */
   harmony_report?: HarmonyReport;
+  /** 2부(S+A) 전용 화성 요약 */
+  duet_report?: DuetReport;
   /** 수노 창법 정리 모드(standard/faithful/simple) */
   style_mode?: string;
 }
@@ -329,6 +355,7 @@ export function normalizeScore(input: unknown): NormalizeResult {
     ...(typeof s.minor === "boolean" ? { minor: s.minor } : {}),
     bars,
     satb: null,
+    duet: null,
   };
   if (s.satb && typeof s.satb === "object") {
     const sa = s.satb as Record<string, unknown>;
@@ -340,7 +367,45 @@ export function normalizeScore(input: unknown): NormalizeResult {
     }
     score.satb = out as ScoreSatb;
   }
+  if (s.duet && typeof s.duet === "object") {
+    const du = s.duet as Record<string, unknown>;
+    const out: Partial<ScoreDuet> = {};
+    for (const k of ["S", "A"] as const) {
+      const v = normalizeBars(du[k], beats, bars.length);
+      if (!v) return { ok: false, code: "bad_duet" };
+      out[k] = v;
+    }
+    score.duet = out as ScoreDuet;
+  }
   if (typeof s.style_mode === "string" && ["standard", "faithful", "simple"].includes(s.style_mode)) score.style_mode = s.style_mode;
+  const dr = s.duet_report;
+  if (dr && typeof dr === "object" && !Array.isArray(dr)) {
+    const h = dr as Record<string, unknown>;
+    const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.max(0, Math.round(x)) : 0);
+    const detail = (x: unknown): Record<string, number> | undefined => {
+      if (!x || typeof x !== "object" || Array.isArray(x)) return undefined;
+      const o: Record<string, number> = {};
+      for (const [k, v] of Object.entries(x as Record<string, unknown>)) if (typeof v === "number" && Number.isFinite(v)) o[k] = Math.max(0, Math.round(v));
+      return o;
+    };
+    const bd = detail(h.before_detail);
+    const ad = detail(h.after_detail);
+    const ar = Array.isArray(h.alto_range) && h.alto_range.length === 2 && h.alto_range.every((x) => typeof x === "number" && Number.isFinite(x)) ? ([h.alto_range[0], h.alto_range[1]] as [number, number]) : null;
+    score.duet_report = {
+      voices: "S+A",
+      before_issues: num(h.before_issues),
+      after_issues: num(h.after_issues),
+      fixed_count: num(h.fixed_count),
+      remaining_bars: Array.isArray(h.remaining_bars) ? h.remaining_bars.filter((x): x is number => typeof x === "number" && Number.isFinite(x)).slice(0, 400) : [],
+      ...(typeof h.unison_fallbacks === "number" ? { unison_fallbacks: num(h.unison_fallbacks) } : {}),
+      ...(bd ? { before_detail: bd } : {}),
+      ...(ad ? { after_detail: ad } : {}),
+      ...(typeof h.soprano_octave_lift === "number" ? { soprano_octave_lift: num(h.soprano_octave_lift) } : {}),
+      ...(typeof h.soprano_median === "number" && Number.isFinite(h.soprano_median) ? { soprano_median: h.soprano_median } : {}),
+      ...(typeof h.alto_median === "number" && Number.isFinite(h.alto_median) ? { alto_median: h.alto_median } : {}),
+      ...(ar ? { alto_range: ar } : {}),
+    };
+  }
   const hr = s.harmony_report;
   if (hr && typeof hr === "object" && !Array.isArray(hr)) {
     const h = hr as Record<string, unknown>;
@@ -380,6 +445,8 @@ export function getVoiceBars(score: ScoreJson, voice: "melody" | "S" | "A" | "T"
 export const VOICE_LABEL: Record<string, string> = { melody: "멜로디", S: "소프라노", A: "알토", T: "테너", B: "베이스" };
 /** 혼성 4부 안내 — 소프라노는 원곡 추출, 알토·테너·베이스는 AI 편곡(시험 기능) */
 export const SATB_ORIGIN_NOTE = "소프라노(주선율)는 원곡에서 추출하고, 알토·테너·베이스는 AI가 새로 붙인 편곡(시험 기능)입니다.";
+/** 2부·4부 편성 안내 (간결 문구) */
+export const DUET_ORIGIN_NOTE = "2부·4부의 알토·테너·베이스는 AI 편곡 · 시험 기능";
 
 /** 음표 하나의 신호등 등급. confidence 가 없는 이전 버전 악보는 neutral(중립). 엔진 규칙과 같은 기준. */
 export function noteGrade(ev: Pick<ScoreEvent, "confidence" | "issue">): NoteGrade {
@@ -459,6 +526,13 @@ export function transposeScore(score: ScoreJson, semitones: number): TransposeRe
     }
     satb = next as ScoreSatb;
   }
+  let duet: ScoreDuet | null = null;
+  if (score.duet) {
+    const S = shiftBars(score.duet.S);
+    const A = shiftBars(score.duet.A);
+    if (!S || !A) return { ok: false, code: "range" };
+    duet = { S, A };
+  }
   const baseTonic = Number.isInteger(score.tonic) ? (score.tonic as number) : 0;
   const newTonic = (((baseTonic + semitones) % 12) + 12) % 12;
   const minor = Boolean(score.minor);
@@ -480,6 +554,7 @@ export function transposeScore(score: ScoreJson, semitones: number): TransposeRe
     minor,
     bars: shiftChords(bars),
     satb: satb ? { S: shiftChords(satb.S), A: satb.A, T: satb.T, B: satb.B } : null,
+    duet: duet ? { S: shiftChords(duet.S), A: duet.A } : null,
   };
   outScore.review_summary = computeReviewSummary(outScore);
   return { ok: true, score: outScore, key };
