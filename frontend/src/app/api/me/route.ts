@@ -11,9 +11,11 @@ export async function GET(req: Request) {
   try {
     const session = await resolveSession(req);
     if (!session) {
-      return fail(401, "unauthorized", "로그인이 필요합니다.", { loginAvailable: true, demoAvailable: isDemoMode() });
+      /* 비로그인 방문은 오류가 아니다 — 200 으로 "손님"을 알려 주어 브라우저 콘솔에 401 빨간 에러가 쌓이지 않게 한다.
+         (인증이 필요한 실제 작업 API 는 그대로 401 을 돌려준다) */
+      return json({ user: null, demo: false, demoAvailable: isDemoMode() });
     }
-    return json({ user: session.user, demo: session.demo });
+    return json({ user: session.user, demo: session.demo, demoAvailable: isDemoMode() });
   } catch (err) {
     return serverFail("session_error", err, { demoAvailable: isDemoMode() });
   }

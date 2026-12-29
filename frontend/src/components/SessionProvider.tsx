@@ -36,10 +36,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const data = await apiFetch<{ user: SessionUser; demo: boolean }>("/api/me");
+      /* 비로그인은 200 + {user:null} 로 내려온다(콘솔 401 에러 제거) */
+      const data = await apiFetch<{ user: SessionUser | null; demo: boolean; demoAvailable?: boolean }>("/api/me");
       /* 내용이 같으면 같은 객체를 유지한다 — 탭 복귀 때마다 화면이 다시 불러와져 입력이 지워지는 것을 막는다 */
-      setUser((prev) => (prev && JSON.stringify(prev) === JSON.stringify(data.user) ? prev : data.user));
+      setUser((prev) => (prev && JSON.stringify(prev) === JSON.stringify(data.user) ? prev : data.user ?? null));
       setDemo(Boolean(data.demo));
+      setDemoAvailable(Boolean(data.demoAvailable));
     } catch (err) {
       if (err instanceof ApiClientError) {
         setDemoAvailable(Boolean((err.details as { demoAvailable?: boolean } | undefined)?.demoAvailable));
