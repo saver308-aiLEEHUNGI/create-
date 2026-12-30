@@ -78,3 +78,143 @@ export function selectArtistSongIds(
     .filter((id) => id.length > 0 && owners.get(id)?.userId === userId);
   return { userId, songIds };
 }
+
+/* ---------------- 공개 차트 스냅샷 로더 (서버 전용 · 시험 가능) ---------------- */
+
+export const ARTIST_SNAPSHOT_PAGE = 1000;
+export const ARTIST_SNAPSHOT_MAX_ROWS = 10000;
+export const ARTIST_SNAPSHOT_TTL_MS = 15_000;
+
+export interface ArtistSnapshotQueryResult {
+  data: unknown[] | null;
+  error: { message?: string } | null;
+}
+
+/** Supabase 클라이언트 중 이 로더가 쓰는 부분만 추린 구조 타입(시험에서 가짜 DB 를 넣기 위해) */
+export interface ArtistSnapshotDb {
+  from(table: string): {
+    select(columns: string): {
+      order(
+        column: string,
+        options: { ascending: boolean },
+      ): { range(from: number, to: number): PromiseLike<ArtistSnapshotQueryResult> };
+      in(column: string, ids: string[]): PromiseLike<ArtistSnapshotQueryResult>;
+    };
+  };
+}
+
+export interface ArtistPublicSnapshot {
+  at: number;
+  rows: Record<string, unknown>[];
+  owners: Map<string, SongOwnerInfo>;
+}
+
+/** 상태 코드가 있는 스냅샷 오류 — route 가 HTTP 응답으로 그대로 옮긴다 */
+export class ArtistSnapshotError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const INTERNAL_ERR_MESSAGE = "일시적인 서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.";
+
+// 공개 차트 스냅샷의 짧은 서버 메모리 캐시(15초).
+// 아무 키나 넣어도 보기 전체를 매번 다시 읽지 않게 하는 용도이며,
+// 사용자별 요소(audioUrl·isMine)는 캐시하지 않고 요청마다 계산한다.
+let snapshotCache: ArtistPublicSnapshot | null = null;
+let snapshotInflight: Promise<ArtistPublicSnapshot> | null = null;
+
+export function clearArtistSnapshotCache(): void {
+  snapshotCache = null;
+  snapshotInflight = null;
+}
+
+/**
+ * 공개 차트 뷰(v_chart_public) 전체 + 곡별 작성자 정보(wav_key·user_id·created_at)를 읽는다.
+ * - 뷰 페이지나 작성자 조회 묶음이 하나라도 실패하면 '일부 곡만 총 N곡'으로 보여 주지 않고
+ *   오류(500)로 끝낸다 — 이 기능의 약속이 '전부'이므로 화면의 '다시 시도'가 다시 받게 한다.
+ * - 상한(ARTIST_SNAPSHOT_MAX_ROWS)을 넘어 잘리는 경우도 503 오류로 알린다(조용한 누락 금지).
+ */
+export async function loadArtistPublicSnapshot(
+  db: ArtistSnapshotDb,
+  now: () => number = Date.now,
+): Promise<ArtistPublicSnapshot> {
+  if (snapshotCache && now() - snapshotCache.at < ARTIST_SNAPSHOT_TTL_MS) return snapshotCache;
+  if (snapshotInflight) return snapshotInflight;
+
+  const task = (async (): Promise<ArtistPublicSnapshot> => {
+    const rows: Record<string, unknown>[] = [];
+    for (let from = 0; from < ARTIST_SNAPSHOT_MAX_ROWS; from += ARTIST_SNAPSHOT_PAGE) {
+      const { data, error } = await db
+        .from("v_chart_public")
+        .select("*")
+        .order("rank", { ascending: true })
+        .range(from, from + ARTIST_SNAPSHOT_PAGE - 1);
+      if (error) {
+        console.error(`[api] artist_query_failed: ${error.message ?? "unknown"}`);
+        throw new ArtistSnapshotError(500, "artist_query_failed", INTERNAL_ERR_MESSAGE);
+      }
+      const chunk = (data ?? []) as Record<string, unknown>[];
+      rows.push(...chunk);
+      if (chunk.length < ARTIST_SNAPSHOT_PAGE) break;
+    }
+    if (rows.length >= ARTIST_SNAPSHOT_MAX_ROWS) {
+      // 상한을 넘는 공개 곡이 실제로 있는지 한 줄 더 확인 — 없으면(정확히 상한) 그대로 진행.
+      const { data: more, error: moreError } = await db
+        .from("v_chart_public")
+        .select("song_id")
+        .order("rank", { ascending: true })
+        .range(ARTIST_SNAPSHOT_MAX_ROWS, ARTIST_SNAPSHOT_MAX_ROWS);
+      if (moreError) {
+        console.error(`[api] artist_query_failed: ${moreError.message ?? "unknown"}`);
+        throw new ArtistSnapshotError(500, "artist_query_failed", INTERNAL_ERR_MESSAGE);
+      }
+      if ((more ?? []).length > 0) {
+        throw new ArtistSnapshotError(
+          503,
+          "chart_too_large",
+          "공개 차트가 너무 커서 지금은 전체 곡 목록을 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.",
+        );
+      }
+    }
+
+    const songIds = rows.map((row) => String(row.song_id ?? row.id ?? "")).filter((id) => id.length > 0);
+    const owners = new Map<string, SongOwnerInfo>();
+    const idChunks: string[][] = [];
+    for (let i = 0; i < songIds.length; i += 100) idChunks.push(songIds.slice(i, i + 100));
+    const lookups = await Promise.all(
+      idChunks.map((ids) => db.from("songs").select("id,wav_key,user_id,created_at").in("id", ids)),
+    );
+    for (const lookup of lookups) {
+      if (lookup.error) {
+        console.error(`[api] artist_owner_lookup_failed: ${lookup.error.message ?? "unknown"}`);
+        throw new ArtistSnapshotError(500, "artist_owner_lookup_failed", INTERNAL_ERR_MESSAGE);
+      }
+      for (const row of lookup.data ?? []) {
+        const r = row as { id?: unknown; wav_key?: unknown; user_id?: unknown; created_at?: unknown };
+        const id = String(r.id ?? "");
+        if (!id) continue;
+        owners.set(id, {
+          userId: String(r.user_id ?? ""),
+          wavKey: r.wav_key ? String(r.wav_key) : null,
+          createdAt: r.created_at ? String(r.created_at) : null,
+        });
+      }
+    }
+
+    const snap: ArtistPublicSnapshot = { at: now(), rows, owners };
+    snapshotCache = snap;
+    return snap;
+  })();
+
+  snapshotInflight = task;
+  try {
+    return await task;
+  } finally {
+    snapshotInflight = null;
+  }
+}

@@ -62,3 +62,29 @@ export function artistGenreRankLabel(item: ChartItem): string | null {
   if (!(item.rank > 0) || item.genreRank === null || item.genreRank === undefined) return null;
   return `${item.genre} ${item.genreRank}위`;
 }
+
+/** 등록일 표시 — UTC 문자열을 그대로 자르지 않고 한국시간(Asia/Seoul) 기준 YYYY-MM-DD 로 보여 준다 */
+export function artistDateLabel(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  try {
+    return d.toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" });
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+}
+
+/**
+ * 최신순 정렬이 의미 있으려면 등록일이 곡마다 달라야 한다.
+ * (2026-12-19 일괄 등록된 운영 23곡처럼 createdAt 이 모두 같으면 최신순 버튼을 숨긴다)
+ */
+export function canSortArtistByDate(items: ChartItem[]): boolean {
+  const times = new Set<number>();
+  for (const item of items) {
+    if (!item.createdAt) continue;
+    const t = Date.parse(item.createdAt);
+    if (!Number.isNaN(t)) times.add(t);
+  }
+  return times.size > 1;
+}

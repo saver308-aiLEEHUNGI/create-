@@ -12,7 +12,14 @@ import {
   type ChartItem,
   type ChartResponse,
 } from "@/lib/types";
-import { artistGenreRankLabel, artistRankLabel, sortArtistItems, summarizeArtistItems } from "@/lib/artist-songs";
+import {
+  artistDateLabel,
+  artistGenreRankLabel,
+  artistRankLabel,
+  canSortArtistByDate,
+  sortArtistItems,
+  summarizeArtistItems,
+} from "@/lib/artist-songs";
 import { GUEST_PREVIEW_SECONDS, MEMBER_MIN_COUNTED_LISTEN_SECONDS } from "@/lib/chart-audio";
 
 const PERIODS = [
@@ -66,6 +73,8 @@ export function ChartView() {
   const isGuestRef = useRef(true);
   isGuestRef.current = isGuest;
   const [current, setCurrent] = useState<ChartItem | null>(null);
+  // 재생을 시작한 목록(차트 목록 또는 모달의 현재 정렬 목록) — 다음 곡을 찾을 때 쓴다.
+  const [queueSnapshot, setQueueSnapshot] = useState<ChartItem[] | null>(null);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -164,7 +173,7 @@ export function ChartView() {
 
   /* ---------------- 재생 제어 ---------------- */
 
-  const togglePlay = useCallback((item: ChartItem) => {
+  const togglePlay = useCallback((item: ChartItem, fromQueue?: ChartItem[]) => {
     const audio = audioRef.current;
     if (!audio || !item.audioUrl) return;
 
@@ -191,6 +200,8 @@ export function ChartView() {
 
     currentRef.current = item;
     setCurrent(item);
+    // 새 곡을 틀 때 '어느 목록에서 틀었는지'를 기억한다(모달에서 틀면 모달 목록을 따라 다음 곡으로).
+    setQueueSnapshot(fromQueue && fromQueue.length > 0 ? fromQueue : null);
     setPlaying(false);
     setCurrentTime(0);
     setDuration(0);
@@ -290,13 +301,18 @@ export function ChartView() {
     lastTimeRef.current = t;
   }, [reportPlay]);
 
-  // 재생 큐 — 지금 재생 중인 곡이 차트 목록에 없고 모달(아티스트 전체 곡)에만 있으면 모달 목록을 따른다.
+  // 재생 큐 — 재생을 시작한 목록(차트 목록 또는 모달의 현재 정렬 목록)을 기억해 다음 곡을 찾는다.
+  // (모달에서 K-POP 곡을 틀었다가 차트의 발라드 목록으로 건너뛰는 일이 없게)
+  // 목록이 화면 상태(items·artistData)와 같은 곡이면 최신 객체(로그인 전환 후 완곡 URL 등)를 쓴다.
   const playbackQueue = useMemo(() => {
-    const modalList = artistData?.items ?? [];
     const curId = current?.songId;
-    if (curId && modalList.some((t) => t.songId === curId) && !items.some((t) => t.songId === curId)) return modalList;
+    if (queueSnapshot && curId && queueSnapshot.some((t) => t.songId === curId)) {
+      return queueSnapshot.map(
+        (t) => items.find((i) => i.songId === t.songId) ?? artistData?.items.find((i) => i.songId === t.songId) ?? t,
+      );
+    }
     return items;
-  }, [items, artistData, current]);
+  }, [queueSnapshot, items, artistData, current]);
 
   const findNext = useCallback((): ChartItem | null => {
     const cur = currentRef.current;
@@ -328,10 +344,10 @@ export function ChartView() {
       return;
     }
     setPlaying(false);
-    // 회원: 완곡 후 다음 곡 자동 재생
+    // 회원: 완곡 후 다음 곡 자동 재생 — 재생을 시작한 목록(playbackQueue) 순서를 따른다.
     const next = findNext();
-    if (next) togglePlay(next);
-  }, [findNext, togglePlay]);
+    if (next) togglePlay(next, playbackQueue);
+  }, [findNext, togglePlay, playbackQueue]);
 
   const seekTo = useCallback((value: number) => {
     const audio = audioRef.current;
@@ -612,7 +628,7 @@ export function ChartView() {
                   {artistData.summary.genreCount > 1 ? ` · ${artistData.summary.genreCount}개 장르` : ""}
                 </p>
               ) : null}
-              {artistData && artistData.items.length > 1 ? (
+              {artistData && canSortArtistByDate(artistData.items) ? (
                 <div className="mt-2 flex gap-1" role="group" aria-label="곡 정렬">
                   <button
                     type="button"
@@ -705,7 +721,9 @@ export function ChartView() {
                             <span>▶ {item.playCount.toLocaleString()}</span>
                             <span className="font-mono">{item.chartScore.toFixed(1)}점</span>
                             {item.artist !== artistSel.name ? <span>🎤 {item.artist}</span> : null}
-                            {item.createdAt ? <span className="font-mono">{item.createdAt.slice(0, 10)}</span> : null}
+                            {artistDateLabel(item.createdAt) ? (
+                              <span className="font-mono">{artistDateLabel(item.createdAt)}</span>
+                            ) : null}
                           </div>
                         </div>
                         {item.audioUrl ? (
@@ -716,7 +734,7 @@ export function ChartView() {
                             className={`btn-sub min-h-[30px] shrink-0 whitespace-nowrap px-2.5 py-1 text-[0.72rem] ${
                               isPlayingSong(item.songId) ? "!border-primary !bg-primary-soft !text-primary" : ""
                             }`}
-                            onClick={() => togglePlay(item)}
+                            onClick={() => togglePlay(item, artistSongs)}
                           >
                             {isPlayingSong(item.songId) ? "⏸ 정지" : "▶ 듣기"}
                           </button>
@@ -777,7 +795,7 @@ export function ChartView() {
                   data-player-next
                   aria-label="다음 곡"
                   className="btn-sub h-8 shrink-0 px-2 py-0 text-[0.72rem]"
-                  onClick={() => togglePlay(nextTrack)}
+                  onClick={() => togglePlay(nextTrack, playbackQueue)}
                 >
                   ⏭ 다음 곡
                 </button>

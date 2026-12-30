@@ -8,19 +8,18 @@ import { DEMO_CHART } from "@/lib/demo-data";
 import { buildChartRankMap } from "@/lib/chart-rank";
 import {
   ARTIST_KEY_RE,
+  ArtistSnapshotError,
   artistKeyForDemo,
+  loadArtistPublicSnapshot,
   resolveDemoArtistName,
   selectArtistSongIds,
-  type SongOwnerInfo,
+  type ArtistSnapshotDb,
 } from "@/lib/artist-key";
 import { summarizeArtistItems } from "@/lib/artist-songs";
 import type { ArtistChartResponse, ChartItem } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const PAGE = 1000;
-const MAX_ROWS = 10000;
 
 /**
  * 작성자(아티스트) 공개 곡 전부 — 순위표에서 🎤 아이디를 눌렀을 때 부른다.
@@ -30,6 +29,7 @@ const MAX_ROWS = 10000;
  * · 현재 화면의 장르 필터·TOP 50/300·scope 와 무관하게 그 작성자(계정)의 공개 곡 전부를 돌려준다.
  * · 작성자는 raw user_id·이메일이 아니라 불투명 artistKey(HMAC)로만 구분한다 —
  *   같은 표시명(artist_name)을 쓰는 다른 계정의 곡과 섞이지 않는다.
+ * · 조회가 일부라도 실패하거나 상한을 넘어 잘리면 '일부만 총 N곡'으로 속이지 않고 오류로 끝낸다.
  * · 바로 듣기 URL 정책은 /api/chart 와 동일: 로그인 회원 → R2 presigned GET(완곡),
  *   비회원 → /api/chart/preview/[songId] (서버가 60초만 잘라 주는 미리듣기).
  */
@@ -48,42 +48,8 @@ export async function GET(req: Request) {
 
   try {
     const db = getServiceClient();
-
-    // 공개 차트 뷰 전체를 순위순으로 읽는다(장르 필터 없음). 뷰의 where 조건이 곧 공개 가능 조건이다.
-    const rows: Record<string, unknown>[] = [];
-    for (let from = 0; from < MAX_ROWS; from += PAGE) {
-      const { data, error } = await db
-        .from("v_chart_public")
-        .select("*")
-        .order("rank", { ascending: true })
-        .range(from, from + PAGE - 1);
-      if (error) return serverFail("artist_query_failed", error);
-      const chunk = (data ?? []) as Record<string, unknown>[];
-      rows.push(...chunk);
-      if (chunk.length < PAGE) break;
-    }
-
-    // 뷰에는 user_id 가 없다 — 곡 ID 로 songs 테이블의 wav_key·user_id·created_at 만 서버에서 조회한다.
-    const songIds = rows.map((row) => String(row.song_id ?? row.id ?? "")).filter((id) => id.length > 0);
-    const owners = new Map<string, SongOwnerInfo>();
-    const idChunks: string[][] = [];
-    for (let i = 0; i < songIds.length; i += 100) idChunks.push(songIds.slice(i, i + 100));
-    const lookups = await Promise.all(
-      idChunks.map((ids) => db.from("songs").select("id,wav_key,user_id,created_at").in("id", ids)),
-    );
-    for (const lookup of lookups) {
-      if (lookup.error) continue; // 일부 조회가 실패해도 나머지 곡으로 계속 진행한다.
-      for (const row of lookup.data ?? []) {
-        const r = row as { id?: unknown; wav_key?: unknown; user_id?: unknown; created_at?: unknown };
-        const id = String(r.id ?? "");
-        if (!id) continue;
-        owners.set(id, {
-          userId: String(r.user_id ?? ""),
-          wavKey: r.wav_key ? String(r.wav_key) : null,
-          createdAt: r.created_at ? String(r.created_at) : null,
-        });
-      }
-    }
+    // 공개 차트 뷰 전체(순위순) + 곡별 작성자(wav_key·user_id·created_at) — 15초 스냅샷 캐시 공유.
+    const { rows, owners } = await loadArtistPublicSnapshot(db as unknown as ArtistSnapshotDb);
 
     // 같은 계정(user_id)의 공개 곡만 고른다 — 다른 계정의 동명(同名) 곡은 섞지 않는다.
     const { userId: matchedUserId, songIds: matchedSongIds } = selectArtistSongIds(rows, owners, key);
@@ -154,6 +120,7 @@ export async function GET(req: Request) {
       demo: false,
     });
   } catch (err) {
+    if (err instanceof ArtistSnapshotError) return fail(err.status, err.code, err.message);
     if (isDemoMode()) {
       const demo = demoArtist(key, updatedAt);
       if (demo) return json<ArtistChartResponse>(demo);

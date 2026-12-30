@@ -9,18 +9,24 @@ import {
   artistKeyForDemo,
   resolveDemoArtistName,
   selectArtistSongIds,
+  loadArtistPublicSnapshot,
+  clearArtistSnapshotCache,
+  ArtistSnapshotError,
 } from "../src/lib/artist-key.ts";
 import {
   summarizeArtistItems,
   sortArtistItems,
   artistRankLabel,
   artistGenreRankLabel,
+  artistDateLabel,
+  canSortArtistByDate,
 } from "../src/lib/artist-songs.ts";
 
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), "utf8");
 const chartView = read("../src/components/ChartView.tsx");
 const chartRoute = read("../src/app/api/chart/route.ts");
 const artistRoute = read("../src/app/api/chart/artist/route.ts");
+const artistKeySrc = read("../src/lib/artist-key.ts");
 const artistSongsSrc = read("../src/lib/artist-songs.ts");
 const types = read("../src/lib/types.ts");
 const mappers = read("../src/lib/mappers.ts");
@@ -183,6 +189,36 @@ test("순위 뱃지 문구 — 전체 n위 / 장르 m위 / 차트 밖", () => {
   assert.equal(artistGenreRankLabel(item({ genreRank: null })), null);
 });
 
+test("등록일 표시 — 한국시간(Asia/Seoul) 기준 날짜, 자정~오전 9시 곡이 전날로 보이지 않는다", () => {
+  // 한국시간 2026-12-19 00:30 = UTC 2026-12-18 15:30 → UTC 날을 자르면 12-18 로 하루 빠진다
+  assert.equal(artistDateLabel("2026-12-18T15:30:00.000Z"), "2026-12-19");
+  assert.equal(artistDateLabel("2026-12-18T16:30:00.000Z"), "2026-12-19");
+  assert.equal(artistDateLabel("2026-12-19T02:00:28.830677+00:00"), "2026-12-19");
+  assert.equal(artistDateLabel("2026-12-31T15:00:00.000Z"), "2027-01-01");
+  assert.equal(artistDateLabel(null), "");
+  assert.equal(artistDateLabel("not-a-date"), "");
+});
+
+test("canSortArtistByDate — 등록일이 곡마다 달라야 최신순 버튼을 보인다", () => {
+  // 운영 23곡처럼 createdAt 이 모두 같으면(일괄 등록) 최신순이 아무것도 바꾸지 않으므로 버튼을 숨긴다
+  assert.equal(
+    canSortArtistByDate([
+      item({ songId: "a", createdAt: "2026-12-19T02:00:28.830677+00:00" }),
+      item({ songId: "b", createdAt: "2026-12-19T02:00:28.830677+00:00" }),
+    ]),
+    false,
+  );
+  assert.equal(
+    canSortArtistByDate([
+      item({ songId: "a", createdAt: "2026-12-01T00:00:00Z" }),
+      item({ songId: "b", createdAt: "2026-12-05T00:00:00Z" }),
+    ]),
+    true,
+  );
+  // 날짜가 하나도 없으면(데모) 숨김
+  assert.equal(canSortArtistByDate([item({ createdAt: null }), item({ createdAt: undefined })]), false);
+});
+
 /* ---------------- 응답 계약·화면 계약 (소스 검사) ---------------- */
 
 test("ChartItem 타입·매퍼·데모 데이터에 artistKey 가 있다", () => {
@@ -207,17 +243,21 @@ test("GET /api/chart — 곡마다 artistKey 를 싣고 raw user_id·이메일�
 });
 
 test("GET /api/chart/artist — 공개 차트 뷰만 읽고 artistKey 로 계정을 골라 전곡을 돌려준다", () => {
-  assert.match(artistRoute, /from\("v_chart_public"\)/);
-  assert.match(artistRoute, /select\("id,wav_key,user_id,created_at"\)/);
+  // 뷰·작성자 조회는 공유 로더(artist-key.ts)가 한다: 공개 차트 뷰 v_chart_public + songs(id,wav_key,user_id,created_at)
+  assert.match(artistKeySrc, /from\("v_chart_public"\)/);
+  assert.match(artistKeySrc, /select\("id,wav_key,user_id,created_at"\)/);
+  assert.equal(/from\("songs"\)[\s\S]{0,120}status/.test(artistKeySrc), false, "곡 상태 필터는 뷰가 담당");
   assert.match(artistRoute, /selectArtistSongIds\(rows, owners, key\)/);
   assert.match(artistRoute, /artistKey:\s*key/);
   assert.match(artistRoute, /total:\s*items\.length/);
   assert.match(artistRoute, /summary:\s*summarizeArtistItems\(items\)/);
   assert.equal(artistRoute.includes("email"), false);
+  assert.equal(artistKeySrc.includes("email"), false);
   assert.equal(/user_id\s*:/.test(artistRoute), false, "응답 객체에 user_id 키 없음");
   // 장르 필터·limit 없이 뷰 전체를 읽는다(장르 무관·전곡)
   assert.equal(/genre\s*!==\s*"all"/.test(artistRoute), false);
   assert.equal(/\.limit\(/.test(artistRoute), false);
+  assert.equal(/\.limit\(/.test(artistKeySrc), false);
   // 재생 URL 정책은 기존 차트와 동일 — 회원 완곡 presign, 비회원 60초 미리듣기 스트림
   assert.match(artistRoute, /presignGet\(wavKey, 3600\)/);
   assert.match(artistRoute, /chartPreviewUrl\(songId\)/);
@@ -227,6 +267,135 @@ test("GET /api/chart/artist — 공개 차트 뷰만 읽고 artistKey 로 계정
   assert.match(artistRoute, /demo:\s*true/);
   // 없는 키는 404
   assert.match(artistRoute, /fail\(404, "artist_not_found"/);
+  // 조회 실패를 조용히 넘기지 않는다 — 일부 묶음이라도 실패하면 500 으로 끝내고 화면의 '다시 시도'가 받는다
+  assert.equal(/if \(lookup\.error\) continue/.test(artistRoute), false);
+  assert.equal(/if \(lookup\.error\) continue/.test(artistKeySrc), false);
+  assert.match(artistKeySrc, /artist_owner_lookup_failed/);
+  // 1만 곡 초과로 조용히 잘리지 않게 오류로 알린다
+  assert.match(artistKeySrc, /chart_too_large/);
+  // 아무 키나 넣어도 매번 전체 뷰를 다시 읽지 않도록 짧은 스냅샷 캐시를 쓴다
+  assert.match(artistKeySrc, /snapshotCache/);
+  assert.match(artistKeySrc, /ARTIST_SNAPSHOT_TTL_MS/);
+  assert.match(artistRoute, /loadArtistPublicSnapshot/);
+});
+
+/* ---------------- 공개 차트 스냅샷 로더 (가짜 DB 로 실제 동작 시험) ---------------- */
+
+function makeFakeDb({ rows, owners = {}, lookupFail = () => false, viewFail = false, moreAfterMax = false }) {
+  const calls = { view: 0, lookup: 0 };
+  const db = {
+    from(table) {
+      if (table === "v_chart_public") {
+        return {
+          select(columns) {
+            return {
+              order() {
+                return {
+                  async range(from, to) {
+                    calls.view += 1;
+                    if (viewFail) return { data: null, error: { message: "view boom" } };
+                    if (columns === "song_id") {
+                      return { data: moreAfterMax ? [{ song_id: "overflow" }] : [], error: null };
+                    }
+                    return { data: rows.slice(from, to + 1).slice(0, 1000), error: null };
+                  },
+                };
+              },
+            };
+          },
+        };
+      }
+      if (table === "songs") {
+        return {
+          select() {
+            return {
+              async in(_column, ids) {
+                const idx = calls.lookup++;
+                if (lookupFail(idx)) return { data: null, error: { message: "lookup boom" } };
+                return { data: ids.map((id) => owners[id]).filter(Boolean), error: null };
+              },
+            };
+          },
+        };
+      }
+      throw new Error(`unexpected table: ${table}`);
+    },
+  };
+  return { db, calls };
+}
+
+const makeRows = (n, prefix = "s") =>
+  Array.from({ length: n }, (_, i) => ({ song_id: `${prefix}${i}`, rank: i + 1, genre: "발라드" }));
+const makeOwners = (rows, userId = USER_A) =>
+  Object.fromEntries(rows.map((r) => [r.song_id, { id: r.song_id, wav_key: `${r.song_id}.wav`, user_id: userId, created_at: "2026-12-19T02:00:28.830677+00:00" }]));
+
+const expectSnapshotError = async (promise, status, code) => {
+  await assert.rejects(promise, (err) => {
+    assert.ok(err instanceof ArtistSnapshotError, `ArtistSnapshotError 가 아님: ${err}`);
+    assert.equal(err.status, status);
+    assert.equal(err.code, code);
+    return true;
+  });
+};
+
+test("작성자 조회 묶음이 하나라도 실패하면 '일부만 총 N곡'(200)이 아니라 500 오류", async () => {
+  clearArtistSnapshotCache();
+  const rows = makeRows(125); // 100 + 25 → 조회 묶음 2개
+  const owners = makeOwners(rows);
+  // 첫 묶음(idx 0)은 성공, 두 번째 묶음(idx 1)만 실패
+  const { db, calls } = makeFakeDb({ rows, owners, lookupFail: (i) => i === 1 });
+  await expectSnapshotError(loadArtistPublicSnapshot(db, () => 1000), 500, "artist_owner_lookup_failed");
+  assert.equal(calls.lookup, 2, "두 묶음 모두 조회를 시도했어야 함");
+  // 실패한 결과는 캐시되지 않는다 — 다음 요청은 다시 조회한다
+  const retry = makeFakeDb({ rows, owners });
+  const snap = await loadArtistPublicSnapshot(retry.db, () => 1000);
+  assert.equal(snap.owners.size, 125);
+  clearArtistSnapshotCache();
+});
+
+test("모든 작성자 조회가 실패해도 500(404·빈 목록으로 속이지 않는다) + 뷰 조회 실패도 500", async () => {
+  clearArtistSnapshotCache();
+  const rows = makeRows(30, "allfail");
+  const { db } = makeFakeDb({ rows, owners: {}, lookupFail: () => true });
+  await expectSnapshotError(loadArtistPublicSnapshot(db, () => 1000), 500, "artist_owner_lookup_failed");
+  clearArtistSnapshotCache();
+  const { db: viewErrDb } = makeFakeDb({ rows, viewFail: true });
+  await expectSnapshotError(loadArtistPublicSnapshot(viewErrDb, () => 1000), 500, "artist_query_failed");
+  clearArtistSnapshotCache();
+});
+
+test("공개 차트 스냅샷 — 성공 시 행·작성자 반환, 15초 캐시(같은 기간 두 번째 호출은 DB 조회 없음)", async () => {
+  clearArtistSnapshotCache();
+  const rows = makeRows(150);
+  const owners = makeOwners(rows);
+  const { db, calls } = makeFakeDb({ rows, owners });
+  let t = 100000;
+  const snap1 = await loadArtistPublicSnapshot(db, () => t);
+  assert.equal(snap1.rows.length, 150);
+  assert.equal(snap1.owners.size, 150);
+  assert.equal(calls.view, 1);
+  assert.equal(calls.lookup, 2);
+  t += 14_000; // 15초 안
+  await loadArtistPublicSnapshot(db, () => t);
+  assert.equal(calls.view, 1, "캐시 중에는 뷰를 다시 읽지 않는다");
+  t += 2_000; // 15초 경과
+  await loadArtistPublicSnapshot(db, () => t);
+  assert.equal(calls.view, 2, "TTL 이 지나면 다시 읽는다");
+  clearArtistSnapshotCache();
+});
+
+test("공개 곡이 상한(1만 곡)을 넘으면 503 chart_too_large, 정확히 1만 곡이면 정상", async () => {
+  clearArtistSnapshotCache();
+  const rows = makeRows(10000);
+  const owners = makeOwners(rows);
+  const over = makeFakeDb({ rows, owners, moreAfterMax: true });
+  await expectSnapshotError(loadArtistPublicSnapshot(over.db, () => 1000), 503, "chart_too_large");
+  assert.equal(over.calls.view, 11, "10페이지 + 상한 확인 1행");
+  clearArtistSnapshotCache();
+  const exact = makeFakeDb({ rows, owners, moreAfterMax: false });
+  const snap = await loadArtistPublicSnapshot(exact.db, () => 1000);
+  assert.equal(snap.rows.length, 10000);
+  clearArtistSnapshotCache();
 });
 
 test("ChartView — 아이디 클릭 시 서버에서 전체 곡을 불러오고 로딩·오류 재시도·빈 상태·정렬을 갖춘다", () => {
@@ -255,6 +424,11 @@ test("ChartView — 아이디 클릭 시 서버에서 전체 곡을 불러오고
   assert.match(chartView, /artistGenreRankLabel\(item\)/);
   assert.match(chartView, /data-artist-sort="rank"/);
   assert.match(chartView, /data-artist-sort="recent"/);
+  // 최신순은 등록일이 곡마다 다를 때만 보인다(운영 23곡은 날짜가 모두 같아 숨김)
+  assert.match(chartView, /canSortArtistByDate\(artistData\.items\)/);
+  // 등록일은 한국시간 기준으로 표시
+  assert.match(chartView, /artistDateLabel\(item\.createdAt\)/);
+  assert.equal(chartView.includes("item.createdAt.slice(0, 10)"), false);
   assert.match(chartView, /총 재생수/);
   assert.match(chartView, /대표 장르/);
   // 닫기 3종: ESC · 브라우저 뒤로가기(popstate) · 닫기/이전 버튼
@@ -263,7 +437,10 @@ test("ChartView — 아이디 클릭 시 서버에서 전체 곡을 불러오고
   assert.match(chartView, /window\.history\.pushState/);
   assert.match(chartView, /ModalNav onBack=\{closeArtist\}/);
   assert.match(chartView, /onClick=\{closeArtist\}/);
-  // 재생 중인 곡이 모달에만 있어도 다음 곡 찾기·로그인 시 완곡 전환이 동작
-  assert.match(chartView, /playbackQueue/);
+  // 재생을 시작한 목록을 기억해 다음 곡을 찾는다(모달에서 시작한 목록 유지)
+  assert.match(chartView, /setQueueSnapshot\(fromQueue/);
+  assert.match(chartView, /togglePlay\(item, artistSongs\)/);
+  assert.match(chartView, /togglePlay\(next, playbackQueue\)/);
+  assert.match(chartView, /togglePlay\(nextTrack, playbackQueue\)/);
   assert.match(chartView, /artistData\?\.items\.find/);
 });
