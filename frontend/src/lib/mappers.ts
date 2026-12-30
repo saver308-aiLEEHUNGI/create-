@@ -79,5 +79,6 @@ export function mapChartRow(row: Row): ChartItem {
     overallRank: numOr(row.rank, 0),
     overallTotal: null,
     isMine: false,
+    artistKey: "",
   };
 }

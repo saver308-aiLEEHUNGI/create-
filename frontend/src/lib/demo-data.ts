@@ -82,6 +82,9 @@ export const DEMO_CHART: ChartItem[] = (() => {
     overallRank: null,
     overallTotal: null,
     isMine: false,
+    // 데모 아티스트 키는 서버(차트 라우트)가 artistKeyForDemo(artist) 로 채운다.
+    artistKey: "",
+    createdAt: null,
   }))
     .sort((a, b) => b.chartScore - a.chartScore)
     .map((item, i) => ({ ...item, rank: i + 1 }));

@@ -5,7 +5,14 @@ import { Card, Empty, SectionTitle, Spinner, Tag } from "@/components/ui";
 import { ModalNav } from "@/components/ModalNav";
 import { useSession } from "@/components/SessionProvider";
 import { apiFetch, errorMessage } from "@/lib/client-api";
-import { GENRES, type ChartItem, type ChartResponse } from "@/lib/types";
+import {
+  GENRES,
+  type ArtistChartResponse,
+  type ArtistSortMode,
+  type ChartItem,
+  type ChartResponse,
+} from "@/lib/types";
+import { artistGenreRankLabel, artistRankLabel, sortArtistItems, summarizeArtistItems } from "@/lib/artist-songs";
 import { GUEST_PREVIEW_SECONDS, MEMBER_MIN_COUNTED_LISTEN_SECONDS } from "@/lib/chart-audio";
 
 const PERIODS = [
@@ -43,7 +50,15 @@ export function ChartView() {
   const [demo, setDemo] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [artist, setArtist] = useState<string | null>(null);
+
+  // ---- 아티스트(🎤 아이디) 전체 곡 모달 상태 ----
+  const [artistSel, setArtistSel] = useState<{ key: string; name: string } | null>(null);
+  const [artistData, setArtistData] = useState<ArtistChartResponse | null>(null);
+  const [artistLoading, setArtistLoading] = useState(false);
+  const [artistError, setArtistError] = useState<string | null>(null);
+  const [artistRetry, setArtistRetry] = useState(0);
+  const [artistSort, setArtistSort] = useState<ArtistSortMode>("rank");
+  const artistHistoryRef = useRef(false);
 
   // ---- 미니 플레이어 상태 ----
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -82,7 +97,70 @@ export function ChartView() {
     };
   }, [scope, genre, period, limit, user?.id, sessionLoading]);
 
-  const artistItems = artist ? items.filter((t) => t.artist === artist) : [];
+  // 🎤 아이디를 누르면 그 작성자(계정)의 공개 곡 전부를 서버에서 새로 불러온다(현재 차트 필터와 무관).
+  const openArtist = useCallback((item: ChartItem) => {
+    if (!item.artistKey) return;
+    setArtistSel({ key: item.artistKey, name: item.artist });
+    setArtistData(null);
+    setArtistError(null);
+    setArtistSort("rank");
+    if (typeof window !== "undefined") {
+      // 브라우저 뒤로가기가 /chart 를 벗어나지 않고 모달만 닫히도록 기록을 하나 끼워 둔다.
+      window.history.pushState({ chartArtist: item.artistKey }, "");
+      artistHistoryRef.current = true;
+    }
+  }, []);
+
+  const closeArtist = useCallback(() => {
+    setArtistSel(null);
+    if (typeof window !== "undefined" && artistHistoryRef.current) {
+      artistHistoryRef.current = false;
+      window.history.back();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!artistSel) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeArtist();
+    };
+    const onPop = () => {
+      artistHistoryRef.current = false;
+      setArtistSel(null);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("popstate", onPop);
+    };
+  }, [artistSel, closeArtist]);
+
+  useEffect(() => {
+    // 세션(로그인 여부)이 정해진 뒤에 불러야 회원은 완곡 URL, 비회원은 60초 미리듣기 URL 을 받는다.
+    if (!artistSel || sessionLoading) return;
+    let alive = true;
+    setArtistLoading(true);
+    setArtistError(null);
+    apiFetch<ArtistChartResponse>(`/api/chart/artist?key=${encodeURIComponent(artistSel.key)}`)
+      .then((res) => {
+        if (alive) setArtistData(res);
+      })
+      .catch((err) => {
+        if (!alive) return;
+        setArtistData(null);
+        setArtistError(errorMessage(err));
+      })
+      .finally(() => alive && setArtistLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [artistSel, sessionLoading, user?.id, artistRetry]);
+
+  const artistSongs = useMemo(
+    () => (artistData ? sortArtistItems(artistData.items, artistSort) : []),
+    [artistData, artistSort],
+  );
 
   /* ---------------- 재생 제어 ---------------- */
 
@@ -160,6 +238,11 @@ export function ChartView() {
           const nextCount = res.playCount;
           setItems((prev) => prev.map((it) => (it.songId === songId ? { ...it, playCount: nextCount } : it)));
           setCurrent((cur) => (cur && cur.songId === songId ? { ...cur, playCount: nextCount } : cur));
+          setArtistData((prev) => {
+            if (!prev || !prev.items.some((it) => it.songId === songId)) return prev;
+            const nextItems = prev.items.map((it) => (it.songId === songId ? { ...it, playCount: nextCount } : it));
+            return { ...prev, items: nextItems, summary: summarizeArtistItems(nextItems) };
+          });
         }
       } else if (res.reason === "already_counted_today") {
         setCountedNote("오늘 이미 반영된 곡입니다 (유효 재생은 회원·곡당 1일 1회 반영)");
@@ -207,26 +290,34 @@ export function ChartView() {
     lastTimeRef.current = t;
   }, [reportPlay]);
 
+  // 재생 큐 — 지금 재생 중인 곡이 차트 목록에 없고 모달(아티스트 전체 곡)에만 있으면 모달 목록을 따른다.
+  const playbackQueue = useMemo(() => {
+    const modalList = artistData?.items ?? [];
+    const curId = current?.songId;
+    if (curId && modalList.some((t) => t.songId === curId) && !items.some((t) => t.songId === curId)) return modalList;
+    return items;
+  }, [items, artistData, current]);
+
   const findNext = useCallback((): ChartItem | null => {
     const cur = currentRef.current;
     if (!cur) return null;
-    const idx = items.findIndex((t) => t.songId === cur.songId);
+    const idx = playbackQueue.findIndex((t) => t.songId === cur.songId);
     if (idx < 0) return null;
-    for (let i = idx + 1; i < items.length; i += 1) {
-      if (items[i].audioUrl) return items[i];
+    for (let i = idx + 1; i < playbackQueue.length; i += 1) {
+      if (playbackQueue[i].audioUrl) return playbackQueue[i];
     }
     return null;
-  }, [items]);
+  }, [playbackQueue]);
 
   const nextTrack = useMemo(() => {
     if (!current) return null;
-    const idx = items.findIndex((t) => t.songId === current.songId);
+    const idx = playbackQueue.findIndex((t) => t.songId === current.songId);
     if (idx < 0) return null;
-    for (let i = idx + 1; i < items.length; i += 1) {
-      if (items[i].audioUrl) return items[i];
+    for (let i = idx + 1; i < playbackQueue.length; i += 1) {
+      if (playbackQueue[i].audioUrl) return playbackQueue[i];
     }
     return null;
-  }, [items, current]);
+  }, [playbackQueue, current]);
 
   const handleEnded = useCallback(() => {
     // 비회원: 60초가 끝나도 다음 곡으로 자동 전환하지 않는다(매장 방치형 연속 재생 차단).
@@ -261,7 +352,8 @@ export function ChartView() {
   useEffect(() => {
     const cur = currentRef.current;
     if (!cur || !cur.audioUrl || !cur.audioUrl.startsWith("/api/chart/preview/")) return;
-    const fresh = items.find((t) => t.songId === cur.songId);
+    const fresh =
+      items.find((t) => t.songId === cur.songId) ?? artistData?.items.find((t) => t.songId === cur.songId);
     if (!fresh?.audioUrl || fresh.audioUrl.startsWith("/api/chart/preview/")) return;
     const audio = audioRef.current;
     const wasPlaying = audio ? !audio.paused : false;
@@ -281,7 +373,7 @@ export function ChartView() {
       if (wasPlaying) void audio.play().catch(() => undefined);
     };
     audio.addEventListener("loadedmetadata", restore, { once: true });
-  }, [items]);
+  }, [items, artistData]);
 
   // 언마운트 시 재생 정지
   useEffect(() => {
@@ -425,8 +517,23 @@ export function ChartView() {
                     {item.isMine ? <Tag tone="mine">내 곡</Tag> : null}
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[0.7rem] text-muted">
-                    <button type="button" className="font-semibold text-primary hover:underline" onClick={() => setArtist(item.artist)}>
-                      🎤 {item.artist}
+                    <button
+                      type="button"
+                      data-artist-link={item.songId}
+                      aria-label={`🎤 ${item.artist} 전체 곡 보기`}
+                      title={`${item.artist}의 공개 곡 전부 보기`}
+                      className={`inline-flex min-h-[30px] max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[0.72rem] font-bold text-primary transition active:scale-95 ${
+                        item.artistKey
+                          ? "border-primary/40 bg-primary-soft hover:border-primary"
+                          : "cursor-not-allowed opacity-50"
+                      }`}
+                      onClick={() => openArtist(item)}
+                      disabled={!item.artistKey}
+                    >
+                      <span className="truncate">🎤 {item.artist}</span>
+                      <span aria-hidden className="text-[0.64rem] opacity-70">
+                        ›
+                      </span>
                     </button>
                     <span>{item.genre}</span>
                     <span>▶ {item.playCount.toLocaleString()}</span>
@@ -464,50 +571,169 @@ export function ChartView() {
         ) : null}
       </Card>
 
-      {artist ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true">
-          <div className="card max-h-[80dvh] w-full max-w-[420px] overflow-y-auto">
-            <ModalNav onBack={() => setArtist(null)} />
-            <div className="flex items-center justify-between">
-              <b className="text-[0.92rem]">🎤 {artist} 곡 목록</b>
-              <button type="button" className="btn-sub px-2 py-0.5 text-[0.72rem]" onClick={() => setArtist(null)}>
-                ✕
-              </button>
+      {artistSel ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${artistSel.name} 전체 곡`}
+          data-artist-modal
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeArtist();
+          }}
+        >
+          <div className="card flex max-h-[86dvh] w-full max-w-[440px] flex-col overflow-hidden">
+            <div className="shrink-0">
+              <ModalNav onBack={closeArtist} />
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <b className="block truncate text-[1.02rem]">🎤 {artistSel.name}</b>
+                  <p className="mt-0.5 text-[0.74rem] font-bold text-primary" data-artist-total>
+                    {artistLoading
+                      ? "전체 곡 불러오는 중…"
+                      : artistData
+                        ? `차트 전체 · 장르 무관 · 총 ${artistData.total}곡`
+                        : "차트 전체 · 장르 무관"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-sub shrink-0 px-2 py-0.5 text-[0.72rem]"
+                  aria-label="곡 목록 닫기"
+                  onClick={closeArtist}
+                >
+                  ✕
+                </button>
+              </div>
+              {artistData && artistData.total > 0 ? (
+                <p className="mt-0.5 text-[0.7rem] text-muted" data-artist-summary>
+                  ▶ 총 재생수 {artistData.summary.playTotal.toLocaleString()}회
+                  {artistData.summary.topGenre ? ` · 대표 장르 ${artistData.summary.topGenre}` : ""}
+                  {artistData.summary.genreCount > 1 ? ` · ${artistData.summary.genreCount}개 장르` : ""}
+                </p>
+              ) : null}
+              {artistData && artistData.items.length > 1 ? (
+                <div className="mt-2 flex gap-1" role="group" aria-label="곡 정렬">
+                  <button
+                    type="button"
+                    data-artist-sort="rank"
+                    aria-pressed={artistSort === "rank"}
+                    className={`rounded-full border px-2.5 py-1 text-[0.72rem] font-bold ${
+                      artistSort === "rank" ? "border-primary bg-primary-soft text-primary" : "border-line text-muted"
+                    }`}
+                    onClick={() => setArtistSort("rank")}
+                  >
+                    🏆 순위순
+                  </button>
+                  <button
+                    type="button"
+                    data-artist-sort="recent"
+                    aria-pressed={artistSort === "recent"}
+                    className={`rounded-full border px-2.5 py-1 text-[0.72rem] font-bold ${
+                      artistSort === "recent" ? "border-primary bg-primary-soft text-primary" : "border-line text-muted"
+                    }`}
+                    onClick={() => setArtistSort("recent")}
+                  >
+                    🕒 최신순
+                  </button>
+                </div>
+              ) : null}
             </div>
-            <p className="mt-1 text-[0.72rem] text-muted">심사 완료 공개 곡 · 순위 및 바로 듣기</p>
-            <div className="mt-2 flex flex-col gap-1.5">
-              {artistItems.length === 0 ? (
-                <Empty>현재 불러온 차트 범위에 이 아티스트의 곡이 없습니다.</Empty>
+
+            <div className="mt-2 min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5" data-artist-list>
+              {artistLoading ? (
+                <div className="py-6">
+                  <Spinner label="전체 곡을 불러오는 중" />
+                </div>
+              ) : artistError ? (
+                <div className="flex flex-col items-center gap-2 py-6 text-center" data-artist-error>
+                  <p className="text-[0.78rem] text-muted">{artistError}</p>
+                  <button
+                    type="button"
+                    className="btn-sub px-3 py-1 text-[0.74rem]"
+                    data-artist-retry
+                    onClick={() => setArtistRetry((n) => n + 1)}
+                  >
+                    🔄 다시 시도
+                  </button>
+                </div>
+              ) : artistSongs.length === 0 ? (
+                <Empty>이 아티스트의 공개된 차트 곡이 없습니다.</Empty>
               ) : (
-                artistItems.map((item) => (
-                  <div key={item.songId} className="flex items-center gap-2 rounded-[9px] border border-line px-2.5 py-2">
-                    <b className="w-7 shrink-0 text-center font-mono text-[0.82rem] text-primary">{item.rank}</b>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[0.8rem] font-bold">{item.title}</div>
-                      <div className="text-[0.68rem] text-muted">
-                        {item.genre}
-                        {item.genreRank !== null ? ` ${item.genreRank}위` : ""} · {item.chartScore.toFixed(1)}점
-                        {item.isMine ? " · 내 곡" : ""}
-                      </div>
-                    </div>
-                    {item.audioUrl ? (
-                      <button
-                        type="button"
-                        data-listen-modal={item.songId}
-                        className={`btn-sub shrink-0 whitespace-nowrap px-2 py-0.5 text-[0.7rem] ${
-                          isPlayingSong(item.songId) ? "!border-primary !bg-primary-soft !text-primary" : ""
+                <div className="flex flex-col gap-1.5">
+                  {artistSongs.map((item) => {
+                    const genreRankText = artistGenreRankLabel(item);
+                    return (
+                      <div
+                        key={item.songId}
+                        data-artist-song={item.songId}
+                        className={`flex items-center gap-2 rounded-[10px] border bg-surface2 px-2.5 py-2 ${
+                          isCurrent(item.songId)
+                            ? "border-primary ring-1 ring-primary"
+                            : item.isMine
+                              ? "border-primary"
+                              : "border-line"
                         }`}
-                        onClick={() => togglePlay(item)}
                       >
-                        {isPlayingSong(item.songId) ? "⏸ 정지" : "▶ 듣기"}
-                      </button>
-                    ) : item.youtubeUrl ? (
-                      <a className="btn-sub px-2 py-0.5 text-[0.7rem]" href={item.youtubeUrl} target="_blank" rel="noreferrer">
-                        ▶ 듣기
-                      </a>
-                    ) : null}
-                  </div>
-                ))
+                        <div className="w-9 shrink-0 text-center">
+                          {item.rank > 0 ? (
+                            <>
+                              <b
+                                className={`block font-mono text-[0.9rem] leading-none ${
+                                  item.rank <= 3 ? "text-gold" : item.rank <= 10 ? "text-primary" : "text-muted"
+                                }`}
+                              >
+                                {item.overallRank ?? item.rank}
+                              </b>
+                              <span className="mt-0.5 block text-[0.56rem] leading-none text-muted">전체</span>
+                            </>
+                          ) : (
+                            <span className="text-[0.62rem] font-bold leading-tight text-muted">차트 밖</span>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="break-words text-[0.82rem] font-bold leading-snug">{item.title}</div>
+                          <div className="mt-1 flex flex-wrap items-center gap-1">
+                            <Tag tone={item.grade === "PREMIUM" ? "prem" : item.grade === "BGM" ? "bgm" : "sel"}>
+                              {item.grade === "PREMIUM" ? "PREMIUM" : item.grade === "BGM" ? "매장BGM" : "SELECTED"}
+                            </Tag>
+                            <Tag tone={item.rank > 0 ? "rank" : "off"}>{artistRankLabel(item)}</Tag>
+                            {genreRankText ? <Tag>{genreRankText}</Tag> : <Tag>{item.genre}</Tag>}
+                            {item.isMine ? <Tag tone="mine">내 곡</Tag> : null}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[0.68rem] text-muted">
+                            <span>▶ {item.playCount.toLocaleString()}</span>
+                            <span className="font-mono">{item.chartScore.toFixed(1)}점</span>
+                            {item.artist !== artistSel.name ? <span>🎤 {item.artist}</span> : null}
+                            {item.createdAt ? <span className="font-mono">{item.createdAt.slice(0, 10)}</span> : null}
+                          </div>
+                        </div>
+                        {item.audioUrl ? (
+                          <button
+                            type="button"
+                            data-listen-modal={item.songId}
+                            aria-label={`${item.title} ${isPlayingSong(item.songId) ? "정지" : "듣기"}`}
+                            className={`btn-sub min-h-[30px] shrink-0 whitespace-nowrap px-2.5 py-1 text-[0.72rem] ${
+                              isPlayingSong(item.songId) ? "!border-primary !bg-primary-soft !text-primary" : ""
+                            }`}
+                            onClick={() => togglePlay(item)}
+                          >
+                            {isPlayingSong(item.songId) ? "⏸ 정지" : "▶ 듣기"}
+                          </button>
+                        ) : item.youtubeUrl ? (
+                          <a
+                            className="btn-sub min-h-[30px] shrink-0 whitespace-nowrap px-2.5 py-1 text-[0.72rem]"
+                            href={item.youtubeUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            ▶ 유튜브
+                          </a>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
           </div>

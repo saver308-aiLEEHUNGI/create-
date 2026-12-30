@@ -88,6 +88,14 @@ export interface ChartItem {
   overallTotal: number | null;
   /** 로그인한 본인 곡 여부 (다른 사용자에게는 항상 false) */
   isMine: boolean;
+  /**
+   * 작성자(계정) 공개 식별자 — 서버가 HMAC 으로 만든 불투명 토큰이다(raw user_id·이메일이 아니다).
+   * 순위표의 🎤 아이디를 눌러 그 작성자의 공개 곡 전부를 불러올 때만 쓴다.
+   * 같은 표시명을 쓰는 다른 계정의 곡과 섞이지 않게 '계정' 단위로 구분한다.
+   */
+  artistKey: string;
+  /** 곡 최초 등록 시각 — 작성자 전체 곡 API 에서만 채운다(최신순 정렬용, 없으면 null/undefined) */
+  createdAt?: string | null;
 }
 
 export interface ChartResponse {
@@ -97,6 +105,28 @@ export interface ChartResponse {
   total: number;
   updatedAt: string;
   items: ChartItem[];
+  demo: boolean;
+}
+
+export type ArtistSortMode = "rank" | "recent";
+
+export interface ArtistChartSummary {
+  /** 그 작성자 공개 곡들의 재생수 합계 */
+  playTotal: number;
+  /** 대표 장르 — 곡 수가 가장 많은 장르(동률이면 점수 합) */
+  topGenre: string | null;
+  /** 곡이 걸쳐 있는 장르 수 */
+  genreCount: number;
+}
+
+/** API /api/chart/artist 응답 — 장르 필터·차트 scope 와 무관한 그 작성자의 공개(차트 노출 가능) 곡 전부 */
+export interface ArtistChartResponse {
+  artist: string;
+  artistKey: string;
+  total: number;
+  updatedAt: string;
+  items: ChartItem[];
+  summary: ArtistChartSummary;
   demo: boolean;
 }
 
