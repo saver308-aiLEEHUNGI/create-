@@ -5,7 +5,17 @@ import { Card, SectionTitle } from "@/components/ui";
 import { LinkedAppLinks } from "@/components/LinkedAppLinks";
 import { useSession } from "@/components/SessionProvider";
 import { apiFetch, ApiClientError, errorMessage } from "@/lib/client-api";
-import { buildLyricResult, LYRIC_THEMES, type LyricLang, type LyricDraftResult, type LyricMoodId } from "./suno-lyrics";
+import {
+  buildLyricResult,
+  LYRIC_THEMES,
+  LYRIC_LANGS,
+  lyricLangMeta,
+  lyricLangStyleTags,
+  type LyricLang,
+  type LyricDraftResult,
+  type LyricMoodId,
+} from "./suno-lyrics";
+import { buildPrompt, STYLE_LANG_TAGS, TEMPO_EN } from "./suno-style-prompt";
 import {
   buildExternalSunoPrompt,
   EXTERNAL_PROMPT_BUTTON_LABEL,
@@ -393,73 +403,6 @@ const TEMPO_LABEL: Record<TempoId, string> = {
   fast: "빠르게",
 };
 
-const TEMPO_EN: Record<TempoId, string> = {
-  genre: "at the genre's signature tempo",
-  slow: "slow tempo, relaxed feel",
-  mid: "mid-tempo groove",
-  fast: "fast, driving tempo",
-};
-
-const CLEAN_STYLE =
-  "dry close-mic vocal, crisp vocal separation, balanced low-end, clean balanced mix, controlled dynamics, mastering-friendly headroom";
-const CLEAN_STYLE_INSTRUMENTAL = "clean balanced mix, balanced low-end, controlled dynamics, mastering-friendly headroom";
-/** Suno v6 실전 가이드의 실질 유효 Exclude 태그 (5~7개) */
-const CLEAN_EXCLUDE = ["muddy mix", "clipping", "distorted mix", "excessive reverb", "auto-tune", "fade out"];
-/** 로파이·칠합은 따뜻한 질감을 살려야 하므로 ‘lo-fi noise’를 빼고 거친 클리핑·왜곡 저역·거슬리는 고역 히스를 피한다 */
-const LOFI_CLEAN_STYLE =
-  "warm analog tape saturation, dry close-mic vocal, crisp vocal separation, balanced low-end, clean master-ready mix, mastering-friendly headroom";
-
-function buildPrompt(
-  genre: GenreDef,
-  mood: Option<MoodId>,
-  vocal: Option<VocalId>,
-  tempo: TempoId,
-  cleanMix: boolean,
-  lang: "ko" | "en",
-) {
-  const bpm = genre.bpm[tempo];
-  const isInstrumental = vocal.id === "instrumental";
-  const isLofi = genre.id === "lofi";
-  const [genreHead, ...genreRest] = genre.style.split(",").map((s) => s.trim());
-  const moodPhrases = mood.en
-    .split(",")
-    .slice(0, 3)
-    .map((s) => s.trim());
-
-  /* Suno v6 황금 순서: 언어 → 장르 → BPM → 보컬(성별·질감) → 핵심 악기 3~4 → 분위기·믹스 */
-  const styleParts: string[] = [];
-  if (!isInstrumental) styleParts.push(lang === "en" ? "sung in English" : "sung in Korean");
-  styleParts.push(genreHead, `~${bpm} BPM`);
-  styleParts.push(isInstrumental ? vocal.en : `${vocal.en}, front-and-center vocal, clear diction, close-mic`);
-  styleParts.push(...genreRest.slice(0, 4));
-  styleParts.push(...moodPhrases);
-  if (tempo !== "genre") styleParts.push(TEMPO_EN[tempo]);
-  if (cleanMix) {
-    styleParts.push(isInstrumental ? CLEAN_STYLE_INSTRUMENTAL : isLofi ? LOFI_CLEAN_STYLE : CLEAN_STYLE);
-  }
-  const stylePrompt = styleParts.join(", ");
-
-  const excludeList = [genre.exclude, "off-key vocals", "out of tune"];
-  if (vocal.exclude) excludeList.push(vocal.exclude);
-  if (cleanMix) excludeList.push(...CLEAN_EXCLUDE);
-  // 중복 태그 제거
-  const seen = new Set<string>();
-  const excludePrompt = excludeList
-    .flatMap((s) => s.split(","))
-    .map((s) => s.trim())
-    .filter((s) => {
-      const k = s.toLowerCase();
-      if (!s || seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    })
-    .join(", ");
-
-  const structureTemplate = genre.sections.map((s) => s.tag).join("\n");
-
-  return { stylePrompt, excludePrompt, structureTemplate, bpm };
-}
-
 async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard && window.isSecureContext) {
@@ -594,6 +537,8 @@ interface AiLyricsState {
   /** 선택한 엔진이 실패해 다른 엔진으로 자동 백업됐는지 */
   fallback?: boolean;
   requestedProvider?: LyricsProvider;
+  /** 이 AI 가사를 만든 가사 언어 — 언어 칩을 바꿔도 배지가 실제 가사 언어를 정확히 보여 준다 */
+  lang?: LyricLang;
 }
 
 const PROVIDER_LABEL: Record<LyricsProvider, string> = {
@@ -741,7 +686,8 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       .join(", ");
     const isInstrumental = vocal.id === "instrumental";
     const v = isInstrumental ? vocal.en : `${vocal.en.split(",")[0].trim()}, front-and-center vocal, clear diction, close-mic`;
-    const langTag = isInstrumental ? "" : lang === "en" ? "sung in English, " : "sung in Korean, ";
+    const lt = lyricLangStyleTags(lang);
+    const langTag = isInstrumental ? "" : `${lt.lead}${lt.vocal ? `, ${lt.vocal}` : ""}, `;
     const tempoPart = tempo !== "genre" ? `, ${TEMPO_EN[tempo]}` : "";
     return `${langTag}${head}, ~${result.bpm} BPM, ${v}, ${rest}, ${m}${tempoPart}`;
   }, [genre, mood, vocal, tempo, result.bpm, lang]);
@@ -1035,6 +981,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
         modelUsed: data.model_used,
         fallback: Boolean(data.fallback),
         requestedProvider: data.requested_provider ?? provider,
+        lang,
       });
       setNoteTitle(data.title);
       setEditedText(null);
@@ -1256,7 +1203,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       />
       <p className="mt-1.5 text-[0.78rem] leading-relaxed text-muted">
         장르를 고르면 히트형 표준 프롬프트(뼈대)가 채워져요. <b className="text-ink">분위기·감정 16종</b>과 <b className="text-ink">주제·줄거리 예시 20종</b> 중에서 고르거나 직접 쓰고 붙여넣은 뒤{" "}
-        <b className="text-ink">노래 제목(선택)</b>을 적으면 스타일 요약과 시적 완편 가사까지 바로 만들어 드려요. 로그인하면 <b className="text-ink">Claude · ChatGPT</b>로 가사뿐만 아니라 곡에 맞는{" "}
+        <b className="text-ink">노래 제목(선택)</b>을 적으면 스타일 요약과 시적 완편 가사(한국어·English)가 바로 만들어져요. 가사 언어를 <b className="text-ink">7개국어</b>(한국어·English·日本語·Français·हिन्दी·中文·Español) 중에서 고르면 日本語·Français·हिन्दी·中文·Español 은 구조 템플릿으로 보여 주고, [✨ AI 맞춤 작사]·외부 요청문으로 그 언어의 완성 가사를 받아요. 로그인하면 <b className="text-ink">Claude · ChatGPT</b>로 가사뿐만 아니라 곡에 맞는{" "}
         <b className="text-ink">Suno 스타일 프롬프트</b>도 함께 만들 수 있고, 구독 중인 Claude·ChatGPT에 붙여넣을 요청문도 1탭으로 복사할 수 있어요.
       </p>
 
@@ -1391,7 +1338,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
           <b className="text-[0.84rem]">
             6️⃣ 주제 · 줄거리 <span className="text-muted">(예시 {LYRIC_THEMES.length}종 · 자유 입력·붙여넣기)</span>
           </b>
-          <span className="text-[0.68rem] text-muted">예시를 누르면 스타일 요약과 완편 가사가 바로 만들어져요 · 얼마든지 고쳐 써도 돼요</span>
+          <span className="text-[0.68rem] text-muted">예시를 누르면 스타일 요약과 완편 가사(한국어·English)·구조 템플릿(5개국어)이 바로 보여요 · 얼마든지 고쳐 써도 돼요</span>
         </div>
         <div className="sph-chips" role="group" aria-label="주제·줄거리 예시">
           {visibleThemes.map((t) => {
@@ -1492,25 +1439,20 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
             }}
           />
           <div className="sph-story-actions">
-            <div className="sph-chips" role="group" aria-label="가사 언어 선택">
-              <button
-                type="button"
-                aria-pressed={lang === "ko"}
-                data-sph="lang-ko"
-                className={`sph-chip ${lang === "ko" ? "on" : ""}`}
-                onClick={() => pickLang("ko")}
-              >
-                🇰🇷 한국어
-              </button>
-              <button
-                type="button"
-                aria-pressed={lang === "en"}
-                data-sph="lang-en"
-                className={`sph-chip ${lang === "en" ? "on" : ""}`}
-                onClick={() => pickLang("en")}
-              >
-                🇬🇧 English
-              </button>
+            <div className="sph-chips sph-chips-lang" role="group" aria-label="가사 언어 선택 (7개국어)">
+              {LYRIC_LANGS.map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  aria-pressed={lang === l.id}
+                  data-sph={`lang-${l.id}`}
+                  title={l.label}
+                  className={`sph-chip sph-chip-lang ${lang === l.id ? "on" : ""}`}
+                  onClick={() => pickLang(l.id)}
+                >
+                  {l.chipLabel}
+                </button>
+              ))}
             </div>
             <button type="button" className="sph-lyric-gen" data-sph="generate-lyrics" onClick={generateLyricDraft}>
               📝 시적 가사 초안
@@ -1662,7 +1604,9 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                           {aiLyrics.providerUsed === "claude" ? "✨ Claude 작성" : "⚡ GPT 작성"}
                         </span>
                       ) : null}
-                      <span className="sph-badge">{lang === "ko" ? "한국어" : "English"}</span>
+                      <span className="sph-badge" data-sph="ai-lang-badge">
+                        {lyricLangMeta(aiLyrics.lang ?? lang).nativeLabel}
+                      </span>
                       {aiLyrics.title ? <span className="sph-ai-title">《{aiLyrics.title}》</span> : null}
                       <span className="sph-count" data-sph="lyrics-count">
                         글자 수 {editedLyrics.length} / 3000
@@ -1674,7 +1618,14 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                       <span className="sph-badge">
                         {lyricResult.themeEmoji} {lyricResult.matchedPreset ? lyricResult.themeLabel : "자유 줄거리"}
                       </span>
-                      <span className="sph-badge">{lyricResult.lang === "ko" ? "한국어" : "English"}</span>
+                      <span className="sph-badge" data-sph="lyric-lang-badge">
+                        {lyricLangMeta(lyricResult.lang).nativeLabel}
+                      </span>
+                      {lyricResult.isTemplate ? (
+                        <span className="sph-badge sph-badge-template" data-sph="template-badge">
+                          구조 템플릿 · AI 버튼으로 완성
+                        </span>
+                      ) : null}
                       {lyricResult.isInstrumental ? (
                         <span className="sph-badge">연주곡 구조 가이드</span>
                       ) : (
@@ -1690,11 +1641,13 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                     ? "Suno ‘Lyrics’ 칸에 붙여넣으세요 · 내가 원하는 대로 아래 칸에서 바로 고쳐도 돼요"
                     : lyricResult?.isInstrumental
                       ? "연주곡 모드에서는 가사 대신 연주곡 구조 가이드를 보여줘요"
-                      : "Suno ‘Lyrics’ 칸에 붙여넣으세요 · 아래 칸에서 단어·문장을 바로 고쳐도 돼요"}
+                      : lyricResult?.isTemplate
+                        ? "완성 가사가 아니라 구조 템플릿이에요 · [✨ AI 맞춤 작사]나 [📋 Claude·ChatGPT용 요청문 복사]로 완성한 뒤 Suno ‘Lyrics’ 칸에 붙여넣으세요"
+                        : "Suno ‘Lyrics’ 칸에 붙여넣으세요 · 아래 칸에서 단어·문장을 바로 고쳐도 돼요"}
                 </div>
               </div>
               <div className="sph-lyric-btns">
-                {aiLyrics || (lyricResult && !lyricResult.isInstrumental) ? (
+                {aiLyrics || (lyricResult && !lyricResult.isInstrumental && !lyricResult.isTemplate) ? (
                   <button
                     type="button"
                     className="sph-rewrite"
@@ -1789,7 +1742,11 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                 <span>
                   ⏱ ~{result.bpm} BPM · {TEMPO_LABEL[tempo]}
                 </span>
-                <span>{lang === "ko" ? "🇰🇷 한국어 가사" : "🇬🇧 English lyrics"}</span>
+                <span>
+                  {lang === "en"
+                    ? "🇬🇧 English lyrics"
+                    : `${lyricLangMeta(lang).flag} ${lyricLangMeta(lang).nativeLabel} 가사`}
+                </span>
                 <span>📖 {storyLabel}</span>
               </div>
               <p className="sph-summary-en" data-sph="style-summary-en">
@@ -1901,6 +1858,11 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                           🎼 아래 Suno Style Prompt 칸에 이 곡에 맞는 맞춤 스타일 프롬프트를 함께 만들었어요
                         </span>
                       ) : null}
+                    </div>
+                  ) : lyricResult?.isTemplate ? (
+                    <div className="sph-example-warn sph-template-warn" data-sph="template-warn" role="note">
+                      🧩 {lyricLangMeta(lyricResult.lang).nativeLabel} <b>구조 템플릿</b>입니다 — 아직 완성 가사가 아니에요. [✨ AI 맞춤 작사 + 스타일 프롬프트]를 누르거나
+                      [📋 Claude·ChatGPT용 요청문 복사]로 {lyricLangMeta(lyricResult.lang).nativeLabel} 완성 가사를 받아 보세요.
                     </div>
                   ) : (
                     <div className="sph-example-warn" data-sph="example-warn" role="alert">

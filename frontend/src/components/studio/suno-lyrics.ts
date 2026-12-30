@@ -1,10 +1,166 @@
 /* ================================================================== */
 /*  ✍️ Suno 시적 가사 · 줄거리 생성기                                   */
 /*  주제/줄거리 + 장르 + 분위기에 맞춰 시적 은유와 여운이 담긴          */
-/*  완편 가사를 조합한다. (한국어 / English, 다시 쓰기 시 조합 변경)    */
+/*  완편 가사를 조합한다. (한국어 / English 완편 뱅크, 다시 쓰기 시     */
+/*  조합 변경 · 日本語·Français·हिन्दी·中文·Español 은 구조 템플릿)      */
 /* ================================================================== */
 
-export type LyricLang = "ko" | "en";
+export type LyricLang = "ko" | "en" | "ja" | "fr" | "hi" | "zh" | "es";
+/** 완편 가사 뱅크(20주제 × 16분위기)가 준비된 핵심 2개 언어 */
+export type LyricBankLang = "ko" | "en";
+/** 구조 템플릿으로 안내하는 5개 언어 */
+export type LyricTemplateLang = Exclude<LyricLang, LyricBankLang>;
+
+export const LYRIC_LANG_IDS: LyricLang[] = ["ko", "en", "ja", "fr", "hi", "zh", "es"];
+
+export interface LyricLangMeta {
+  id: LyricLang;
+  /** 국기 이모지 */
+  flag: string;
+  /** 한국어 이름 (예: 일본어) */
+  label: string;
+  /** 원어 표기 (예: 日本語) */
+  nativeLabel: string;
+  /** UI 칩 표기 (국기 + 원어) */
+  chipLabel: string;
+  /** Suno Style Prompt 맨 앞에 붙는 영문 언어 태그 */
+  sunoLanguageHint: string;
+  /** Suno Style Prompt 에 함께 붙는 영문 보컬 언어 힌트 (ko/en 은 기존 문구 유지 위해 null) */
+  vocalTag: string | null;
+  /** 작사 팁 — 표현·운율 */
+  poeticNote: string;
+  /** 작사 팁 — 한 줄 음절·호흡 가이드 */
+  syllableGuide: string;
+}
+
+/** 7개국어 메타데이터 — UI 칩 · Style Prompt 언어 태그 · AI 작사 지시 · 외부 요청문의 기준 */
+export const LYRIC_LANGS: LyricLangMeta[] = [
+  {
+    id: "ko",
+    flag: "🇰🇷",
+    label: "한국어",
+    nativeLabel: "한국어",
+    chipLabel: "🇰🇷 한국어",
+    sunoLanguageHint: "sung in Korean",
+    vocalTag: null,
+    syllableGuide: "한 줄 8~12음절, 숨 쉬기 좋은 짧은 문장, 받침이 겹치는 어려운 단어는 피하기",
+    poeticNote: "시적 은유와 여운을 살리고 숫자·약어는 한글로 풀어 쓰기(예: 2026 → 이천이십육), 억지로 영어를 섞지 않기",
+  },
+  {
+    id: "en",
+    flag: "🇬🇧",
+    label: "영어",
+    nativeLabel: "English",
+    chipLabel: "🇬🇧 English",
+    sunoLanguageHint: "sung in English",
+    vocalTag: null,
+    syllableGuide: "한 줄 6~10음절, 숨 쉬기 좋은 짧고 자연스러운 영어 문장, 한국어 섞지 않기",
+    poeticNote: "일상 어휘와 또렷한 이미지, 기억하기 쉬운 반복 후렴",
+  },
+  {
+    id: "ja",
+    flag: "🇯🇵",
+    label: "일본어",
+    nativeLabel: "日本語",
+    chipLabel: "🇯🇵 日本語",
+    sunoLanguageHint: "sung in Japanese",
+    vocalTag: "Japanese vocals",
+    syllableGuide: "한 줄 10~14모라(ひらがな 기준), 5·7·5 리듬감, 같은 모음 라임(母音韻)",
+    poeticNote: "계절어·장면 중심의 간결한 여운, 常体(だ·だよ)가 노래에 자연스럽고 한국어·영어를 섞지 않기",
+  },
+  {
+    id: "fr",
+    flag: "🇫🇷",
+    label: "프랑스어",
+    nativeLabel: "Français",
+    chipLabel: "🇫🇷 Français",
+    sunoLanguageHint: "sung in French",
+    vocalTag: "French vocals",
+    syllableGuide: "한 줄 8~12음절, 연음(liaison)과 무성 e(elision)를 자연스럽게, 같은 소리 라임(rime)",
+    poeticNote: "샹송·파리지앵 감성의 시적 은유와 반복 후렴, 한국어·영어를 섞지 않기",
+  },
+  {
+    id: "hi",
+    flag: "🇮🇳",
+    label: "힌디어",
+    nativeLabel: "हिन्दी",
+    chipLabel: "🇮🇳 हिन्दी",
+    sunoLanguageHint: "sung in Hindi",
+    vocalTag: "Hindi vocals",
+    syllableGuide: "한 줄 8~12음절(데바나가리), 장음·단음 구분, 자연스러운 호흡과 반복 운(rhyme)",
+    poeticNote: "데바나가리(देवनागरी) 원문 그대로, 반복 후렴(मुखड़ा)과 8행 두 벌(अंतरा) 구조, 한국어·영어를 섞지 않기",
+  },
+  {
+    id: "zh",
+    flag: "🇨🇳",
+    label: "중국어",
+    nativeLabel: "中文",
+    chipLabel: "🇨🇳 中文",
+    sunoLanguageHint: "sung in Mandarin Chinese",
+    vocalTag: "Mandarin Chinese vocals",
+    syllableGuide: "한 줄 7~12자(음절), 성조(四声) 흐름, 압운(押韵)",
+    poeticNote: "간체자(简体中文)로 쓰고 대구·반복 후렴을 살리기, 한국어·영어를 섞지 않기",
+  },
+  {
+    id: "es",
+    flag: "🇪🇸",
+    label: "스페인어",
+    nativeLabel: "Español",
+    chipLabel: "🇪🇸 Español",
+    sunoLanguageHint: "sung in Spanish",
+    vocalTag: "Spanish vocals",
+    syllableGuide: "한 줄 8~12음절(sinalefa 연음 포함), 자연스러운 강세와 운(rhyme)",
+    poeticNote: "유음·운율을 살린 열정적이거나 서정적인 시적 표현, 한국어·영어를 섞지 않기",
+  },
+];
+
+const LANG_META_BY_ID: Record<LyricLang, LyricLangMeta> = LYRIC_LANGS.reduce(
+  (acc, m) => {
+    acc[m.id] = m;
+    return acc;
+  },
+  {} as Record<LyricLang, LyricLangMeta>,
+);
+
+export function lyricLangMeta(lang: LyricLang): LyricLangMeta {
+  return LANG_META_BY_ID[lang] ?? LANG_META_BY_ID.ko;
+}
+
+export function isCoreLyricLang(lang: LyricLang): lang is LyricBankLang {
+  return lang === "ko" || lang === "en";
+}
+
+/** Suno Style Prompt 언어 태그 — ko/en 은 기존 문구 그대로(lead 만), 새 5개국어는 보컬 언어 힌트까지 */
+export function lyricLangStyleTags(lang: LyricLang): { lead: string; vocal: string | null } {
+  const m = lyricLangMeta(lang);
+  return { lead: m.sunoLanguageHint, vocal: m.vocalTag };
+}
+
+/** AI 작사(/api/lyrics)에 넣는 언어별 지시 — 가사·제목은 선택 언어 원어, Style/Exclude 는 영문 유지 */
+export function lyricLangGuide(lang: LyricLang): string[] {
+  const m = lyricLangMeta(lang);
+  const vocalHint = m.vocalTag ? `, "${m.vocalTag}"` : "";
+  return [
+    `- 가사·제목(title): 반드시 ${m.nativeLabel} 원어로만 쓰고 한국어·영어를 섞지 않습니다. (사용자가 제목을 주면 그 제목은 그대로 유지)`,
+    `- 한 줄 음절·호흡: ${m.syllableGuide}`,
+    `- 표현·운율: ${m.poeticNote}`,
+    `- style_prompt(영문): 맨 앞에 "${m.sunoLanguageHint}"${vocalHint} 를 넣어 이 언어로 노래하게 합니다. style_prompt 와 제외 태그는 언어와 관계없이 항상 영문입니다.`,
+  ];
+}
+
+/** 글자 수 제한으로 자를 때 서러게이트 쌍·결합 문자(데바나가리 मात्रा·한자 등)를 반쪽 내지 않는다 */
+export function sliceGraphemes(text: string, max: number): string {
+  if (max <= 0) return "";
+  const segmenter = new Intl.Segmenter("und", { granularity: "grapheme" });
+  let out = "";
+  let count = 0;
+  for (const { segment } of segmenter.segment(text)) {
+    if (count >= max) break;
+    out += segment;
+    count += 1;
+  }
+  return out;
+}
 export type LyricMoodId =
   | "heartbreak"
   | "love"
@@ -65,6 +221,8 @@ export interface LyricSection {
 export interface LyricDraftResult {
   lang: LyricLang;
   isInstrumental: boolean;
+  /** true = 완성 가사가 아니라 선택 장르의 구조 템플릿(섹션 태그 + 작사 가이드) — ja/fr/hi/zh/es */
+  isTemplate: boolean;
   matchedPreset: boolean;
   themeId: string;
   themeEmoji: string;
@@ -92,7 +250,7 @@ interface LyricThemeDef {
   label: string;
   story: string;
   keywords: string[];
-  instrument: Record<LyricLang, string>;
+  instrument: Record<LyricBankLang, string>;
   ko: LyricBank;
   en: LyricBank;
 }
@@ -2157,7 +2315,7 @@ export const LYRIC_THEMES: LyricThemeDef[] = [
 /*  분위기별 시적 한 줄 (Pre-Chorus 에 끼워 넣어 감정을 맞춘다)          */
 /* ------------------------------------------------------------------ */
 
-const MOOD_POETIC: Record<LyricMoodId, Record<LyricLang, string[]>> = {
+const MOOD_POETIC: Record<LyricMoodId, Record<LyricBankLang, string[]>> = {
   heartbreak: {
     ko: ["가슴 깊은 곳에 시린 바람이 불어", "눈물 한 방울이 별처럼 번지고", "슬픔도 사랑이었음을 알게 돼"],
     en: ["A cold wind blows through the depths of my heart", "A single tear spreads out like a star", "I learn that even sorrow was love"],
@@ -2225,7 +2383,7 @@ const MOOD_POETIC: Record<LyricMoodId, Record<LyricLang, string[]>> = {
 };
 
 /** 장르별 마지막 후렴 끝에 붙는 짧은 애드리브 (장르 색을 가사에 살짝 얹는다) */
-const GENRE_ADLIB: Record<string, Record<LyricLang, string>> = {
+const GENRE_ADLIB: Record<string, Record<LyricBankLang, string>> = {
   kpop: { ko: "(Oh-oh-oh, yeah)", en: "(Oh-oh-oh, yeah)" },
   ballad: { ko: "(Ooh-ooh)", en: "(Ooh-ooh)" },
   rockballad: { ko: "(Whoa-oh-oh)", en: "(Whoa-oh-oh)" },
@@ -2384,7 +2542,7 @@ function resolveTheme(story: string, moodId: LyricMoodId): { theme: LyricThemeDe
 }
 
 /* 자유 줄거리에서 뽑은 핵심 단어를 시적 구절 안에 녹인다 (한국어는 8~12음절 유지) */
-function customLineFor(keyword: string, lang: LyricLang, role: "intro" | "verse" | "chorus" | "outro", seed: number): string {
+function customLineFor(keyword: string, lang: LyricBankLang, role: "intro" | "verse" | "chorus" | "outro", seed: number): string {
   const kw = keyword;
   const hangul = isHangulWord(kw);
   if (lang === "ko") {
@@ -2453,7 +2611,7 @@ function customLineFor(keyword: string, lang: LyricLang, role: "intro" | "verse"
   );
 }
 
-function instrumentalTip(tag: string, theme: LyricThemeDef, mood: LyricMood, lang: LyricLang): string {
+function instrumentalTip(tag: string, theme: LyricThemeDef, mood: LyricMood, lang: LyricBankLang): string {
   const t = tag.toLowerCase();
   const inst = theme.instrument[lang];
   if (lang === "ko") {
@@ -2478,6 +2636,141 @@ function instrumentalTip(tag: string, theme: LyricThemeDef, mood: LyricMood, lan
   return `Continue the mood of ${inst}.`;
 }
 
+/* ------------------------------------------------------------------ */
+/*  구조 템플릿 5개국어 (ja · fr · hi · zh · es)                        */
+/*  완성 가사를 지어내지 않고, 선택 장르의 Suno v6 8구간 태그 + 그 언어의 */
+/*  짧은 작사 가이드/예시만 보여 준다. (완성은 AI 버튼·외부 요청문으로)   */
+/* ------------------------------------------------------------------ */
+
+/** 완성 가사와 같은 순서 · 같은 Suno v6 콜론 연출 태그 8개 */
+const TEMPLATE_SECTION_TAGS = [
+  "[Intro: soft instrumental build]",
+  "[Verse 1: intimate close-mic vocal]",
+  "[Pre-Chorus: rising tension]",
+  "[Chorus: layered harmonies, soaring vocal]",
+  "[Verse 2: intimate close-mic vocal, added texture]",
+  "[Bridge: stripped down]",
+  "[Final Chorus: full intensity]",
+  "[Outro: clean ending]",
+];
+
+interface LyricTemplatePack {
+  headline: string;
+  /** 8구간 순서(Intro · Verse 1 · Pre-Chorus · Chorus · Verse 2 · Bridge · Final Chorus · Outro)별 안내/예시 2줄 */
+  sections: string[][];
+}
+
+const LYRIC_TEMPLATES: Record<LyricTemplateLang, LyricTemplatePack> = {
+  ja: {
+    headline: "🎼 日本語 歌詞 構成テンプレート — 完成した歌詞ではなく骨組みです",
+    sections: [
+      ["（静かなイントロ — 雨の音、遠い街の灯り）", "※ 場面の空気を 5〜7 モーラの短い言葉で描く"],
+      ["（1番 — 具体的な場面と記憶を4行で）", "例：濡れた窓に　君の面影が浮かぶ"],
+      ["（サビ前 — 感情を高める2行）", "例：言えなかった言葉が　喉の奥で震える"],
+      ["（サビ — 曲名や核心の言葉を繰り返す4行）", "例：雨の夜に　もう一度　君に会いたい"],
+      ["（2番 — 1番と違う場面・視点を4行で）", "例：傘を閉じて　空を見上げた朝"],
+      ["（ブリッジ — 流れを変える転換の2行）", "例：時が過ぎても　消えない声がある"],
+      ["（ラストサビ — 曲名を繰り返し、一番高い感情で）", "例：雨の夜に　もう一度　君を抱きしめたい"],
+      ["（アウトロ — 余韻を残す2行）", "例：雨が上がり　星がまた灯る"],
+    ],
+  },
+  fr: {
+    headline: "🎼 Modèle de structure de paroles en français — une ossature, pas des paroles complètes",
+    sections: [
+      ["(Ouverture douce — la pluie sur la vitre, des lumières lointaines)", "※ Deux lignes de 8~12 syllabes, une image simple"],
+      ["(Couplet 1 — une scène précise et un souvenir, 4 lignes)", "Ex. : Sous la pluie, ton ombre glisse sur le mur"],
+      ["(Pré-refrain — la tension monte en deux lignes)", "Ex. : Les mots que je n'ai pas dits tremblent encore"],
+      ["(Refrain — le titre et l'image clé répétés, 4 lignes)", "Ex. : Sous la pluie, reviens-moi une dernière fois"],
+      ["(Couplet 2 — une autre scène, un autre regard, 4 lignes)", "Ex. : J'ai fermé mon parapluie en levant les yeux"],
+      ["(Pont — un virage en deux lignes)", "Ex. : Même quand le temps passe, ta voix ne s'efface pas"],
+      ["(Refrain final — répète le titre, l'émotion au sommet)", "Ex. : Sous la pluie, tiens-moi encore une dernière fois"],
+      ["(Outro — laisse une trace, deux lignes)", "Ex. : La pluie s'arrête et les étoiles se rallument"],
+    ],
+  },
+  hi: {
+    headline: "🎼 हिन्दी गीत संरचना टेम्पलेट — यह पूरा गीत नहीं, केवल ढाँचा है",
+    sections: [
+      ["(धीमा प्रवेश — बारिश की आवाज़, दूर की रोशनी)", "※ 8~12 अक्षरों में दो पंक्तियाँ, एक सरल दृश्य"],
+      ["(अंतरा 1 — एक ठोस दृश्य और याद, 4 पंक्तियाँ)", "उदा. : भीगी खिड़की पर तेरी परछाईं डोलती है"],
+      ["(कोरस से पहले — भावना बढ़ाने वाली 2 पंक्तियाँ)", "उदा. : अनकही बातें गले में अटकी रहती हैं"],
+      ["(मुखड़ा — शीर्षक और मुख्य पंक्ति दोहराएँ, 4 पंक्तियाँ)", "उदा. : बारिश की रात, लौट आओ एक बार"],
+      ["(अंतरा 2 — दूसरा दृश्य और नया दृष्टिकोण, 4 पंक्तियाँ)", "उदा. : छाता बंद कर आसमान को निहारा"],
+      ["(पुल — मोड़ लाने वाली 2 पंक्तियाँ)", "उदा. : समय बीत जाए फिर भी आवाज़ मिटती नहीं"],
+      ["(अंतिम मुखड़ा — शीर्षक दोहराएँ, सबसे ऊँची भावना)", "उदा. : बारिश की रात, एक बार फिर थाम लो मुझे"],
+      ["(अंत — याद छोड़ती 2 पंक्तियाँ)", "उदा. : बारिश थमी, तारे फिर जल उठे"],
+    ],
+  },
+  zh: {
+    headline: "🎼 中文歌词结构模板 — 只是骨架，不是完整歌词",
+    sections: [
+      ["（安静的开场——雨声、远处的灯火）", "※ 用 7~12 字写两行，先铺一个画面"],
+      ["（主歌1——具体的场景与回忆，4行）", "例：雨打窗前　你的影子还在摇晃"],
+      ["（副歌前——情绪抬起的两行）", "例：没说出口的话　还卡在喉咙里"],
+      ["（副歌——标题和核心句重复，4行）", "例：雨夜里　再回到我身边一次"],
+      ["（主歌2——换个场景、换个视角，4行）", "例：收起雨伞　抬头看见微亮的晨光"],
+      ["（桥段——转折的两行）", "例：时间走远　你的声音还在耳边"],
+      ["（最后副歌——重复标题，情绪最高点）", "例：雨夜里　再紧紧拥抱我一次"],
+      ["（尾声——留下余味的两行）", "例：雨停了　星星又重新亮起"],
+    ],
+  },
+  es: {
+    headline: "🎼 Plantilla de estructura de letra en español — es un esqueleto, no la letra completa",
+    sections: [
+      ["(Entrada suave — la lluvia en el cristal, luces lejanas)", "※ Dos líneas de 8~12 sílabas, una imagen sencilla"],
+      ["(Verso 1 — una escena concreta y un recuerdo, 4 líneas)", "Ej.: Bajo la lluvia tu sombra tiembla en la pared"],
+      ["(Pre-coro — la emoción sube en dos líneas)", "Ej.: Las palabras que callé aún queman en la garganta"],
+      ["(Coro — el título y la frase clave repetidos, 4 líneas)", "Ej.: En la noche de lluvia, vuelve junto a mí"],
+      ["(Verso 2 — otra escena, otra mirada, 4 líneas)", "Ej.: Cerré el paraguas y miré hacia el cielo"],
+      ["(Puente — un giro en dos líneas)", "Ej.: Aunque pase el tiempo, tu voz no se borra"],
+      ["(Coro final — repite el título, la emoción más alta)", "Ej.: En la noche de lluvia, abrázame otra vez"],
+      ["(Outro — deja un eco, dos líneas)", "Ej.: La lluvia cesa y las estrellas vuelven a brillar"],
+    ],
+  },
+};
+
+function buildTemplateResult(args: {
+  storyText: string;
+  lang: LyricTemplateLang;
+  theme: LyricThemeDef;
+  matched: boolean;
+  customKeywords: string[];
+}): LyricDraftResult {
+  const { storyText, lang, theme, matched, customKeywords } = args;
+  const pack = LYRIC_TEMPLATES[lang];
+  const meta = lyricLangMeta(lang);
+  const sections: LyricSection[] = TEMPLATE_SECTION_TAGS.map((tag, i) => ({
+    tag,
+    lines: [...pack.sections[i]],
+  }));
+  const themeLine = matched
+    ? `${theme.emoji} ${theme.label}`
+    : storyText
+      ? sliceGraphemes(storyText.replace(/\s+/g, " "), 60)
+      : `${theme.emoji} ${theme.label}`;
+  const header = [
+    pack.headline,
+    `✨ [AI 맞춤 작사 + 스타일 프롬프트] 버튼이나 [Claude·ChatGPT용 요청문 복사]로 ${meta.nativeLabel} 완성 가사를 받아 보세요.`,
+    `📏 ${meta.syllableGuide}`,
+    `🎨 ${meta.poeticNote}`,
+    `📖 주제: ${themeLine}`,
+    "",
+  ].join("\n");
+  const body = sections.map((s) => `${s.tag}\n${s.lines.join("\n")}`).join("\n\n");
+  return {
+    lang,
+    isInstrumental: false,
+    isTemplate: true,
+    matchedPreset: matched,
+    themeId: theme.id,
+    themeEmoji: theme.emoji,
+    themeLabel: theme.label,
+    fullText: `${header}\n${body}`,
+    tagsText: TEMPLATE_SECTION_TAGS.join("\n"),
+    sections,
+    customKeywords,
+  };
+}
+
 export function buildLyricResult(opts: {
   story: string;
   lang: LyricLang;
@@ -2493,26 +2786,29 @@ export function buildLyricResult(opts: {
   const customKeywords = matched ? [] : extractKeywords(storyText);
   const moodIndex = MOOD_ORDER.indexOf(mood.id);
   const base = seed + (moodIndex >= 0 ? moodIndex : 0);
+  /* 연주곡 가이드는 ko/en 문구가 준비돼 있고, 새 5개국어는 영문 가이드를 쓴다 */
+  const bankLang: LyricBankLang = isCoreLyricLang(lang) ? lang : "en";
 
   if (isInstrumental) {
     const sections: LyricSection[] = genre.sections.map((s) => ({
       tag: s.tag,
       lines: [],
       desc: s.desc,
-      tip: instrumentalTip(s.tag, theme, mood, lang),
+      tip: instrumentalTip(s.tag, theme, mood, bankLang),
     }));
     const header = [
       "🎹 연주곡 구조 가이드 (가사 없음)",
       `장르: ${genre.name}`,
       `분위기: ${mood.emoji} ${mood.label}`,
       `주제: ${matched ? theme.label : storyText || theme.label}`,
-      `핵심 이미지: ${theme.instrument[lang]}`,
+      `핵심 이미지: ${theme.instrument[bankLang]}`,
       "",
     ].join("\n");
     const body = sections.map((s) => `${s.tag} — ${s.desc}\n  · ${s.tip}`).join("\n\n");
     return {
       lang,
       isInstrumental: true,
+      isTemplate: false,
       matchedPreset: matched,
       themeId: theme.id,
       themeEmoji: theme.emoji,
@@ -2522,6 +2818,11 @@ export function buildLyricResult(opts: {
       sections,
       customKeywords,
     };
+  }
+
+  /* ja/fr/hi/zh/es — 완성 가사를 지어내지 않고 구조 템플릿을 돌려준다 */
+  if (!isCoreLyricLang(lang)) {
+    return buildTemplateResult({ storyText, lang, theme, matched, customKeywords });
   }
 
   const bank = theme[lang];
@@ -2569,6 +2870,7 @@ export function buildLyricResult(opts: {
   return {
     lang,
     isInstrumental: false,
+    isTemplate: false,
     matchedPreset: matched,
     themeId: theme.id,
     themeEmoji: theme.emoji,
