@@ -9,6 +9,21 @@ const numOr = (v: unknown, fallback: number): number => {
 };
 const str = (v: unknown, fallback = ""): string => (v === null || v === undefined ? fallback : String(v));
 
+/** 1차 청음 detail 이 데모(임시) 점수인지 — engine = "demo-fallback" 또는 demo = true */
+function isDemoAiDetail(detail: unknown): boolean {
+  let d = detail;
+  if (typeof d === "string") {
+    try {
+      d = JSON.parse(d);
+    } catch {
+      return false;
+    }
+  }
+  if (!d || typeof d !== "object" || Array.isArray(d)) return false;
+  const o = d as Record<string, unknown>;
+  return o.engine === "demo-fallback" || o.engine === "demo" || o.demo === true;
+}
+
 export function mapSongRow(row: Row): Song {
   return {
     id: str(row.id),
@@ -19,6 +34,7 @@ export function mapSongRow(row: Row): Song {
     status: (str(row.status, "uploaded") as SongStatus) ?? "uploaded",
     stage: (numOr(row.stage, 1) as SongStage) ?? 1,
     aiScore: num(row.ai_score),
+    aiDemo: isDemoAiDetail(row.ai_detail),
     blindScore: num(row.blind_score),
     blindCount: numOr(row.blind_count, 0),
     topPct: num(row.top_pct),

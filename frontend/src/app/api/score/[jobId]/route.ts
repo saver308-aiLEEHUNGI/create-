@@ -6,7 +6,7 @@
  */
 import { NextResponse } from "next/server";
 import { getUserId } from "@/lib/score/score-adapter";
-import { allFiles, audioToken, db, deleteRevision, renderScore, signedGetUrl, staticKeyOf } from "@/lib/score/score-server";
+import { allFiles, allFilesChecked, audioToken, db, deleteRevision, renderScore, signedGetUrl, staticKeyOf } from "@/lib/score/score-server";
 import { draftOf, loadOwnedJob, resultFiles } from "@/lib/score/score-jobs";
 import { normalizeScore, type ScoreJson } from "@/lib/score/score-model";
 
@@ -36,7 +36,10 @@ export async function GET(req: Request, ctx: { params: Promise<{ jobId: string }
   const draft = draftOf(job);
   const edited = edit ? { revised: Number(edit.revised) || 1, updated_at: String(edit.updated_at) } : null;
   const score = edit ? (edit.score_json as ScoreJson) : draft;
-  const files = job.status === "done" ? await allFiles(job.id, resultFiles(job), job.title, edit?.file_rev as string | null | undefined) : {};
+  // 수정본(rev)이 있으면 그 폴더에 실제로 있는 파일만 링크한다 — 빠진 파일은 missingFiles 로 알린다(초안 음원을 수정본으로 속이지 않는다)
+  const checked = job.status === "done" ? await allFilesChecked(job.id, resultFiles(job), job.title, edit?.file_rev as string | null | undefined) : { files: {}, missing: [] };
+  const files = checked.files;
+  const missingFiles = checked.missing;
   // 실시간 검산 재생용 오디오 주소(같은 주소 스트림, 6시간 서명)
   const audio: { vocal?: string; inst?: string } = {};
   if (job.status === "done") {
@@ -54,6 +57,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ jobId: string }
     score,
     edited,
     files,
+    missingFiles,
     warnings: job.result?.warnings ?? [],
     audio: Object.keys(audio).length ? audio : undefined,
     verify: job.result?.verify ?? null,
@@ -81,7 +85,8 @@ export async function PUT(req: Request, ctx: { params: Promise<{ jobId: string }
   }
   if (!body || typeof body !== "object") return NextResponse.json({ code: "bad_request" }, { status: 400 });
   const norm = normalizeScore(body.score);
-  if (!norm.ok) return NextResponse.json({ code: norm.code }, { status: 422 });
+  // bar_overflow: 한 마디를 넘치는 마디는 자르지 않고 거절한다(음·가사가 조용히 사라지지 않게)
+  if (!norm.ok) return NextResponse.json({ code: norm.code, ...(norm.bar !== undefined ? { bar: norm.bar, voice: norm.voice } : {}) }, { status: 422 });
   const score = norm.score;
 
   // 초안의 뼈대는 바꿀 수 없다 — 마디 수, 4부 유무
@@ -121,5 +126,5 @@ export async function PUT(req: Request, ctx: { params: Promise<{ jobId: string }
   }
   if (done.old_rev) await deleteRevision(job.id, done.old_rev);
   const files = await allFiles(job.id, rendered.files, job.title, rev);
-  return NextResponse.json({ ok: true, score, edited: { revised: done.revised, updated_at: done.updated_at }, files, render_seconds: rendered.seconds ?? null });
+  return NextResponse.json({ ok: true, score, edited: { revised: done.revised, updated_at: done.updated_at }, files, missingFiles: [], render_seconds: rendered.seconds ?? null });
 }

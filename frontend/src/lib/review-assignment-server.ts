@@ -7,6 +7,8 @@ import {
   RETRY_COOLDOWN_HOURS,
   defaultBlindReviewerState,
   expertWaitingList,
+  isAssignableAiScore,
+  isDemoFallbackSongRow,
   planBlindAssignments,
   planExpertAssignments,
   type BlindReviewerPoolItem,
@@ -167,7 +169,7 @@ export async function runBlindAutoAssignment(
 
   let songQuery = db
     .from("songs")
-    .select("id,user_id,created_at")
+    .select("id,user_id,created_at,ai_score,ai_detail")
     .eq("stage", 2)
     .eq("status", "in_review")
     .order("created_at", { ascending: true })
@@ -175,7 +177,10 @@ export async function runBlindAutoAssignment(
   if (opts.songIds && opts.songIds.length > 0) songQuery = songQuery.in("id", opts.songIds);
   const { data: songRows, error: songErr } = await songQuery;
   if (songErr) throw new Error(`blind 자동배정 곡 조회 실패: ${songErr.message}`);
-  const songs = (songRows ?? []) as Array<{ id: string; user_id: string; created_at: string }>;
+  // 데모(임시) 점수·범위 밖 점수로 들어간 레코드는 배정 대상에서 제외한다(이미 들어간 곡 보호)
+  const songs = ((songRows ?? []) as Array<{ id: string; user_id: string; created_at: string; ai_score?: unknown; ai_detail?: unknown }>).filter(
+    (s) => !isDemoFallbackSongRow(s) && isAssignableAiScore(s.ai_score),
+  );
   if (songs.length === 0) return { assigned: 0, assignments: [] };
   const songIds = songs.map((s) => String(s.id));
 

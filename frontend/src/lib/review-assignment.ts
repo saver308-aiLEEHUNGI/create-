@@ -387,3 +387,39 @@ export function expertWaitingList(
   }
   return out;
 }
+
+/* ------------------------------------------------------------------ */
+/* 데모(임시) 청음 점수 판별 — 심사 배정 대상에서 제외                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 1차 AI 청음 detail 이 데모/미설정 임시 점수인지 판별한다.
+ * · engine = "demo-fallback" (song-service.demoAnalyzeScore)
+ * · demo = true (이전 데모 레코드)
+ * 이런 점수는 실제 청음이 아니므로 2차 블라인드 배정·차순위 등록에 넣지 않는다.
+ */
+export function isDemoFallbackDetail(detail: unknown): boolean {
+  if (!detail || typeof detail !== "object" || Array.isArray(detail)) return false;
+  const d = detail as Record<string, unknown>;
+  return d.engine === "demo-fallback" || d.demo === true || d.engine === "demo" || d.fallback === true;
+}
+
+/** songs 행의 ai_detail 이 데모 점수인지(문자열로 저장된 경우도 포함) */
+export function isDemoFallbackSongRow(row: { ai_detail?: unknown } | null | undefined): boolean {
+  const d = row?.ai_detail;
+  if (typeof d === "string") {
+    try {
+      return isDemoFallbackDetail(JSON.parse(d));
+    } catch {
+      return false;
+    }
+  }
+  return isDemoFallbackDetail(d);
+}
+
+/** 배정 가능한 점수인지 — 0~100 범위 밖이면 배정 대상에서 뺀다(점수가 없으면 기존처럼 허용) */
+export function isAssignableAiScore(aiScore: unknown): boolean {
+  if (aiScore === null || aiScore === undefined || aiScore === "") return true;
+  const n = Number(aiScore);
+  return Number.isFinite(n) && n >= 0 && n <= 100;
+}

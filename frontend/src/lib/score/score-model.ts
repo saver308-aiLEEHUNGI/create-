@@ -160,6 +160,33 @@ export function midiOf(step: NoteStep, alter: number, octave: number): number {
   return (octave + 1) * 12 + STEP_SEMITONE[step] + alter;
 }
 
+/**
+ * 임시표 값 정규화 — 숫자(-2..2)뿐 아니라 문자열 표기("-1", "b", "♭", "Bb", "+1", "#", "♯", "##", "𝄪")도
+ * 안전하게 Alter 로 바꾼다. 저장 데이터에 'b' 표기가 섞여 들어와도 내림표가 0(제자리)으로 사라지지 않게 한다.
+ */
+export function parseAlter(v: unknown): Alter {
+  const clamp = (n: number): Alter => (n <= -2 ? -2 : n >= 2 ? 2 : n >= 1 ? 1 : n <= -1 ? -1 : 0);
+  if (typeof v === "number" && Number.isFinite(v)) return clamp(Math.trunc(v));
+  if (typeof v !== "string") return 0;
+  const s = v.trim().replace(/♭/g, "b").replace(/♯/g, "#").replace(/𝄪/g, "##").replace(/𝄫/g, "bb");
+  if (!s) return 0;
+  if (/^[+-]?\d+$/.test(s)) return clamp(parseInt(s, 10));
+  // "b1"·"-1b"·"#1" 같은 형태도 받는다
+  const numFirst = /^(?:(-?)(b+)|(\+?)(#+))(?:1)?$/.exec(s);
+  if (numFirst) {
+    const sign = numFirst[1] === "-" || numFirst[2] ? -1 : 1;
+    const marks = numFirst[2] ? numFirst[2].length : numFirst[4].length;
+    return clamp(sign * marks);
+  }
+  if (/^b+$/i.test(s)) return clamp(-s.length);
+  if (/^#+$/.test(s)) return clamp(s.length);
+  if (/^(flat|f)$/i.test(s)) return -1;
+  if (/^(sharp|s)$/i.test(s)) return 1;
+  if (/^x$/i.test(s)) return 2; // 겹올림표(char x)
+  if (/^(natural|n)$/i.test(s)) return 0;
+  return 0;
+}
+
 /** 반음 올림/내림 → 음이름·임시표 (올림표 선호: C# D# F# G# A#) */
 export function fromMidi(midi: number): { step: NoteStep; alter: -1 | 0 | 1; octave: number } {
   const pc = ((midi % 12) + 12) % 12;
@@ -187,7 +214,40 @@ function cleanLyric(v: unknown): string | null {
   return s.length ? s : null;
 }
 
-/** 한 마디를 정리한다: 유효하지 않은 값을 버리고, 빈틈은 쉼표로 채우고, 넘치면 자른다. 합이 항상 beats*4 가 된다. */
+/**
+ * 마디 안 음표 길이의 합(gap 은 쉼표로 채워짐)이 한 마디(beats*4칸)를 넘는지 살핀다.
+ * 넘치는 편집은 저장·적용을 막기 위한 것으로, normalizeScore 는 이 경우 bar_overflow 로 거절한다(음·가사를 조용히 버리지 않는다).
+ */
+export function barOverflowInfo(events: unknown, beats: number): { overflow: boolean; total: number; limit: number; index?: number } {
+  const B = beats * 4;
+  const list = Array.isArray(events) ? events : [];
+  let pos = 0;
+  let total = 0;
+  let overflow = false;
+  let index: number | undefined;
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    if (!item || typeof item !== "object") continue;
+    const e = item as Record<string, unknown>;
+    const dur = isDur(e.dur) ? (e.dur as number) : NaN;
+    if (!Number.isFinite(dur)) continue;
+    const p = typeof e.pos === "number" && Number.isInteger(e.pos) && e.pos > pos && e.pos < B ? e.pos : pos;
+    if (p > pos) {
+      total += p - pos;
+      pos = p;
+    }
+    if (pos >= B || pos + dur > B) {
+      overflow = true;
+      if (index === undefined) index = i;
+    }
+    pos += dur;
+    total += dur;
+  }
+  return { overflow, total, limit: B, ...(index !== undefined ? { index } : {}) };
+}
+
+/** 한 마디를 정리한다: 유효하지 않은 값을 버리고, 빈틈은 쉼표로 채우고, 넘치면 자른다. 합이 항상 beats*4 가 된다.
+ * (넘치는 입력은 normalizeScore 가 먼저 bar_overflow 로 거절하므로, 저장 경로에서 음표가 조용히 잘리지 않는다) */
 export function normalizeBar(input: unknown, beats: number): ScoreBar {
   const B = beats * 4;
   const raw = (input && typeof input === "object" ? (input as { events?: unknown; chords?: unknown }) : {}) as {
@@ -224,7 +284,7 @@ export function normalizeBar(input: unknown, beats: number): ScoreBar {
       pos += dur;
       continue;
     }
-    const alter = ([-2, -1, 1, 2] as unknown[]).includes(e.alter) ? (e.alter as Alter) : 0;
+    const alter = parseAlter(e.alter);
     const octRaw = Number(e.octave);
     const octave = Number.isInteger(octRaw) && octRaw >= 0 && octRaw <= 9 ? octRaw : 4;
     const tie = e.tie === "start" || e.tie === "stop" || e.tie === "continue" ? (e.tie as TieKind) : null;
@@ -327,7 +387,20 @@ export function parseChord(input: string): string | null {
   return CHORD_RE.test(out) ? out : null;
 }
 
-export type NormalizeResult = { ok: true; score: ScoreJson } | { ok: false; code: string };
+export type VoiceName = "melody" | "S" | "A" | "T" | "B";
+export type NormalizeResult = { ok: true; score: ScoreJson } | { ok: false; code: string; bar?: number; voice?: VoiceName };
+
+/** 마디 배열에서 처음 넘치는 마디를 찾는다(장기 악보 보호: 자르지 않고 거절). */
+function findOverflow(bars: unknown, beats: number, voice: VoiceName): { bar: number; voice: VoiceName; total: number; limit: number } | null {
+  if (!Array.isArray(bars)) return null;
+  for (let i = 0; i < bars.length; i += 1) {
+    const b = bars[i];
+    if (!b || typeof b !== "object") continue;
+    const info = barOverflowInfo((b as { events?: unknown }).events, beats);
+    if (info.overflow) return { bar: i + 1, voice, total: info.total, limit: info.limit };
+  }
+  return null;
+}
 
 /** 클라이언트·서버 공통 검증 및 정규화. 서버는 저장 전에 반드시 이 함수를 통과시킨다. */
 export function normalizeScore(input: unknown): NormalizeResult {
@@ -340,6 +413,9 @@ export function normalizeScore(input: unknown): NormalizeResult {
   if (!Number.isFinite(bpmNum) || bpmNum < 30 || bpmNum > 260) return { ok: false, code: "bad_bpm" };
   const fifthsNum = Number(s.fifths);
   if (!Number.isInteger(fifthsNum) || fifthsNum < -7 || fifthsNum > 7) return { ok: false, code: "bad_key" };
+  // 한 마디를 넘치는 악보는 자르지 않고 거절한다 — 음·가사가 조용히 사라지지 않게(편집 화면에서 먼저 막는다).
+  const ov0 = findOverflow(s.bars, beats, "melody");
+  if (ov0) return { ok: false, code: "bar_overflow", bar: ov0.bar, voice: ov0.voice };
   const bars = normalizeBars(s.bars, beats);
   if (!bars) return { ok: false, code: "bad_bars" };
   if (bars.reduce((a, b) => a + b.events.length, 0) === 0) return { ok: false, code: "empty_score" };
@@ -361,6 +437,8 @@ export function normalizeScore(input: unknown): NormalizeResult {
     const sa = s.satb as Record<string, unknown>;
     const out: Partial<ScoreSatb> = {};
     for (const k of ["S", "A", "T", "B"] as const) {
+      const ov = findOverflow(sa[k], beats, k);
+      if (ov) return { ok: false, code: "bar_overflow", bar: ov.bar, voice: ov.voice };
       const v = normalizeBars(sa[k], beats, bars.length);
       if (!v) return { ok: false, code: "bad_satb" };
       out[k] = v;
@@ -371,6 +449,8 @@ export function normalizeScore(input: unknown): NormalizeResult {
     const du = s.duet as Record<string, unknown>;
     const out: Partial<ScoreDuet> = {};
     for (const k of ["S", "A"] as const) {
+      const ov = findOverflow(du[k], beats, k);
+      if (ov) return { ok: false, code: "bar_overflow", bar: ov.bar, voice: ov.voice };
       const v = normalizeBars(du[k], beats, bars.length);
       if (!v) return { ok: false, code: "bad_duet" };
       out[k] = v;

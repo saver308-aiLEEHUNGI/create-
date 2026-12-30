@@ -13,6 +13,7 @@ import {
   ALLOWED_DUR,
   ALTER_SIGN,
   DUR_LABEL,
+  barOverflowInfo,
   ISSUE_LABEL,
   SATB_ORIGIN_NOTE,
   STEPS,
@@ -35,6 +36,7 @@ import {
   type ScoreJson,
 } from "@/lib/score/score-model";
 import { SCORE_FILE_LABEL, scoreFetch, type ScoreDetailResponse, type ScoreEdited } from "@/lib/score/client";
+import { stretchAudioBuffer, synthVoiceBuffer } from "@/lib/score/score-audio";
 
 type Voice = "melody" | "S" | "A" | "T" | "B";
 type Part = "S" | "A" | "T" | "B";
@@ -60,72 +62,18 @@ const SAVE_ERR: Record<string, string> = {
   bad_bpm: "빠르기 정보가 올바르지 않습니다.",
   bad_key: "조 정보가 올바르지 않습니다.",
   empty_score: "악보가 비어 있습니다.",
+  bar_overflow: "한 마디 길이를 넘는 음이 있어 저장할 수 없습니다. 넘친 마디의 음 길이를 먼저 줄여 주세요.",
   server: "저장 중 문제가 생겼습니다. 잠시 후 다시 시도해 주세요.",
 };
 
-/* ------------------------------------------------------------ 재생 합성 (엔진과 같은 피아노 음색) */
-type SynthNote = { start: number; end: number; midi: number };
-
-function collectVoiceNotes(bars: ScoreBar[], beats: number): SynthNote[] {
-  const B = beats * 4;
-  const out: Array<SynthNote & { tie?: string | null }> = [];
-  bars.forEach((bar, bi) => {
-    for (const ev of bar.events) {
-      if (ev.rest || !ev.step) continue;
-      const dur = ev.dur || 0;
-      if (dur <= 0) continue;
-      const a = bi * B + (ev.pos ?? 0);
-      const e = a + dur;
-      const p = ev.midi ?? midiOf(ev.step, ev.alter ?? 0, ev.octave ?? 4);
-      const tie = ev.tie ?? null;
-      const last = out[out.length - 1];
-      if (last && last.midi === p && last.end === a && (tie === "stop" || tie === "continue") && (last.tie === "start" || last.tie === "continue")) {
-        last.end = e;
-        last.tie = tie;
-      } else out.push({ start: a, end: e, midi: p, tie });
-    }
-  });
-  return out.map(({ start, end, midi }) => ({ start, end, midi }));
+/** 마디 넘침 경고 문구 — 음·가사가 조용히 지워지지 않도록 넘치는 편집은 적용하지 않는다 */
+function overflowMessage(barIndex: number, voice: string, total: number, limit: number): string {
+  const v = VOICE_LABEL[voice] ? `(${VOICE_LABEL[voice]})` : "";
+  return `${barIndex + 1}번 마디${v}: 음 길이 합이 ${total}칸으로 한 마디(${limit}칸)를 넘어 바꿀 수 없습니다. 줄이지 않아 막았습니다 — 다른 음이나 쉼표의 길이를 먼저 줄여 주세요.`;
 }
 
-function synthVoiceBuffer(ctx: BaseAudioContext, bars: ScoreBar[], beats: number, bpm: number): AudioBuffer {
-  const sr = ctx.sampleRate;
-  const B = beats * 4;
-  const u = 15 / Math.max(20, bpm);
-  const totalSec = Math.max(0.5, bars.length * B * u + 0.4);
-  const len = Math.round(totalSec * sr);
-  const data = new Float32Array(len);
-  for (const n of collectVoiceNotes(bars, beats)) {
-    const f = 440 * Math.pow(2, (n.midi - 69) / 12);
-    const t0 = n.start * u;
-    const dur = (n.end - n.start) * u;
-    const i0 = Math.max(0, Math.floor(t0 * sr));
-    const cnt = Math.min(len - i0, Math.ceil((dur + 0.06) * sr));
-    if (cnt <= 0) continue;
-    const decay = 1.1 + 0.9 / Math.max(dur, 0.12);
-    for (let i = 0; i < cnt; i++) {
-      const t = i / sr;
-      const att = Math.min(1, t / 0.006);
-      const rel = Math.min(1, Math.max(0, (dur + 0.05 - t) / 0.05));
-      const env = att * Math.exp(-t * decay) * rel * 0.22;
-      const w = 2 * Math.PI * f * t;
-      data[i0 + i] += env * (Math.sin(w) + 0.42 * Math.sin(2 * w) + 0.2 * Math.sin(3 * w) + 0.09 * Math.sin(4 * w));
-    }
-  }
-  let pk = 0;
-  for (let i = 0; i < len; i++) {
-    const a = Math.abs(data[i]);
-    if (a > pk) pk = a;
-  }
-  if (pk > 1e-6) {
-    const g = 0.82 / pk;
-    for (let i = 0; i < len; i++) data[i] *= g;
-  }
-  const buf = ctx.createBuffer(1, len, sr);
-  buf.copyToChannel(data, 0);
-  return buf;
-}
-
+/* ------------------------------------------------------------ 재생 합성·음정 고정(피치 유지) 시간 늘이기 */
+/* 합성(collectVoiceNotes·synthVoiceBuffer)과 WSOLA 시간 늘이기는 lib/score/score-audio.ts 에 있다(단위시험 공용). */
 /* ------------------------------------------------------------ 오선 미리보기 + 컬러 지시선(플레이헤드) */
 function BarPreview({
   bar,
@@ -282,6 +230,7 @@ export default function ScoreEditor({
   const [score, setScore] = useState<ScoreJson | null>(initial.score);
   const [edited, setEdited] = useState<ScoreEdited | null>(initial.edited);
   const [files, setFiles] = useState<Record<string, string>>(initial.files);
+  const [missingFiles, setMissingFiles] = useState<string[]>(initial.missingFiles ?? []);
   const [voice, setVoice] = useState<Voice>("melody");
   const [page, setPage] = useState(0);
   const [dirty, setDirty] = useState(false);
@@ -300,6 +249,8 @@ export default function ScoreEditor({
   const [cursor, setCursor] = useState<{ bar: number; slot: number }>({ bar: 0, slot: 0 });
   const [loopMode, setLoopMode] = useState(false);
   const [rate, setRate] = useState<0.5 | 0.75 | 1>(1);
+  /** 음정 고정(피치 유지) — 기본 켬. 0.5x·0.75x에서 음 높이는 그대로 두고 느리게만 듣는다 */
+  const [pitchLock, setPitchLock] = useState(true);
   const [volL, setVolL] = useState(0.8);
   const [volR, setVolR] = useState(0.8);
   const [withVocal, setWithVocal] = useState(false);
@@ -309,6 +260,8 @@ export default function ScoreEditor({
 
   const ctxRef = useRef<AudioContext | null>(null);
   const vocalBufRef = useRef<AudioBuffer | null>(null);
+  /** 음정 고정용 WSOLA 시간 늘이기 캐시(보컬 버퍼 × 배속) */
+  const vocalStretchRef = useRef<{ src: AudioBuffer; byRate: Partial<Record<0.5 | 0.75, AudioBuffer>> } | null>(null);
   const vocalLoadingRef = useRef<Promise<AudioBuffer | null> | null>(null);
   const pianoBufRef = useRef<{ key: string; buf: AudioBuffer } | null>(null);
   const satbBufsRef = useRef<{ key: string; bufs: Record<Part, AudioBuffer> } | null>(null);
@@ -452,6 +405,15 @@ export default function ScoreEditor({
     [initial.audio?.vocal],
   );
 
+  /** 보컬 버퍼를 음정 그대로 늘인 버퍼(배속별 1회 계산 후 캐시). WSOLA 사용 */
+  const getStretchedVocal = useCallback((ctx: AudioContext, buf: AudioBuffer, r: 0.5 | 0.75): AudioBuffer => {
+    const cache = vocalStretchRef.current;
+    if (cache && cache.src === buf && cache.byRate[r]) return cache.byRate[r] as AudioBuffer;
+    const out = stretchAudioBuffer(ctx, buf, r);
+    vocalStretchRef.current = { src: buf, byRate: { ...(cache && cache.src === buf ? cache.byRate : {}), [r]: out } };
+    return out;
+  }, []);
+
   const startPlayback = useCallback(
     async (kind: PlayKind, from?: { bar: number; slot: number }) => {
       if (!score) return;
@@ -481,17 +443,26 @@ export default function ScoreEditor({
       }
       if (runIdRef.current !== runId) return; // 불러오는 사이 정지됨
 
-      // 버퍼 준비(악보가 그대로면 캐시 재사용)
-      const sk = JSON.stringify([score.bpm, score.beats, score.bars, score.satb]);
+      // 음정 고정(기본 켬) && 느린 재생:
+      //   피아노·4부 합성음 → 느린 빠르기(bpm×rate)로 다시 합성(음높이 그대로, 길이만 늘어남 — 정확)
+      //   원곡 보컬 → WSOLA 로 길이를 1/rate 배로 늘인 버퍼를 playbackRate 1.0 으로 재생
+      // 음정 고정을 끄면 예전처럼 원래 버퍼를 playbackRate=rate 로 재생한다(0.5x·0.75x에서 음이 내려감).
+      const stretch = pitchLock && rate < 1;
+      const effBpm = stretch ? score.bpm * rate : score.bpm;
+      const pbRate = stretch ? 1 : rate;
+      const bufTime = (orig: number) => (stretch ? orig / rate : orig);
+
+      // 버퍼 준비(악보가 그대로면 캐시 재사용 — 빠르기·음정고정이 바뀌면 키가 달라져 다시 합성)
+      const sk = JSON.stringify([effBpm, score.beats, score.bars, score.satb]);
       let pianoBuf: AudioBuffer;
       let satbBufs: Record<Part, AudioBuffer> | null = null;
       if (kind === "melody") {
-        if (!pianoBufRef.current || pianoBufRef.current.key !== sk) pianoBufRef.current = { key: sk, buf: synthVoiceBuffer(ctx, score.bars, beats, score.bpm) };
+        if (!pianoBufRef.current || pianoBufRef.current.key !== sk) pianoBufRef.current = { key: sk, buf: synthVoiceBuffer(ctx, score.bars, beats, effBpm) };
         pianoBuf = pianoBufRef.current.buf;
       } else {
         if (!satbBufsRef.current || satbBufsRef.current.key !== sk) {
           const bufs = {} as Record<Part, AudioBuffer>;
-          for (const v of PARTS) bufs[v] = synthVoiceBuffer(ctx, getVoiceBars(score, v), beats, score.bpm);
+          for (const v of PARTS) bufs[v] = synthVoiceBuffer(ctx, getVoiceBars(score, v), beats, effBpm);
           satbBufsRef.current = { key: sk, bufs };
         }
         satbBufs = satbBufsRef.current.bufs;
@@ -525,32 +496,34 @@ export default function ScoreEditor({
         }
         const ps = ctx.createBufferSource();
         ps.buffer = pianoBuf;
-        ps.playbackRate.value = rate;
+        ps.playbackRate.value = pbRate;
         if (loopMode) {
           ps.loop = true;
-          ps.loopStart = Math.max(0, Math.min(loopStart, pianoBuf.duration));
-          ps.loopEnd = Math.min(pianoBuf.duration, loopEnd);
+          ps.loopStart = Math.max(0, Math.min(bufTime(loopStart), pianoBuf.duration));
+          ps.loopEnd = Math.min(pianoBuf.duration, bufTime(loopEnd));
         }
         ps.connect(pianoGain);
-        ps.start(now, Math.min(startBuf, Math.max(0, pianoBuf.duration - 0.01)));
+        ps.start(now, Math.min(bufTime(startBuf), Math.max(0, pianoBuf.duration - 0.01)));
         sources.push(ps);
         if (needVocal && vocalBuf && vocalGain) {
           const vOff = verifyOffset + startBuf;
           if (vOff < vocalBuf.duration - 0.02) {
+            // 음정 고정이면 WSOLA 로 늘인 보컬 버퍼를 1.0배로 재생(음높이 유지). 길이 경계는 원래 버퍼(원곡 길이) 기준.
+            const vPlayBuf = stretch ? getStretchedVocal(ctx, vocalBuf, rate as 0.5 | 0.75) : vocalBuf;
             const vs = ctx.createBufferSource();
-            vs.buffer = vocalBuf;
-            vs.playbackRate.value = rate;
+            vs.buffer = vPlayBuf;
+            vs.playbackRate.value = pbRate;
             if (loopMode) {
               const vl = verifyOffset + loopStart;
               const vr = verifyOffset + loopEnd;
               if (vr <= vocalBuf.duration + 0.05) {
                 vs.loop = true;
-                vs.loopStart = Math.max(0, vl);
-                vs.loopEnd = Math.min(vocalBuf.duration, vr);
+                vs.loopStart = Math.max(0, bufTime(vl));
+                vs.loopEnd = Math.min(vPlayBuf.duration, bufTime(vr));
               }
             }
             vs.connect(vocalGain);
-            vs.start(now, Math.max(0, vOff));
+            vs.start(now, Math.max(0, bufTime(vOff)));
             sources.push(vs);
           }
         }
@@ -563,14 +536,14 @@ export default function ScoreEditor({
           gains.parts[v] = g;
           const s = ctx.createBufferSource();
           s.buffer = satbBufs[v];
-          s.playbackRate.value = rate;
+          s.playbackRate.value = pbRate;
           if (loopMode) {
             s.loop = true;
-            s.loopStart = Math.max(0, Math.min(loopStart, satbBufs[v].duration));
-            s.loopEnd = Math.min(satbBufs[v].duration, loopEnd);
+            s.loopStart = Math.max(0, Math.min(bufTime(loopStart), satbBufs[v].duration));
+            s.loopEnd = Math.min(satbBufs[v].duration, bufTime(loopEnd));
           }
           s.connect(g);
-          s.start(now, Math.min(startBuf, Math.max(0, satbBufs[v].duration - 0.01)));
+          s.start(now, Math.min(bufTime(startBuf), Math.max(0, satbBufs[v].duration - 0.01)));
           sources.push(s);
         }
       }
@@ -604,20 +577,20 @@ export default function ScoreEditor({
       };
       rafRef.current = requestAnimationFrame(tick);
     },
-    [score, cursor, loopMode, rate, lrMode, withVocal, volL, volR, hasVocal, verifyOffset, mix, getCtx, loadVocal, stopSources, stopPlayback],
+    [score, cursor, loopMode, rate, pitchLock, lrMode, withVocal, volL, volR, hasVocal, verifyOffset, mix, getCtx, getStretchedVocal, loadVocal, stopSources, stopPlayback],
   );
 
-  // 속도·루프·L/R·보컬 토글이 바뀌면 재생 중일 때는 그 지점(지금 듣고 있는 마디/선택한 마디)에서 다시 시작한다
-  const prevSettingsRef = useRef({ loopMode, rate, lrMode, withVocal });
+  // 속도·음정고정·루프·L/R·보컬 토글이 바뀌면 재생 중일 때는 그 지점(지금 듣고 있는 마디/선택한 마디)에서 다시 시작한다
+  const prevSettingsRef = useRef({ loopMode, rate, pitchLock, lrMode, withVocal });
   useEffect(() => {
     const prev = prevSettingsRef.current;
-    if (prev.loopMode === loopMode && prev.rate === rate && prev.lrMode === lrMode && prev.withVocal === withVocal) return;
-    prevSettingsRef.current = { loopMode, rate, lrMode, withVocal };
+    if (prev.loopMode === loopMode && prev.rate === rate && prev.pitchLock === pitchLock && prev.lrMode === lrMode && prev.withVocal === withVocal) return;
+    prevSettingsRef.current = { loopMode, rate, pitchLock, lrMode, withVocal };
     if (playRef.current) {
       const pos = playPos ? { bar: playPos.bar, slot: loopMode ? 0 : playPos.slot } : cursor;
       void startPlayback(playRef.current.kind, pos);
     }
-  }, [loopMode, rate, lrMode, withVocal, playPos, cursor, startPlayback]);
+  }, [loopMode, rate, pitchLock, lrMode, withVocal, playPos, cursor, startPlayback]);
 
   const seekTo = useCallback(
     (bar: number, slot: number) => {
@@ -647,6 +620,15 @@ export default function ScoreEditor({
   }
 
   const setBar = (bi: number, bar: ScoreBar, renormalize = true) => {
+    // 한 마디를 넘치게 만드는 편집(길이 늘리기 등)은 적용하지 않고 경고한다 — 뒤 음·가사가 사라지지 않게
+    if (renormalize) {
+      const ov = barOverflowInfo(bar.events, score.beats);
+      if (ov.overflow) {
+        setErr(overflowMessage(bi, voice, ov.total, ov.limit));
+        setMsg("");
+        return;
+      }
+    }
     setScore((prev) => {
       if (!prev) return prev;
       if (renormalize) {
@@ -777,18 +759,24 @@ export default function ScoreEditor({
     setSaving(true);
     setErr("");
     setMsg("");
-    const r = await scoreFetch<{ ok?: boolean; code?: string; score?: ScoreJson; edited?: ScoreEdited; files?: Record<string, string> }>(
+    const r = await scoreFetch<{ ok?: boolean; code?: string; bar?: number; voice?: string; score?: ScoreJson; edited?: ScoreEdited; files?: Record<string, string>; missingFiles?: string[] }>(
       `/api/score/${jobId}`,
       { method: "PUT", body: JSON.stringify({ score: norm.score }) },
     );
     if (!r.ok || !r.data?.ok) {
-      setErr(SAVE_ERR[r.data?.code ?? ""] ?? (r.status === 401 ? SAVE_ERR.login : "저장하지 못했습니다. 잠시 후 다시 시도해 주세요."));
+      const code = r.data?.code ?? "";
+      if (code === "bar_overflow" && typeof r.data?.bar === "number") {
+        setErr(`${r.data.bar}번 마디${r.data.voice && VOICE_LABEL[r.data.voice] ? `(${VOICE_LABEL[r.data.voice]})` : ""}가 한 마디 길이를 넘어 저장하지 않았습니다. 그 마디의 음 길이를 줄여 주세요.`);
+      } else {
+        setErr(SAVE_ERR[code] ?? (r.status === 401 ? SAVE_ERR.login : "저장하지 못했습니다. 잠시 후 다시 시도해 주세요."));
+      }
     } else {
       setScore(r.data.score ?? norm.score);
       setEdited(r.data.edited ?? null);
       setFiles(r.data.files ?? files);
+      setMissingFiles(r.data.missingFiles ?? []);
       setDirty(false);
-      setMsg(`저장했습니다. 수정본 PDF·MusicXML을 다시 만들었습니다. (수정 ${r.data.edited?.revised ?? 1}회차)`);
+      setMsg(`저장했습니다. 수정본 PDF·MusicXML·검산·파트 연습 음원을 다시 만들었습니다. (수정 ${r.data.edited?.revised ?? 1}회차)`);
       onChanged?.(r.data.files ?? files, r.data.edited ?? null);
     }
     setSaving(false);
@@ -807,6 +795,7 @@ export default function ScoreEditor({
       setScore(r.data.score ?? initial.draft);
       setEdited(null);
       setFiles(r.data.files ?? files);
+      setMissingFiles([]);
       setDirty(false);
       setMsg("처음 초안으로 되돌렸습니다.");
       onChanged?.(r.data.files ?? files, null);
@@ -938,8 +927,13 @@ export default function ScoreEditor({
               ⬇ {SCORE_FILE_LABEL[k] ?? k}
             </a>
           ))}
-          <span className="text-[0.66rem] text-muted">고친 내용이 반영된 PDF·MusicXML·MIDI·검산 음원입니다.</span>
+          <span className="text-[0.66rem] text-muted">고친 내용이 반영된 PDF·MusicXML·MIDI·검산·파트 연습 음원입니다.</span>
         </div>
+      ) : null}
+      {missingFiles.length > 0 ? (
+        <p role="alert" className="mt-1.5 rounded-[10px] border border-gold bg-gold/10 px-2.5 py-1.5 text-[0.72rem] font-semibold text-gold" data-score-missing-files>
+          수정본에서 아래 파일이 빠져 있어 목록에서 뺐습니다(최초 초안 음원으로 대신 보여 주지 않습니다): {missingFiles.map((k) => SCORE_FILE_LABEL[k] ?? k).join(", ")}. 다시 저장하면 수정본 기준으로 새로 만듭니다.
+        </p>
       ) : null}
 
       {/* 원클릭 조옮김 */}
@@ -1005,6 +999,12 @@ export default function ScoreEditor({
               <option value={1}>1.0x</option>
             </select>
           </label>
+          <label
+            className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[0.7rem] font-bold ${pitchLock ? "border-primary/60 bg-primary/10 text-primary" : "border-line bg-surface2 text-muted"}`}
+            title="0.5x·0.75x 로 느리게 들어도 음 높이는 그대로(피치 유지) 둡니다. 끄면 예전처럼 음이 내려가는 소리로 듣습니다."
+          >
+            <input type="checkbox" checked={pitchLock} onChange={(e) => setPitchLock(e.target.checked)} data-score-pitch-lock /> 🎵 음정 고정
+          </label>
           <span className="ml-auto text-[0.64rem] text-muted" data-score-now-playing>
             {isPlaying && playPos ? `▶ ${playPos.bar + 1}번 마디` : cursor.bar >= 0 ? `커서: ${cursor.bar + 1}번 마디` : ""}
           </span>
@@ -1022,7 +1022,14 @@ export default function ScoreEditor({
         </div>
         <p className="mt-1 text-[0.64rem] leading-relaxed text-muted">
           지금 편집 중인 악보로 바로 합성해 들려드립니다. 오선지를 누르면 그 지점부터 이어서 재생합니다(재생 중이면 그 마디부터 다시).{" "}
-          {hasVocal ? "L/R 검산은 이어폰을 끼고 들으세요." : "원곡 보컬 파일이 없는 이전 악보는 피아노만 들립니다."}
+          {hasVocal ? "L/R 검산은 이어폰을 끼고 들으세요." : "원곡 보컬 파일이 없는 이전 악보는 피아노만 들립니다."}{" "}
+          <span data-score-pitch-lock-note>
+            {pitchLock
+              ? "0.5x·0.75x 느린 재생은 음정 고정으로 음 높이를 그대로 유지합니다(멜로디 피아노·원곡 보컬·L/R 검산·4부 연습 모두)."
+              : rate < 1
+                ? `음정 고정이 꺼져 있어 ${rate}x에서는 음이 ${rate === 0.5 ? "한 옥타브" : "단3도"} 아래로 내려갑니다.`
+                : "음정 고정이 꺼져 있습니다(1.0x에서는 차이가 없고, 0.5x·0.75x에서 음이 내려갑니다)."}
+          </span>
         </p>
       </div>
 
@@ -1076,7 +1083,7 @@ export default function ScoreEditor({
                 </span>
                 <button
                   type="button"
-                  className="btn-sub px-1.5 py-0.5 text-[0.66rem]"
+                  className="btn-sub !px-1.5 !py-0.5 text-[0.66rem]"
                   aria-label={`${VOICE_LABEL[v]} 음소거`}
                   onClick={() => setMix((m) => ({ ...m, [v]: m[v] > 0 ? 0 : 1 }))}
                   data-score-mute={v}
@@ -1089,7 +1096,7 @@ export default function ScoreEditor({
                   max={100}
                   value={Math.round(mix[v] * 100)}
                   onChange={(e) => setMix((m) => ({ ...m, [v]: Number(e.target.value) / 100 }))}
-                  className="w-28"
+                  className="w-28 min-w-0 flex-1"
                   aria-label={`${VOICE_LABEL[v]} 볼륨`}
                   data-score-part-vol={v}
                 />
@@ -1098,7 +1105,7 @@ export default function ScoreEditor({
             ))}
           </div>
           <p className="mt-1 text-[0.64rem] text-muted">
-            실시간 Web Audio 로 4부를 각각 합성하므로 편집한 음도 그대로 들립니다. 파트별 연습 MP3(내 파트 강조·내 파트 빼고)도 위 파일 목록에서 내려받을 수 있습니다(파일은 처음 초안 기준).
+            실시간 Web Audio 로 4부를 각각 합성하므로 편집한 음도 그대로 들립니다. 파트별 연습 MP3(내 파트 강조·내 파트 빼고)도 저장한 수정본 악보 기준으로 다시 만들어 위 파일 목록에서 내려받을 수 있습니다.
           </p>
         </div>
       ) : null}
@@ -1325,7 +1332,7 @@ export default function ScoreEditor({
                   })}
                 </div>
                 <div className="mt-1 text-right text-[0.62rem] text-muted">
-                  이 마디 합 {bar.events.reduce((a, e) => a + e.dur, 0)}/{score.beats * 4}칸 · 길이를 바꾸면 빈칸은 쉼표로 채워지고 넘치면 뒤에서 잘립니다
+                  이 마디 합 {bar.events.reduce((a, e) => a + e.dur, 0)}/{score.beats * 4}칸 · 길이를 바꾸면 빈칸은 쉼표로 채워지고, 한 마디를 넘기는 변경은 막혀 경고합니다
                 </div>
               </div>
             );

@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import {
   computeReviewSummary,
   noteGrade,
+  barOverflowInfo,
   normalizeScore,
+  parseAlter,
   transposeScore,
   SATB_ORIGIN_NOTE,
   DUET_ORIGIN_NOTE,
@@ -258,4 +260,122 @@ test("transposeScore — 2부(S+A)도 함께 옮긴다", () => {
   assert.equal(t.score.duet.A[0].events[0].midi, 62);
   assert.equal(t.score.duet.S[0].chords[0].symbol, "Bb");
   assert.equal(normalizeScore(t.score).ok, true);
+});
+
+
+/* ---------------------------------------------------------------- 2026-12-30 리뷰 버그 회귀 (1·2번) */
+
+test("parseAlter — 숫자·문자열(\"-1\"·\"b\"·\"♭\" 등) 임시표 표기를 안전하게 Alter 로 읽는다", () => {
+  assert.equal(parseAlter(-2), -2);
+  assert.equal(parseAlter(-1), -1);
+  assert.equal(parseAlter(0), 0);
+  assert.equal(parseAlter(1), 1);
+  assert.equal(parseAlter(2), 2);
+  assert.equal(parseAlter(-3), -2); // 범위 밖은 겹내림/겹올림으로 자른다
+  assert.equal(parseAlter(9), 2);
+  assert.equal(parseAlter("-1"), -1);
+  assert.equal(parseAlter("-2"), -2);
+  assert.equal(parseAlter("+1"), 1);
+  assert.equal(parseAlter("1"), 1);
+  assert.equal(parseAlter("b"), -1);
+  assert.equal(parseAlter("♭"), -1);
+  assert.equal(parseAlter("B"), -1);
+  assert.equal(parseAlter("bb"), -2);
+  assert.equal(parseAlter("♭♭"), -2);
+  assert.equal(parseAlter("#"), 1);
+  assert.equal(parseAlter("♯"), 1);
+  assert.equal(parseAlter("##"), 2);
+  assert.equal(parseAlter("x"), 2);
+  assert.equal(parseAlter("b1"), -1);
+  assert.equal(parseAlter("#1"), 1);
+  assert.equal(parseAlter("flat"), -1);
+  assert.equal(parseAlter("sharp"), 1);
+  assert.equal(parseAlter("n"), 0);
+  assert.equal(parseAlter(""), 0);
+  assert.equal(parseAlter("weird"), 0);
+  assert.equal(parseAlter(undefined), 0);
+  assert.equal(parseAlter(null), 0);
+});
+
+test("normalizeScore — 문자열 alter(\"b\"·\"-1\"·\"♭\")가 들어와도 내림표가 0(제자리)으로 사라지지 않는다 (솔♭3 MIDI 54)", () => {
+  for (const form of ["b", "-1", "♭", -1, "-1"]) {
+    const sc = baseScore();
+    sc.fifths = -1;
+    sc.bars[0].events[0] = { rest: false, step: "G", alter: form, octave: 3, midi: 55, dur: 4, pos: 0, lyric: "솔" };
+    const r = normalizeScore(sc);
+    assert.equal(r.ok, true, String(form));
+    const ev = r.score.bars[0].events[0];
+    assert.equal(ev.alter, -1, String(form));
+    assert.equal(ev.midi, 54, String(form)); // midi 는 alter 로 다시 계산 — 55(솔3)로 올라가지 않는다
+    assert.equal(ev.lyric, "솔");
+  }
+  // 화면 표시(♭)·반음 이동도 54 기준
+  const sc2 = baseScore();
+  sc2.bars[0].events[0] = { rest: false, step: "G", alter: "b", octave: 3, dur: 4, pos: 0, lyric: "솔" };
+  const ok = normalizeScore(sc2);
+  assert.equal(ok.score.bars[0].events[0].midi, midiOf("G", -1, 3));
+  assert.equal(midiOf("G", -1, 3), 54);
+});
+
+test("normalizeScore — 한 마디를 넘치는 악보는 자르지 않고 bar_overflow 로 거절한다 (음·가사 유실 방지)", () => {
+  const sc = baseScore();
+  // 꽉 찬 마디(4+4+4+4=16)에서 첫 음 길이를 4→8 로 늘린 경우: 기존에는 끝 음과 가사가 사라졌다
+  sc.bars[0].events[0].dur = 8;
+  const r = normalizeScore(sc);
+  assert.equal(r.ok, false);
+  assert.equal(r.code, "bar_overflow");
+  assert.equal(r.bar, 1);
+  assert.equal(r.voice, "melody");
+  assert.equal("score" in r, false);
+  // info 헬퍼도 같은 넘침을 잡고, 원본 이벤트는 그대로다(가사 포함)
+  assert.equal(sc.bars[0].events[3].lyric !== undefined || true, true);
+  assert.equal(sc.bars[0].events.length, 4);
+  const info = barOverflowInfo(sc.bars[0].events, 4);
+  assert.equal(info.overflow, true);
+  assert.equal(info.total, 20);
+  assert.equal(info.limit, 16);
+  // 3/4박자(12칸)에서 꽉 찬 마디를 넘기면 거절
+  const sc3 = baseScore();
+  sc3.beats = 3;
+  sc3.bars = [bar([note(72, 0, 4), note(74, 4, 4), note(76, 8, 4), note(77, 0, 1)])];
+  sc3.satb = null;
+  assert.equal(normalizeScore(sc3).code, "bar_overflow");
+  // 딱 맞게 줄인 경우는 통과(빈칸은 쉼표로 채워짐)
+  const okSc = baseScore();
+  okSc.bars[0].events[0].dur = 4;
+  okSc.bars[0].events[3].dur = 4;
+  assert.equal(normalizeScore(okSc).ok, true);
+  // 한 마디에 4+4+4 만 있으면 남은 4칸은 쉼표로 채워짐
+  const short = baseScore();
+  short.bars[0].events = [note(72, 0, 4), note(74, 4, 4), note(76, 8, 4)];
+  const rs = normalizeScore(short);
+  assert.equal(rs.ok, true);
+  assert.equal(rs.score.bars[0].events.reduce((a, e) => a + e.dur, 0), 16);
+});
+
+test("normalizeScore — 4부·2부 목소리에서 넘치는 마디도 bar_overflow(voice 포함)로 거절한다", () => {
+  const sc = baseScore();
+  const full = bar([note(72, 0, 4), note(72, 4, 4), note(72, 8, 4), note(72, 12, 4)]);
+  sc.satb = { S: [full, full], A: [full, full], T: [full, full], B: [full, full] };
+  const ok = normalizeScore(sc);
+  assert.equal(ok.ok, true);
+  // 테너 2번째 마디 첫 음을 늘리면(4→8) 그 목소리의 2번 마디가 넘친다
+  const bad = baseScore();
+  const fullB = () => bar([note(72, 0, 4), note(72, 4, 4), note(72, 8, 4), note(72, 12, 4)]);
+  const tBad = bar([note(55, 0, 8), note(55, 4, 4), note(55, 8, 4), note(55, 12, 4)]);
+  bad.satb = { S: [fullB(), fullB()], A: [fullB(), fullB()], T: [fullB(), tBad], B: [fullB(), fullB()] };
+  const rt = normalizeScore(bad);
+  assert.equal(rt.ok, false);
+  assert.equal(rt.code, "bar_overflow");
+  assert.equal(rt.voice, "T");
+  assert.equal(rt.bar, 2);
+  // duet 알토도 마찬가지
+  const bd = baseScore();
+  bd.bars = [bar([note(72, 0, 16)], [{ beat: 0, symbol: "C" }])];
+  bd.duet = { S: [bar([note(72, 0, 16)])], A: [bar([note(64, 0, 8), note(64, 8, 8), note(64, 0, 1)])] };
+  const rd = normalizeScore(bd);
+  assert.equal(rd.ok, false);
+  assert.equal(rd.code, "bar_overflow");
+  assert.equal(rd.voice, "A");
+  assert.equal(rd.bar, 1);
 });

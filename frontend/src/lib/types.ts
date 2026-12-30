@@ -109,6 +109,8 @@ export interface Song {
   status: SongStatus;
   stage: SongStage;
   aiScore: number | null;
+  /** 1차 AI 청음이 데모(임시) 점수(demo-fallback)면 true — 실제 청음이 아니며 심사 배정에서 제외된다 */
+  aiDemo?: boolean;
   blindScore: number | null;
   blindCount: number;
   topPct: number | null;

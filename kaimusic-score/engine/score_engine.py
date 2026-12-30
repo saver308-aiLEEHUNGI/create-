@@ -1220,7 +1220,9 @@ def _name_table(fifths):
     for i in range(fifths - 1, fifths + 6):                     # 조성의 7음 (단일 임시표까지만)
         L = "FCGDAEB"[(i + 1) % 7]; a = (i + 1) // 7
         names[(i * 7) % 12] = L + ("#" * a if a > 0 else "-" * -a)
-    simple = (["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"] if fifths < 0
+    # 반음계 이름은 모두 임시표 표기('#', '-')로 통일한다 — 'b' 를 섞으면 _events_for 의 alter 계산과
+    # MusicXML 변환기(music21 은 플랫을 '-' 로 읽는다)에서 내림표가 사라진다(솔♭3 → 솔3, MIDI 54→55 회귀).
+    simple = (["C", "D-", "D", "E-", "E", "F", "G-", "G", "A-", "A", "B-", "B"] if fifths < 0
               else ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"])
     for pc in range(12):
         if pc not in names: names[pc] = simple[pc]
@@ -1541,6 +1543,16 @@ def render_score_json(sj, out_dir, fallback_title=""):
         try: files["duet_midi"] = write_duet_midi(sj, os.path.join(out_dir, "duet.mid"))
         except Exception:
             import traceback; traceback.print_exc()
+    # 파트별 연습 MP3(내 파트 강조·빼고 MR)도 수정본 score_json 기준으로 다시 만든다 —
+    # 최초 초안 음원이 수정본 자리에 남지 않도록 render 폴더에 새로 렌더한다.
+    if isinstance(satb, dict) and satb.get("S"):
+        try: files.update(make_satb_practice_mp3s(None, sj, out_dir))
+        except Exception:
+            import traceback; traceback.print_exc()
+    if isinstance(duet, dict) and duet.get("S"):
+        try: files.update(make_duet_practice_mp3s(None, sj, out_dir))
+        except Exception:
+            import traceback; traceback.print_exc()
     try: files["chord_sheet_pdf"] = write_chord_sheet_pdf(sj, os.path.join(out_dir, "chord_sheet.pdf"), title)
     except Exception:
         import traceback; traceback.print_exc()
@@ -1686,20 +1698,34 @@ def _synth_bars(bars, beats, u, total_len, sr=44100):
 
 
 def synth_melody(sj, total_len, sr=44100, offset=0.0, u=None):
+    """악보 멜로디 피아노를 정확히 total_len 샘플 길이로 합성한다.
+    offset(초)은 악보 0마디 0칸이 원곡의 몇 초 지점인지다. 첫 마디가 노래보다 앞에서 시작하면
+    offset 이 음수가 될 수 있다(g.t0 보정) — 그때는 악보 앞부분을 잘라내고 원곡 시작부터 맞춘다.
+    반환 배열 길이는 항상 total_len 이다(길이가 넘쳐도 끝을 자른다)."""
     beats = int(sj.get("beats") or 4)
     if not u: u = 15.0 / float(sj.get("bpm") or 100)
-    core = _synth_bars(sj.get("bars") or [], beats, u, max(0, int(total_len) - int(float(offset) * sr)), sr)
-    pad = max(0, int(round(float(offset) * sr))) + int(total_len)
-    n = max(pad, int(round(float(offset) * sr)) + len(core))
-    y = np.zeros(n, "f4"); off = int(round(float(offset) * sr)); y[off:off + len(core)] = core
+    total_len = max(0, int(total_len))
+    y = np.zeros(total_len, "f4")
+    if total_len == 0: return y
+    off_s = float(offset)
+    core = _synth_bars(sj.get("bars") or [], beats, u, max(0, total_len - int(round(off_s * sr))), sr)
+    off = int(round(off_s * sr))                     # 악보 0초가 들어갈 y 위치
+    src0 = max(0, -off)                              # offset 음수 → 악보 앞부분을 건너뛴다
+    dst0 = max(0, off)
+    n_copy = min(len(core) - src0, total_len - dst0)
+    if n_copy > 0: y[dst0:dst0 + n_copy] = core[src0:src0 + n_copy]
     return y
 
 
 def make_verify_mp3(vocal_mono, sj, offset, u, path, sr=44100, bitrate="160k"):
-    """왼쪽(L)=악보 멜로디 피아노, 오른쪽(R)=원곡 보컬. 같은 길이로 맞춘 스테레오 MP3."""
+    """왼쪽(L)=악보 멜로디 피아노, 오른쪽(R)=원곡 보컬. 원곡 길이에 정확히 맞춘 스테레오 MP3.
+    (악보 마디가 원곡보다 길게 잡혀도 두 채널 모두 원곡 길이에서 끝을 자른다.)"""
     voc = np.asarray(vocal_mono, "f4")
-    L = synth_melody(sj, len(voc), sr, float(offset), float(u))
-    n = len(L); R = np.zeros(n, "f4"); k = min(n, len(voc)); R[:k] = voc[:k]
+    if voc.ndim > 1: voc = voc.mean(1)
+    n = len(voc)
+    L = synth_melody(sj, n, sr, float(offset), float(u))
+    if len(L) < n: L = np.pad(L, (0, n - len(L)))
+    L = np.asarray(L[:n], "f4"); R = np.zeros(n, "f4"); k = min(n, len(voc)); R[:k] = voc[:k]
     pk = float(np.abs(R).max())
     if pk > 1e-3: R *= 0.82 / pk
     write_mp3(np.stack([L, R], 1), path, sr=sr, bitrate=bitrate)

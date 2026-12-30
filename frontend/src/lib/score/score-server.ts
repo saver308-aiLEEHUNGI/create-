@@ -59,17 +59,21 @@ export const FILES = {
 export type FileKey = keyof typeof FILES;
 export const FILE_KEYS = Object.keys(FILES) as FileKey[];
 /** 원본 음원에서 한 번만 만드는 파일(편집 저장 때 다시 그리는 폴더가 아니라 제자리 파일을 항상 가리킨다) */
-export const STATIC_KEYS: FileKey[] = ["vocal_mp3", "inst_mp3", "satb_S_focus_mp3", "satb_A_focus_mp3", "satb_T_focus_mp3", "satb_B_focus_mp3", "satb_S_minus_mp3", "satb_A_minus_mp3", "satb_T_minus_mp3", "satb_B_minus_mp3",
-  "duet_S_focus_mp3", "duet_A_focus_mp3", "duet_S_minus_mp3", "duet_A_minus_mp3"];
-/** 편집 저장(PUT) 때 다시 만드는 파일 */
-export const RENDER_KEYS: FileKey[] = ["melody_pdf", "melody_xml", "satb_pdf", "satb_xml", "duet_pdf", "duet_xml", "duet_midi", "chord_sheet_pdf", "midi", "verify_mp3"];
+export const STATIC_KEYS: FileKey[] = ["vocal_mp3", "inst_mp3"];
+/** 혼성 4부 파트 연습 MP3 8종(내 파트 강조·빼고 MR) — 수정본 저장 때도 수정된 악보로 다시 만든다 */
+export const SATB_PRACTICE_KEYS: FileKey[] = ["satb_S_focus_mp3", "satb_A_focus_mp3", "satb_T_focus_mp3", "satb_B_focus_mp3", "satb_S_minus_mp3", "satb_A_minus_mp3", "satb_T_minus_mp3", "satb_B_minus_mp3"];
+/** 2부(S+A) 파트 연습 MP3 4종 */
+export const DUET_PRACTICE_KEYS: FileKey[] = ["duet_S_focus_mp3", "duet_A_focus_mp3", "duet_S_minus_mp3", "duet_A_minus_mp3"];
+/** 편집 저장(PUT) 때 다시 만드는 파일 — 파트 연습 MP3(12종/16종)도 수정본 기준으로 다시 그린다(최초 초안 음원에 머물지 않게) */
+export const RENDER_KEYS: FileKey[] = ["melody_pdf", "melody_xml", "satb_pdf", "satb_xml", "duet_pdf", "duet_xml", "duet_midi", "chord_sheet_pdf", "midi", "verify_mp3", ...SATB_PRACTICE_KEYS, ...DUET_PRACTICE_KEYS];
 /** 원본 초안은 scores/{job}/{k}, 수정본은 scores/{job}/{rev}/{k}. 수정본이 원본 파일을 덮어쓰지 않는다. */
 export const fileKey = (job: string, k: FileKey, rev?: string | null) => (rev && !STATIC_KEYS.includes(k) ? `scores/${job}/${rev}/${k}` : `scores/${job}/${k}`);
-/** 수정본이 없을 때(원본) 결과 파일 목록에서 스템·연습 음원은 제자리 파일, 나머지는 그대로 */
+/** 편집 저장 때 다시 그리는 파일 목록 — 원본 스템(vocal·inst)만 제자리 파일이고 나머지는 수정본 폴더(rev)에 새로 만든다.
+ * 4부/2부 파트 연습 MP3도 수정본 악보로 다시 만들어 rev 폴더에 올린다. */
 export function renderKeysFor(score: { satb?: unknown; duet?: unknown }, hasVerify: boolean): FileKey[] {
   const keys: FileKey[] = ["melody_pdf", "melody_xml", "chord_sheet_pdf", "midi"];
-  if (score.satb) keys.push("satb_pdf", "satb_xml");
-  if (score.duet) keys.push("duet_pdf", "duet_xml", "duet_midi");
+  if (score.satb) keys.push("satb_pdf", "satb_xml", ...SATB_PRACTICE_KEYS);
+  if (score.duet) keys.push("duet_pdf", "duet_xml", "duet_midi", ...DUET_PRACTICE_KEYS);
   if (hasVerify) keys.push("verify_mp3");
   return keys;
 }
@@ -103,6 +107,22 @@ export async function allFiles(job: string, keys: string[], title: string, rev?:
     if ((FILE_KEYS as string[]).includes(k)) out[k] = await downloadUrl(job, k as FileKey, title, rev);
   }
   return out;
+}
+
+/** 수정본(rev)이 있으면 실제로 그 폴더에 있는 파일만 링크하고, 빠진 파일은 missing 으로 따로 돌려준다.
+ * (예전 수정본처럼 파트 연습 MP3가 rev 폴더에 없는 경우 — 초안 음원을 수정본인 척 보여 주지 않는다) */
+export async function allFilesChecked(
+  job: string,
+  keys: string[],
+  title: string,
+  rev?: string | null,
+): Promise<{ files: Record<string, string>; missing: string[] }> {
+  const valid = keys.filter((k) => (FILE_KEYS as string[]).includes(k)) as FileKey[];
+  if (!rev) return { files: await allFiles(job, valid, title, null), missing: [] };
+  const checks = await Promise.all(valid.map(async (k) => ({ k, h: await objectExists(fileKey(job, k, rev)) })));
+  const present = checks.filter((c) => c.h.exists && Boolean(c.h.size)).map((c) => c.k);
+  const missing = checks.filter((c) => !(c.h.exists && Boolean(c.h.size))).map((c) => c.k);
+  return { files: await allFiles(job, present, title, rev), missing };
 }
 
 export async function objectExists(key: string): Promise<{ exists: boolean; size: number | null; type: string | null }> {

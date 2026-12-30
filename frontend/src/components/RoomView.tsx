@@ -1392,7 +1392,10 @@ export function RoomView() {
                   </span>
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[0.7rem] text-muted">
-                  <span>AI {song.aiScore ?? "-"}</span>
+                  <span data-song-ai-score data-ai-demo={song.aiDemo ? "1" : undefined}>
+                    AI {song.aiScore ?? "-"}
+                    {song.aiDemo ? <b className="text-gold" title="실제 청음 서버가 설정되지 않아 만든 데모 점수입니다. 심사(2차 블라인드) 배정에서 제외됩니다."> (데모 점수 · 심사 배정 제외)</b> : null}
+                  </span>
                   <span>블라인드 {song.blindScore ?? "-"} ({song.blindCount}/5)</span>
                   <span>상위 {song.topPct !== null ? `${song.topPct}%` : "-"}</span>
                   <span>전문가 {song.expertScore ?? "-"} ({song.expertCount}/3)</span>

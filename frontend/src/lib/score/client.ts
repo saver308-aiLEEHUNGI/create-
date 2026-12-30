@@ -63,6 +63,7 @@ export interface ScoreJobItem {
   finished_at: string | null;
   warnings: string[];
   files: Record<string, string>;
+  missingFiles?: string[];
   has_score: boolean;
   edited: ScoreEdited | null;
 }
@@ -80,6 +81,8 @@ export interface ScoreDetailResponse {
   score: ScoreJson | null;
   edited: ScoreEdited | null;
   files: Record<string, string>;
+  /** 수정본 폴더에 실제로 없어 목록에서 뺀 파일 키들(예: 예전 수정본의 파트 연습 MP3) — 초안 음원으로 대신 채우지 않는다 */
+  missingFiles?: string[];
   warnings: string[];
   /** 실시간 검산 재생용 같은 주소(서버가 서명한 스트림 주소). vocal/inst 스템이 있을 때만 있다 */
   audio?: { vocal?: string; inst?: string };

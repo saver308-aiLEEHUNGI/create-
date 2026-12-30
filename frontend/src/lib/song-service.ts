@@ -5,6 +5,7 @@ import { analyzeSong } from "./audio-engine";
 import { aiStageLabel } from "./scoring";
 import { mapSongRow } from "./mappers";
 import { runBlindAutoAssignment } from "./review-assignment-server";
+import { isDemoFallbackDetail } from "./review-assignment";
 import type { Song } from "./types";
 
 /**
@@ -65,21 +66,30 @@ export async function runFirstPassAnalysis(song: Song): Promise<AnalysisOutcome>
     } catch (err) {
       error = (err as Error).message;
     }
-  } else {
+  } else if (isDemoMode()) {
+    // 체험 모드에서만 임시 점수를 만든다. 체험 모드가 아닌데 엔진 설정이 빠졌으면 점수를 만들지 않는다(심사 배정 금지).
     demo = true;
     const mock = demoAnalyzeScore(song.id);
     score = mock.score;
     detail = mock.detail;
+  } else {
+    error = "engine_not_configured";
   }
 
   if (score === null) {
     return { ok: false, score: null, detail: null, stageLabel: null, demo, error: error ?? "분석 실패" };
   }
+  // 점수는 0~100 만 인정한다 — 범위 밖이면 저장·배정을 멈춘다
+  if (!Number.isFinite(score) || score < 0 || score > 100) {
+    return { ok: false, score: null, detail, stageLabel: null, demo, error: "bad_score_range" };
+  }
+  // demo-fallback(데모 점수)은 실제 청음이 아니다 — 2차 심사 배정·차순위 등록을 절대 호출하지 않는다
+  const simulated = demo || isDemoFallbackDetail(detail);
 
   const label = aiStageLabel(score);
   const passed = score >= 70;
   const db = getServiceClient();
-  await db
+  const { error: saveErr } = await db
     .from("songs")
     .update({
       ai_score: score,
@@ -92,22 +102,30 @@ export async function runFirstPassAnalysis(song: Song): Promise<AnalysisOutcome>
       updated_at: new Date().toISOString(),
     })
     .eq("id", song.id);
+  if (saveErr) {
+    // 점수 저장 실패 → 배정 중단
+    return { ok: false, score, detail, stageLabel: label, demo: simulated, error: `점수 저장 실패: ${saveErr.message}` };
+  }
 
-  await db.from("review_events").insert({
+  const { error: eventErr } = await db.from("review_events").insert({
     song_id: song.id,
     stage: 1,
     event: passed ? "ai_passed" : "ai_needs_rework",
     payload: { score, label },
   });
+  if (eventErr) {
+    return { ok: false, score, detail, stageLabel: label, demo: simulated, error: `심사 기록 저장 실패: ${eventErr.message}` };
+  }
 
-  // 실제 1→2단계 승급은 여기서 일어난다(업로드 완료·스튜디오 제출·다시 분석 공통) → 평가단 자동 배정
-  if (passed) {
+  // 실제 1→2단계 승급은 여기서 일어난다(업로드 완료·스튜디오 제출·다시 분석 공통) → 평가단 자동 배정.
+  // 데모 점수(demo-fallback)는 실제 청음이 아니므로 배정하지 않는다.
+  if (passed && !simulated) {
     await runBlindAutoAssignment(db, { songIds: [song.id] }).catch((e) => {
       console.error("[song-service] blind auto-assign failed:", (e as Error).message);
     });
   }
 
-  return { ok: true, score, detail, stageLabel: label, demo, error: null };
+  return { ok: true, score, detail, stageLabel: label, demo: simulated, error: null };
 }
 
 export async function fetchSongRow(songId: string): Promise<Song | null> {

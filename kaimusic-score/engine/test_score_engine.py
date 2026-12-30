@@ -875,5 +875,149 @@ class ApiCompatTest(unittest.TestCase):
         self.assertIn('g.style = style_mode', src)
 
 
+class ReviewFixes20261230Test(unittest.TestCase):
+    """2026-12-30 외부 리뷰 버그 수정 회귀 시험 — 플랫 반음 보존(288건)·검산 MP3 누락/길이·수정본 파트 연습 MP3."""
+
+    STEP = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+    def _midi_of_event(self, ev):
+        return (int(ev["octave"]) + 1) * 12 + self.STEP[ev["step"]] + int(ev.get("alter", 0))
+
+    def test_flat_accidental_roundtrip_288_keys_and_pitch_classes(self):
+        """장조 12개·단조 12개 × 반음 12개 = 288건: 저장(score_json) ↔ MusicXML 변환에서 음높이·임시표가 그대로다."""
+        try:
+            from music21 import note as m21note, clef
+        except Exception:
+            self.skipTest("music21 없음")
+        checked = 0; flats = 0
+        for minor in (False, True):
+            for tonic in range(12):
+                g = se.Song(beats=4, tonic=tonic, minor=minor, bpm=100)
+                for pc in range(12):
+                    p = 60 + pc                                # C4 ~ B4
+                    notes = [dict(c="가", we=False, n=[(0, 4, p)])]
+                    bars = se._events_for(notes, 0, 1, g, {})
+                    ev = bars[0]["events"][0]
+                    self.assertFalse(ev["rest"])
+                    self.assertEqual(self._midi_of_event(ev), p, (minor, tonic, pc, ev))
+                    if ev.get("alter", 0) < 0: flats += 1
+                    sj = dict(v=1, title="t", bpm=100, beats=4, key="C", fifths=g.fifths, bars=bars, satb=None)
+                    part = se._part_from_json(sj["bars"], dict(bpm=100, beats=4, fifths=g.fifths), clef.TrebleClef(), "", "노래", True, True)
+                    ns = [n for n in part.recurse().notes if isinstance(n, m21note.Note)]
+                    self.assertEqual(len(ns), 1, (minor, tonic, pc))
+                    self.assertEqual(int(ns[0].pitch.midi), p, (minor, tonic, pc, ev, str(ns[0].pitch)))
+                    checked += 1
+        self.assertEqual(checked, 288)                     # 장조 12 + 단조 12 = 24조 × 12반음
+        self.assertGreater(flats, 0)                        # 플랫 표기가 실제로 포함된다
+
+    def test_kpop_bar11_tenor_flat_roundtrip(self):
+        """실패 샘플 재현: F장조(플랫 1개) 11번째 마디 테너 솔♭3(MIDI 54)이 저장 뒤 솔3(55)으로 올라가지 않는다."""
+        try:
+            from music21 import note as m21note, clef, converter
+        except Exception:
+            self.skipTest("music21 없음")
+        g = se.Song(beats=4, tonic=5, minor=False, bpm=100)   # F장조(fifths=-1)
+        self.assertEqual(g.fifths, -1)
+        p = 54                                              # G♭3 = MIDI 54
+        notes = [dict(c="솔", we=False, n=[(0, 4, p)])]
+        bars = se._events_for(notes, 0, 1, g, {})
+        ev = bars[0]["events"][0]
+        self.assertEqual((ev["step"], ev["alter"], ev["octave"], ev["midi"]), ("G", -1, 3, 54))
+        sj = dict(v=1, title="t", bpm=100, beats=4, key="F", fifths=-1, bars=bars, satb=None)
+        part = se._part_from_json(sj["bars"], dict(bpm=100, beats=4, fifths=-1), clef.TrebleClef(), "", "노래", True, True)
+        ns = [n for n in part.recurse().notes if isinstance(n, m21note.Note)]
+        self.assertEqual(int(ns[0].pitch.midi), 54)
+        self.assertIsNotNone(ns[0].pitch.accidental)
+        self.assertEqual(ns[0].pitch.accidental.alter, -1)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "melody.musicxml")
+            part.write("musicxml", fp=path)
+            parsed = converter.parse(path)
+            ps = [n for n in parsed.recurse().notes if isinstance(n, m21note.Note)]
+            self.assertEqual(len(ps), 1)
+            self.assertEqual(int(ps[0].pitch.midi), 54)     # MusicXML 에 내림표가 그대로 남는다
+            self.assertEqual(ps[0].pitch.accidental.alter, -1)
+        # 2차 저장(score_json 재변환)도 54 유지
+        ev2 = bars[0]["events"][0]
+        self.assertEqual(self._midi_of_event(ev2), 54)
+
+    def _decode(self, path):
+        p = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "f32le", "-ac", "2", "-ar", "44100", "-"], capture_output=True)
+        return np.frombuffer(p.stdout, "f4").reshape(-1, 2)
+
+    def _long_score(self, nbars, bpm, fifths=0):
+        bars = []
+        for i in range(nbars):
+            ev = [_note(60 + (i % 5) * 2, k * 4, 4, "가" if k == 0 else None, fifths=fifths) for k in range(4)]
+            bars.append(_bar(ev, [dict(beat=0, symbol="C")]))
+        return dict(v=1, title="t", bpm=bpm, beats=4, key="C", fifths=fifths, bars=bars, satb=None)
+
+    def test_verify_mp3_negative_offset_ballad_present_and_exact_length(self):
+        """발라드 샘플: 악보 첫 마디가 원곡보다 앞(offset 음수)이어도 검산 MP3가 빠지지 않고 원곡 길이(22.00초)와 같다."""
+        sr = 44100; sec = 22.0
+        t = np.arange(int(sr * sec)) / sr
+        voc = (0.28 * np.sin(2 * np.pi * 220 * t) + 0.1 * np.sin(2 * np.pi * 660 * t)).astype("f4")
+        sj = self._long_score(14, 120)                       # 14마디 × 2.0초 = 28초(원곡 22초보다 길다)
+        with tempfile.TemporaryDirectory() as d:
+            p = se.make_verify_mp3(voc, sj, -0.8, 15 / 120, os.path.join(d, "verify.mp3"))
+            self.assertTrue(os.path.getsize(p) > 2000)
+            y = self._decode(p)
+            self.assertAlmostEqual(len(y) / sr, sec, delta=0.08)   # 원곡 길이에 맞춰 끝을 자른다
+            self.assertGreater(float(np.abs(y[:, 0]).mean()), 0.001)
+            self.assertGreater(float(np.abs(y[:, 1]).mean()), 0.01)
+            # offset 음수(-0.8초)여도 원곡 시작 직후부터 피아노가 들린다(앞부분 잘림)
+            self.assertGreater(float(np.sqrt((y[int(0.05 * sr):int(0.3 * sr), 0].astype("f8") ** 2).mean())), 0.005)
+
+    def test_verify_mp3_kpop_trimmed_to_original_length(self):
+        """K팝 샘플: 12마디(28.8초) 악보여도 검산 MP3는 원곡 22.00초(23.60초 아님)에 맞춘다."""
+        sr = 44100; sec = 22.0
+        t = np.arange(int(sr * sec)) / sr
+        voc = (0.3 * np.sin(2 * np.pi * 330 * t)).astype("f4")
+        sj = self._long_score(12, 90)                        # 12마디 × 2.667초 = 32초
+        with tempfile.TemporaryDirectory() as d:
+            p = se.make_verify_mp3(voc, sj, 0.25, 15 / 90, os.path.join(d, "verify.mp3"))
+            y = self._decode(p)
+            self.assertAlmostEqual(len(y) / sr, sec, delta=0.08)
+            self.assertEqual(y.shape[1], 2)
+
+    def test_synth_melody_always_returns_exact_length(self):
+        sj = self._long_score(3, 60)
+        for off in (-1.5, -0.01, 0.0, 0.3, 5.0, 30.0):
+            y = se.synth_melody(sj, 4410, 44100, offset=off, u=15 / 60)
+            self.assertEqual(len(y), 4410, off)
+            self.assertEqual(y.dtype, np.float32)
+
+    def test_render_score_json_regenerates_practice_mp3s_from_revised_score(self):
+        """편집 저장(render)이 파트 연습 MP3 12종(SATB 8 + duet 4)을 수정본 악보로 다시 만든다."""
+        from unittest import mock
+        sj = _sample_score(satb=False, nbars=2)
+        def shifted(bars, delta):
+            return [_bar([dict(ev, midi=ev["midi"] + delta, step=_nm(ev["midi"] + delta)[0], alter=_nm(ev["midi"] + delta)[1], octave=_nm(ev["midi"] + delta)[2]) if not ev.get("rest") else ev for ev in b["events"]], b["chords"]) for b in bars]
+        sj["satb"] = dict(S=sj["bars"], A=shifted(sj["bars"], -4), T=shifted(sj["bars"], -9), B=shifted(sj["bars"], -16))
+        sj["duet"] = dict(S=sj["bars"], A=shifted(sj["bars"], -4))
+        def fake_save(parts, path, title, wide=False):
+            open(path + ".musicxml", "w").write("<xml/>"); open(path + ".pdf", "wb").write(b"%PDF")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(se, "_save", side_effect=fake_save):
+            files = se.render_score_json(sj, d)
+            need = [f"satb_{v}_{m}_mp3" for v in "SATB" for m in ("focus", "minus")] + [f"duet_{v}_{m}_mp3" for v in "SA" for m in ("focus", "minus")]
+            for k in need:
+                self.assertIn(k, files, k)
+                self.assertTrue(os.path.getsize(files[k]) > 2000, k)
+            before = open(files["satb_T_focus_mp3"], "rb").read()
+            before_s = open(files["satb_S_focus_mp3"], "rb").read()
+            # 테너만 반음 올린 수정본 → 테너 연습 음원은 달라지고, 소프라노 강조 음원도 전체 합이 달라진다
+            sj2 = copy.deepcopy(sj)
+            sj2["satb"]["T"] = shifted(sj["satb"]["T"], 2)
+            files2 = se.render_score_json(sj2, d)
+            after = open(files2["satb_T_focus_mp3"], "rb").read()
+            self.assertNotEqual(before, after)
+            # 같은 악보를 다시 그리면 같은 결과(결정적)
+            files3 = se.render_score_json(sj, d)
+            self.assertEqual(before, open(files3["satb_T_focus_mp3"], "rb").read())
+            # duet/ satb 가 없는 악보에는 연습 음원을 만들지 않는다
+            files4 = se.render_score_json(dict(sj, satb=None, duet=None), d)
+            self.assertFalse(any(k.startswith("satb_") or k.startswith("duet_") for k in files4))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
