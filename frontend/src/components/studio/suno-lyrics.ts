@@ -161,6 +161,32 @@ export function sliceGraphemes(text: string, max: number): string {
   }
   return out;
 }
+
+/** 구조 템플릿의 안내·예시 줄이 하나라도 남아 있으면 아직 완성 가사가 아니다 (Suno·보관함·숏폼으로 보내지 않는다) */
+export function hasTemplateGuide(result: LyricDraftResult | null, text: string): boolean {
+  if (!result?.isTemplate) return false;
+  const guideLines = [...result.fullText.split("\n\n")[0].split("\n"), ...result.sections.flatMap((s) => s.lines)];
+  return guideLines.some((l) => l.trim().length > 0 && text.includes(l.trim()));
+}
+
+/** AI 가사가 요청한 언어로 왔는지 문자 종류로 확인한다 (구간 태그 제외) */
+export function lyricTextMatchesLang(lyrics: string, lang: LyricLang): boolean {
+  const body = lyrics.replace(/^\s*\[[^\]]*\]/gm, "");
+  const count = (re: RegExp) => (body.match(re) ?? []).length;
+  const letters = count(/\p{L}/gu);
+  if (!letters) return false;
+  const hangul = count(/[\uac00-\ud7a3]/g) / letters;
+  const kana = count(/[\u3040-\u30ff]/g) / letters;
+  const han = count(/\p{Script=Han}/gu) / letters;
+  const deva = count(/\p{Script=Devanagari}/gu) / letters;
+  const latin = count(/\p{Script=Latin}/gu) / letters;
+  if (lang === "ko") return hangul >= 0.5;
+  if (lang === "ja") return kana >= 0.2 && kana + han >= 0.5;
+  if (lang === "zh") return han >= 0.5 && kana < 0.1;
+  if (lang === "hi") return deva >= 0.5;
+  return latin >= 0.5;
+}
+
 export type LyricMoodId =
   | "heartbreak"
   | "love"

@@ -11,6 +11,7 @@ import {
   LYRIC_LANGS,
   lyricLangMeta,
   lyricLangStyleTags,
+  hasTemplateGuide,
   type LyricLang,
   type LyricDraftResult,
   type LyricMoodId,
@@ -666,6 +667,8 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const baseLyricsText = aiLyrics ? aiLyrics.text : lyricResult ? lyricResult.fullText : "";
   const editedLyrics = hasLyricsBox ? (editedText ?? baseLyricsText) : "";
   const isAiLyrics = Boolean(aiLyrics);
+  /* 구조 템플릿의 안내·예시 줄이 남아 있는 동안은 가사로 취급하지 않는다 (완성 가사를 붙여넣으면 자동으로 풀린다) */
+  const isTemplateOnly = !aiLyrics && hasTemplateGuide(lyricResult, editedLyrics);
   const isEdited = hasLyricsBox && editedText !== null && editedText !== baseLyricsText;
   /* 고친 가사 · AI 가사 보존 상태 — 장르·분위기·주제 칩을 눌러도 가사 칸을 덮어쓰지 않는다 */
   const isProtected = isAiLyrics || isEdited;
@@ -1091,7 +1094,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       setCopied(null);
     }
     if (openSuno) window.open("https://suno.com/create", "_blank", "noopener,noreferrer");
-    if (canUseAi && autoSave) void saveNoteToRoom({ lyricsText: text, auto: true });
+    if (canUseAi && autoSave && !isTemplateOnly) void saveNoteToRoom({ lyricsText: text, auto: true });
   }
 
   /* 💾 내 방(보관함)에 제목·가사·스타일 프롬프트·제외 태그를 날짜별로 저장
@@ -1106,6 +1109,10 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     }
     if (!lyricsText) {
       if (!auto) setSaveError("저장할 가사를 먼저 만들어 주세요.");
+      return;
+    }
+    if (isTemplateOnly) {
+      if (!auto) setSaveError("아직 구조 템플릿이에요. AI로 완성하거나 완성 가사를 붙여넣은 뒤 저장해 주세요.");
       return;
     }
     const finalTitle = (noteTitle.trim() || normalizeExternalTitle(songTitle) || aiLyrics?.title || `${genre.name} 가사`).slice(0, 120);
@@ -1614,14 +1621,14 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                     </>
                   ) : lyricResult ? (
                     <>
-                      📝 시적 가사 초안{" "}
+                      {isTemplateOnly ? "🧩 작사 구조 템플릿" : "📝 시적 가사 초안"}{" "}
                       <span className="sph-badge">
                         {lyricResult.themeEmoji} {lyricResult.matchedPreset ? lyricResult.themeLabel : "자유 줄거리"}
                       </span>
                       <span className="sph-badge" data-sph="lyric-lang-badge">
                         {lyricLangMeta(lyricResult.lang).nativeLabel}
                       </span>
-                      {lyricResult.isTemplate ? (
+                      {isTemplateOnly ? (
                         <span className="sph-badge sph-badge-template" data-sph="template-badge">
                           구조 템플릿 · AI 버튼으로 완성
                         </span>
@@ -1641,7 +1648,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                     ? "Suno ‘Lyrics’ 칸에 붙여넣으세요 · 내가 원하는 대로 아래 칸에서 바로 고쳐도 돼요"
                     : lyricResult?.isInstrumental
                       ? "연주곡 모드에서는 가사 대신 연주곡 구조 가이드를 보여줘요"
-                      : lyricResult?.isTemplate
+                      : isTemplateOnly
                         ? "완성 가사가 아니라 구조 템플릿이에요 · [✨ AI 맞춤 작사]나 [📋 Claude·ChatGPT용 요청문 복사]로 완성한 뒤 Suno ‘Lyrics’ 칸에 붙여넣으세요"
                         : "Suno ‘Lyrics’ 칸에 붙여넣으세요 · 아래 칸에서 단어·문장을 바로 고쳐도 돼요"}
                 </div>
@@ -1676,15 +1683,17 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                   onClick={() =>
                     copyLyricsWithAutoSave(lyricResult?.isInstrumental ? lyricResult.fullText : editedLyrics)
                   }
-                  aria-label={lyricResult?.isInstrumental ? "연주곡 가이드 전체 복사" : "가사 전체 복사"}
+                  aria-label={lyricResult?.isInstrumental ? "연주곡 가이드 전체 복사" : isTemplateOnly ? "구조 템플릿 복사" : "가사 전체 복사"}
                 >
                   {copied === "lyrics"
                     ? "✅ 복사됨!"
                     : lyricResult?.isInstrumental
                       ? "📋 가이드 전체 복사"
-                      : "📋 가사 전체 복사"}
+                      : isTemplateOnly
+                        ? "📋 구조 템플릿 복사"
+                        : "📋 가사 전체 복사"}
                 </button>
-                <button
+                {isTemplateOnly ? null : <button
                   type="button"
                   className="sph-suno-open"
                   data-sph="copy-open-suno"
@@ -1694,8 +1703,8 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                   aria-label="가사 복사 후 Suno 새 탭 열기"
                 >
                   🎵 가사 복사 &amp; Suno 열기 ↗
-                </button>
-                {lyricResult?.isInstrumental ? null : (
+                </button>}
+                {lyricResult?.isInstrumental || isTemplateOnly ? null : (
                   <LinkedAppLinks
                     lyrics={hasLyricsBox ? editedLyrics : ""}
                     className="sph-copy sph-copy-linked"
@@ -1859,7 +1868,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                         </span>
                       ) : null}
                     </div>
-                  ) : lyricResult?.isTemplate ? (
+                  ) : isTemplateOnly && lyricResult ? (
                     <div className="sph-example-warn sph-template-warn" data-sph="template-warn" role="note">
                       🧩 {lyricLangMeta(lyricResult.lang).nativeLabel} <b>구조 템플릿</b>입니다 — 아직 완성 가사가 아니에요. [✨ AI 맞춤 작사 + 스타일 프롬프트]를 누르거나
                       [📋 Claude·ChatGPT용 요청문 복사]로 {lyricLangMeta(lyricResult.lang).nativeLabel} 완성 가사를 받아 보세요.
@@ -1873,6 +1882,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                   <textarea
                     className="sph-lyric-editor"
                     data-sph="lyrics-text"
+                    lang={aiLyrics?.lang ?? lyricResult?.lang ?? lang}
                     aria-label={aiLyrics ? "AI가 만든 맞춤 가사 (편집 가능)" : "생성된 시적 가사 (편집 가능)"}
                     value={editedLyrics}
                     spellCheck={false}

@@ -14,6 +14,8 @@ import {
   lyricLangGuide,
   sliceGraphemes,
   isCoreLyricLang,
+  hasTemplateGuide,
+  lyricTextMatchesLang,
   buildLyricResult,
 } from "../src/components/studio/suno-lyrics.ts";
 import {
@@ -185,7 +187,7 @@ test("ja/fr/hi/zh/es 템플릿 — 원어 스크립트(한자·가나·데바나
   // UI — 정직한 배지·안내(템플릿을 완성 가사처럼 표시하지 않는다)
   assert.ok(helper.includes("구조 템플릿 · AI 버튼으로 완성"));
   assert.match(helper, /data-sph="template-badge"/);
-  assert.match(helper, /lyricResult\.isTemplate \? \(/);
+  assert.match(helper, /isTemplateOnly \? \(/);
   assert.match(helper, /data-sph="template-warn"/);
   assert.match(helper, /아직 완성 가사가 아니에요/);
   assert.match(helper, /완성 가사가 아니라 구조 템플릿이에요/);
@@ -195,7 +197,7 @@ test("ja/fr/hi/zh/es 템플릿 — 원어 스크립트(한자·가나·데바나
   assert.match(helper, /lyricLangMeta\(lyricResult\.lang\)\.nativeLabel/);
   assert.match(helper, /lyricLangMeta\(aiLyrics\.lang \?\? lang\)\.nativeLabel/);
   // 연주곡일 때는 템플릿 배지가 붙지 않는다(template-badge 는 isTemplate 조건 안)
-  assert.match(helper, /lyricResult\.isTemplate \? \(\s*<span className="sph-badge sph-badge-template" data-sph="template-badge">/);
+  assert.match(helper, /isTemplateOnly \? \(\s*<span className="sph-badge sph-badge-template" data-sph="template-badge">/);
   assert.match(css, /\.sph-badge-template \{[^}]+\}/);
 });
 
@@ -450,4 +452,19 @@ test("/api/lyrics — zod lang 7개국어 enum · 언어별 지시 프롬프트 
   assert.equal([...new Intl.Segmenter("und", { granularity: "grapheme" }).segment(sliceGraphemes("हिन्दी", 2))].length, 2);
   assert.equal(sliceGraphemes("😀😀😀", 2), "😀😀");
   assert.equal(sliceGraphemes("abc", 0), "");
+});
+
+test("구조 템플릿은 가사로 내보내지 않는다 · AI 가사 언어 확인", () => {
+  for (const lang of TEMPLATE_LANGS) {
+    const r = buildLyricResult({ story: "비 오는 밤 이별", lang, genre: makeGenre(), mood: makeMood("love"), vocalId: "female", seed: 0 });
+    assert.equal(hasTemplateGuide(r, r.fullText), true, `${lang} 템플릿 원문`);
+    assert.equal(hasTemplateGuide(r, `${r.fullText}\nedit`), true, `${lang} 조금 고친 템플릿`);
+    assert.equal(hasTemplateGuide(r, `${TAGS[0]}\nfinished line`), false, `${lang} 완성 가사로 교체`);
+  }
+  const ok = { ko: "비 오는 밤 우리", en: "Rain falls tonight", ja: "濡れた窓に君が浮かぶ", fr: "Été, cœur, la pluie", hi: "बारिश की रात लौट आओ", zh: "雨夜里再回到我身边", es: "¿Por qué no dije nada?" };
+  for (const [lang, line] of Object.entries(ok)) {
+    assert.equal(lyricTextMatchesLang(`[Verse 1: soft]\n${line}`, lang), true, `${lang} 통과`);
+    if (lang !== "ko") assert.equal(lyricTextMatchesLang("[Verse 1]\n비 오는 밤 우리 이별했지", lang), false, `${lang} 에 한국어 답변`);
+  }
+  assert.ok(route.includes("instrumental_no_lyrics"));
 });

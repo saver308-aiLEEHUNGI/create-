@@ -106,11 +106,15 @@ export function externalLangLabel(lang: LyricLang): string {
 
 /** 노래 제목을 80자로 정리한다 (앞뒤 공백 제거 · 줄바꿈은 공백으로). */
 export function normalizeExternalTitle(raw: string | undefined | null): string {
-  return (raw ?? "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, EXTERNAL_PROMPT_TITLE_MAX)
-    .replace(/[\uD800-\uDBFF]$/, "");
+  const clean = (raw ?? "").replace(/\s+/g, " ").trim();
+  if (clean.length <= EXTERNAL_PROMPT_TITLE_MAX) return clean;
+  // 80자(UTF-16)를 넘지 않는 선에서 결합 문자·이모지를 반쪽 내지 않고 자른다.
+  let out = "";
+  for (const { segment } of new Intl.Segmenter("und", { granularity: "grapheme" }).segment(clean)) {
+    if (out.length + segment.length > EXTERNAL_PROMPT_TITLE_MAX) break;
+    out += segment;
+  }
+  return out.trim();
 }
 
 export function buildExternalSunoPrompt(input: ExternalSunoPromptInput): string {

@@ -4,6 +4,7 @@ import { fail, json, serverFail } from "@/lib/http";
 import { getServiceClient } from "@/lib/supabase";
 import { env } from "@/lib/env";
 import { lyricLangGuide, lyricLangMeta, sliceGraphemes, type LyricLang } from "@/components/studio/suno-lyrics";
+import { lyricTextMatchesLang } from "@/components/studio/suno-lyrics";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const runtime = "nodejs";
@@ -344,7 +345,7 @@ async function callClaude(userPrompt: string, timeoutMs: number): Promise<Provid
       signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         model: MODEL_CLAUDE,
-        max_tokens: 1800,
+        max_tokens: 3000,
         temperature: 0.88,
         system: SYSTEM_PROMPT,
         messages: [{ role: "user", content: userPrompt }],
@@ -390,6 +391,11 @@ export async function POST(req: Request) {
   }
   const body = parsed.data;
   const moodText = Array.isArray(body.moods) ? body.moods.join(", ") : (body.moods ?? "");
+
+  // 연주곡은 가사가 없으므로 한도를 차감하기 전에 막는다.
+  if (/연주곡|instrumental/i.test(body.vocal)) {
+    return fail(422, "instrumental_no_lyrics", "연주곡에는 가사를 만들지 않아요. 보컬을 고른 뒤 다시 시도해 주세요.");
+  }
 
   const requested = body.provider;
   if (!env.openaiApiKey && !env.anthropicApiKey) {
@@ -482,6 +488,11 @@ export async function POST(req: Request) {
     if (!parsed) {
       failures.push(`${p}:empty`);
       lastError = "AI가 가사를 만들지 못했습니다.";
+      continue;
+    }
+    if (!lyricTextMatchesLang(parsed.lyrics, body.lang)) {
+      failures.push(`${p}:wrong_language`);
+      lastError = "AI가 요청한 언어로 가사를 쓰지 않았습니다.";
       continue;
     }
     providerUsed = p;
