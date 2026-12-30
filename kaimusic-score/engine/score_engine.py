@@ -1371,13 +1371,18 @@ def _part(notes, b0, b1, g, cl, name, ch=None, first=True, voice="노래"):
     M[-1].rightBarline = bar.Barline("final"); P.append(M); return P
 
 
-def _save(parts, path, title, wide=False):
+def _build_score_xml(parts, path, title):
+    """music21 로 MusicXML 만 쓴다(순서대로 — music21 전역 상태를 건드릴 수 있어 병렬로 돌리지 않는다)."""
     from music21 import stream, metadata, layout
-    import verovio, cairosvg
-    from pypdf import PdfReader, PdfWriter
     sc = stream.Score(); [sc.append(p) for p in parts]
     if len(parts) > 1: sc.insert(0, layout.StaffGroup(parts, symbol="bracket", barTogether=False))
     sc.metadata = metadata.Metadata(title=title, composer="AI 악보 초안"); sc.write("musicxml", path + ".musicxml")
+
+
+def _pdf_from_xml(path, wide=False):
+    """MusicXML → verovio 로 SVG 쪽을 그리고 cairosvg 로 PDF. 파일마다 독립된 도구 객체를 쓰므로 여러 개를 병렬로 돌려도 된다."""
+    import verovio, cairosvg
+    from pypdf import PdfReader, PdfWriter
     tk = verovio.toolkit(); w = 2000 if wide else 1700
     tk.setOptions(dict(pageWidth=w, pageHeight=int(w * 1.4142), scale=100, pageMarginLeft=170 if wide else 90, pageMarginRight=90, pageMarginTop=80, pageMarginBottom=110, breaks="auto",
                        footer="none", header="auto", lyricSize=4.6, spacingSystem=9, lyricWordSpace=1.6, spacingLinear=.29, spacingNonLinear=.55))
@@ -1392,6 +1397,16 @@ def _save(parts, path, title, wide=False):
         s = re.sub('font-family="(Leipzig|Bravura|VerovioText)"', 'font-family="Noto Serif CJK KR"', s); s = re.sub('font-size="720px">([♯♭])', r'font-size="430px">\1', s)
         pg = pdf(s); pg.merge_page(foot); out.add_page(pg)
     out.write(path + ".pdf")
+
+
+def _save(parts, path, title, wide=False):
+    _build_score_xml(parts, path, title)
+    _pdf_from_xml(path, wide)
+
+
+def _chord_sheet_job(sj, path, title):
+    """병렬 PDF 프로세스에서 부를 수 있게 인자만 받는 껍데기(최상위 함수 — pickle 가능)."""
+    return write_chord_sheet_pdf(sj, path, title)
 
 
 # ------------------------------------------------------------ 밖에서 부르는 함수
@@ -1563,8 +1578,11 @@ def _part_from_json(bars, meta, cl, name, voice, first=True, with_chords=False):
 
 def render_score_json(sj, out_dir, fallback_title="", timing=None):
     """편집된 score_json 으로 MusicXML 과 PDF 를 다시 만든다. 파일 경로 dict 반환.
-    timing 을 dict 로 넘기면 단계별 걸린 시간(초)을 기록한다(진단용)."""
+    timing 을 dict 로 넘기면 단계별 걸린 시간(초)을 기록한다(진단용).
+    MusicXML 은 순서대로 쓰고, 무거운 악보 PDF·요약 PDF·파트 연습 MP3 는 서로 독립이라 병렬로 그린다
+    (저장 요청 45초 제한 안에 90마디 4부+2부 곡도 들어오게 — 클로드 필수 2)."""
     from music21 import clef
+    from concurrent.futures import ThreadPoolExecutor
     _t0 = time.time(); _tm = timing if isinstance(timing, dict) else None
     def _mark(k):
         nonlocal _t0
@@ -1576,48 +1594,93 @@ def render_score_json(sj, out_dir, fallback_title="", timing=None):
     bpm = int(sj.get("bpm") or 100); beats = int(sj.get("beats") or 4); fifths = int(sj.get("fifths") or 0)
     if beats not in (3, 4) or not 30 <= bpm <= 260 or not -7 <= fifths <= 7: raise ValueError("meta")
     meta = dict(bpm=bpm, beats=beats, fifths=fifths)
+    files = {}
+    # ---- 1) MusicXML (순서대로 — 빠름) ----
     p = os.path.join(out_dir, "melody")
-    _save([_part_from_json(bars, meta, clef.TrebleClef(), "", "노래", True, True)], p, title)
-    files = {"melody_pdf": p + ".pdf", "melody_xml": p + ".musicxml"}; _mark("melody")
-    satb = sj.get("satb")
+    _build_score_xml([_part_from_json(bars, meta, clef.TrebleClef(), "", "노래", True, True)], p, title)
+    files.update(melody_pdf=p + ".pdf", melody_xml=p + ".musicxml")
+    satb = sj.get("satb"); duet = sj.get("duet"); sp = dp = None
     if isinstance(satb, dict) and satb.get("S"):
         P = lambda k, c, nm, vo, fi: _part_from_json(satb.get(k) or [], meta, c, nm, vo, fi, k == "S")
-        p = os.path.join(out_dir, "satb")
-        _save([P("S", clef.TrebleClef(), "S", "소프라노", True), P("A", clef.TrebleClef(), "A", "알토", False),
-               P("T", clef.Treble8vbClef(), "T", "테너", False), P("B", clef.BassClef(), "B", "베이스", False)], p, title + " (혼성 4부)", True)
-        files.update(satb_pdf=p + ".pdf", satb_xml=p + ".musicxml"); _mark("satb")
-    duet = sj.get("duet")
+        sp = os.path.join(out_dir, "satb")
+        _build_score_xml([P("S", clef.TrebleClef(), "S", "소프라노", True), P("A", clef.TrebleClef(), "A", "알토", False),
+                          P("T", clef.Treble8vbClef(), "T", "테너", False), P("B", clef.BassClef(), "B", "베이스", False)], sp, title + " (혼성 4부)")
+        files.update(satb_pdf=sp + ".pdf", satb_xml=sp + ".musicxml")
     if isinstance(duet, dict) and duet.get("S"):
         P2 = lambda k, c, nm, vo, fi: _part_from_json(duet.get(k) or [], meta, c, nm, vo, fi, k == "S")
-        p = os.path.join(out_dir, "duet")
-        _save([P2("S", clef.TrebleClef(), "S", "소프라노", True), P2("A", clef.TrebleClef(), "A", "알토", False)], p, title + " (2부 · S+A)", True)
-        files.update(duet_pdf=p + ".pdf", duet_xml=p + ".musicxml"); _mark("duet")
-    # MIDI 와 가사+코드 요약 PDF 는 실패해도 메인 악보 성공을 막지 않는다
+        dp = os.path.join(out_dir, "duet")
+        _build_score_xml([P2("S", clef.TrebleClef(), "S", "소프라노", True), P2("A", clef.TrebleClef(), "A", "알토", False)], dp, title + " (2부 · S+A)")
+        files.update(duet_pdf=dp + ".pdf", duet_xml=dp + ".musicxml")
+    _mark("xml")
+    # ---- 2) 무거운 것들 병렬 ----
+    # verovio·cairosvg 는 한 프로세스 안에서 여러 스레드가 동시에 쓰면 loadData 가 실패한다(실측)
+    #   → 악보 PDF·요약 PDF 는 프로세스 병렬(ProcessPoolExecutor)로, 파트 연습 MP3 는 스레드로 동시에 만든다.
+    chord_path = os.path.join(out_dir, "chord_sheet.pdf")
+    pdf_jobs = {"melody_pdf": (_pdf_from_xml, (p, False))}
+    if sp: pdf_jobs["satb_pdf"] = (_pdf_from_xml, (sp, True))
+    if dp: pdf_jobs["duet_pdf"] = (_pdf_from_xml, (dp, True))
+    pdf_jobs["chord_sheet_pdf"] = (_chord_sheet_job, (sj, chord_path, title))
+    practice_jobs = {}
+    if sp: practice_jobs["practice_satb"] = lambda: make_satb_practice_mp3s(None, sj, out_dir)
+    if dp: practice_jobs["practice_duet"] = lambda: make_duet_practice_mp3s(None, sj, out_dir)
+    required_keys = {"melody_pdf", "satb_pdf", "duet_pdf"}
+    optional_keys = {"chord_sheet_pdf", "practice_satb", "practice_duet"}
+    results, errors = {}, {}
+    try:
+        # 포크 전에 부모에서 verovio/cairosvg 를 한 번 불러 둔다 — 컨테이너 첫 호출 때 여러 자식이 동시에 초기화하며 loadData 가 실패하던 것 방지
+        import verovio as _verovio, cairosvg as _cairosvg  # noqa: F401
+        _verovio.toolkit()
+    except Exception:
+        pass
+    try:
+        from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+        with ProcessPoolExecutor(max_workers=len(pdf_jobs)) as pex:
+            pf = {k: pex.submit(fn, *args) for k, (fn, args) in pdf_jobs.items()}
+            with ThreadPoolExecutor(max_workers=max(1, len(practice_jobs))) as tex:
+                tf = {k: tex.submit(fn) for k, fn in practice_jobs.items()}
+                for k, fu in pf.items():
+                    try: results[k] = fu.result()
+                    except Exception as e: errors[k] = e
+                for k, fu in tf.items():
+                    try: results[k] = fu.result()
+                    except Exception as e: errors[k] = e
+    except Exception as e:
+        # 프로세스 풀을 못 쓰는 환경(예: 시험에서 _pdf_from_xml 를 가짜로 바꿔치기) → 순서대로 실행
+        print("render parallel fallback:", type(e).__name__, str(e)[:120])
+        for k, (fn, args) in pdf_jobs.items():
+            if k in results: continue
+            try: results[k] = fn(*args)
+            except Exception as e2: errors[k] = e2
+        for k, fn in practice_jobs.items():
+            if k in results: continue
+            try: results[k] = fn()
+            except Exception as e2: errors[k] = e2
+    # 선택 산출물(요약 PDF·연습 MP3)은 실패해도 메인 저장을 막지 않는다 — 실패한 것만 순서대로 다시 시도
+    for k in list(optional_keys):
+        if k in errors:
+            import traceback; traceback.print_exc()
+            try:
+                results[k] = pdf_jobs[k][0](*pdf_jobs[k][1]) if k in pdf_jobs else practice_jobs[k]()
+            except Exception:
+                import traceback; traceback.print_exc(); results.pop(k, None)
+    # 필수 악보 PDF 는 실패하면 오류로 올린다(병렬 중 실패 → 순서대로 다시 시도)
+    for k in list(required_keys):
+        if k in errors and k in pdf_jobs:
+            try: results[k] = pdf_jobs[k][0](*pdf_jobs[k][1])
+            except Exception: raise errors[k]
+    if results.get("chord_sheet_pdf"): files["chord_sheet_pdf"] = results["chord_sheet_pdf"]
+    if results.get("practice_satb"): files.update(results["practice_satb"])
+    if results.get("practice_duet"): files.update(results["practice_duet"])
+    _mark("pdf_parallel")
+    # ---- 3) MIDI (가벼움) ----
     try: files["midi"] = write_midi(sj, os.path.join(out_dir, "melody.mid"))
     except Exception:
         import traceback; traceback.print_exc()
-    _mark("midi")
-    if isinstance(duet, dict) and duet.get("S"):
+    if dp:
         try: files["duet_midi"] = write_duet_midi(sj, os.path.join(out_dir, "duet.mid"))
         except Exception:
             import traceback; traceback.print_exc()
-    _mark("midis")
-    # 파트별 연습 MP3(내 파트 강조·빼고 MR)도 수정본 score_json 기준으로 다시 만든다 —
-    # 최초 초안 음원이 수정본 자리에 남지 않도록 render 폴더에 새로 렌더한다.
-    if isinstance(satb, dict) and satb.get("S"):
-        try: files.update(make_satb_practice_mp3s(None, sj, out_dir))
-        except Exception:
-            import traceback; traceback.print_exc()
-        _mark("practice_satb")
-    if isinstance(duet, dict) and duet.get("S"):
-        try: files.update(make_duet_practice_mp3s(None, sj, out_dir))
-        except Exception:
-            import traceback; traceback.print_exc()
-        _mark("practice_duet")
-    try: files["chord_sheet_pdf"] = write_chord_sheet_pdf(sj, os.path.join(out_dir, "chord_sheet.pdf"), title)
-    except Exception:
-        import traceback; traceback.print_exc()
-    _mark("chord_sheet")
+    _mark("midi")
     return files
 
 

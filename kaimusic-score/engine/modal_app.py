@@ -134,8 +134,9 @@ def make_score(job: dict):
 def lyrics_import_job(job: dict):
     """가사 가져오기(전곡) — 음원 받기 → 보컬 분리 → SenseVoice 받아쓰기 → 줄·시각. 결과는 LYRICS_JOBS 에 쓴다."""
     from score_engine import lyrics_from_audio, ScoreError
-    # 결과 모양: { ok:True(조회 성공), pending:False, job_id, result:{ ok:True, text, lines, ... } | ok:False, error, message }
-    out = {"ok": True, "pending": False, "job_id": job["job_id"], "result": {"ok": False, "error": "server"}}
+    # 결과 모양: { ok:True(조회 성공), pending:False, job_id, track, owner, result:{ ok:True, text, lines, ... } | ok:False, error, message }
+    # ⚠ track·owner 를 완료 기록에도 그대로 남겨야 op=result 의 소유 확인을 본인도 통과한다(클로드 필수 1)
+    out = {"ok": True, "pending": False, "job_id": job["job_id"], "track": job.get("track"), "owner": job.get("owner"), "result": {"ok": False, "error": "server"}}
     try:
         with tempfile.TemporaryDirectory() as d:
             src = os.path.join(d, "song"); _download(job["audio_url"], src, MAX_BYTES)
@@ -177,14 +178,16 @@ async def lyrics_import(request: "Request"):
         tkey = f"{user}:{track}"
         # ① 끝난 결과가 있으면 그 job_id 재사용(횟수 차감 없음)
         done_job = await LYRICS_RATE.get.aio("done:" + tkey)
+        def _owned(st):
+            return bool(st) and st.get("owner") == user and st.get("track") == track
         if done_job:
             st = await LYRICS_JOBS.get.aio(done_job)
-            if st and (st.get("result") or {}).get("ok"): return {"ok": True, "pending": True, "job_id": done_job}
+            if _owned(st) and (st.get("result") or {}).get("ok"): return {"ok": True, "pending": True, "job_id": done_job}
         # ② 진행 중인 같은 곡 작업이 있으면 그 job_id 를 돌려준다(연타로 작업이 쌓이지 않게)
         active = await LYRICS_RATE.get.aio("active:" + tkey)
         if active:
             st = await LYRICS_JOBS.get.aio(active)
-            if st and st.get("pending"): return {"ok": True, "pending": True, "job_id": active}
+            if _owned(st) and st.get("pending"): return {"ok": True, "pending": True, "job_id": active}
         # ③ 회원별 횟수 제한(시간 4 · 하루 12 · 전체 하루 150)
         day, hour = _kst_stamp()
         hk, dk, gk = f"h:{user}:{hour}", f"d:{user}:{day}", f"g:{day}"
@@ -195,7 +198,7 @@ async def lyrics_import(request: "Request"):
         jid = uuid.uuid4().hex
         await LYRICS_JOBS.put.aio(jid, {"ok": True, "pending": True, "job_id": jid, "track": track, "owner": user})
         await LYRICS_RATE.put.aio("active:" + tkey, jid)
-        await lyrics_import_job.spawn.aio({"job_id": jid, "audio_url": url, "tkey": tkey})
+        await lyrics_import_job.spawn.aio({"job_id": jid, "audio_url": url, "tkey": tkey, "track": track, "owner": user})
         return {"ok": True, "pending": True, "job_id": jid}
     if op == "result":
         jid = str(d.get("job_id") or ""); track = str(d.get("track") or ""); user = str(d.get("user") or "")

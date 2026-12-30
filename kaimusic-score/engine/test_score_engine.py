@@ -801,11 +801,14 @@ class DuetTest(unittest.TestCase):
         sj = dict(v=1, title="시험곡", bpm=100, beats=beats, key="C", tonic=0, minor=False, fifths=0, bars=mel, satb=None,
                   duet=dict(S=se._events_for(hv["S"], 0, 1, g, {}), A=se._events_for(hv["A"], 0, 1, g, {})),
                   duet_report=hv["duet_report"])
-        calls = []
-        def fake_save(parts, path, title, wide=False):
-            calls.append(dict(parts=parts, path=os.path.basename(path), title=title, wide=wide))
-            open(path + ".musicxml", "w").write("<xml/>"); open(path + ".pdf", "wb").write(b"%PDF")
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(se, "_save", side_effect=fake_save):
+        calls, pdf_calls = [], []
+        def fake_xml(parts, path, title):
+            calls.append(dict(parts=parts, path=os.path.basename(path), title=title))
+            open(path + ".musicxml", "w").write("<xml/>")
+        def fake_pdf(path, wide=False):
+            pdf_calls.append(dict(path=os.path.basename(path), wide=wide))
+            open(path + ".pdf", "wb").write(b"%PDF")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(se, "_build_score_xml", side_effect=fake_xml), mock.patch.object(se, "_pdf_from_xml", side_effect=fake_pdf):
             files = se.render_score_json(sj, d)
             self.assertIn("duet_pdf", files); self.assertIn("duet_xml", files); self.assertIn("duet_midi", files)
             self.assertNotIn("satb_pdf", files); self.assertNotIn("satb_xml", files)
@@ -815,7 +818,7 @@ class DuetTest(unittest.TestCase):
             self.assertEqual(duet_call["title"], "시험곡 (2부 · S+A)")
             self.assertEqual(len(duet_call["parts"]), 2)
             self.assertEqual([p.id for p in duet_call["parts"]], ["S", "A"])
-            self.assertTrue(duet_call["wide"])
+            self.assertTrue([c for c in pdf_calls if c["path"] == "duet"][0]["wide"])
             data = open(files["duet_midi"], "rb").read()
             self.assertEqual(data[:4], b"MThd")
             self.assertEqual(int.from_bytes(data[10:12], "big"), 5)     # tempo + melody + chords + S + A
@@ -997,7 +1000,9 @@ class ReviewFixes20261230Test(unittest.TestCase):
         sj["duet"] = dict(S=sj["bars"], A=shifted(sj["bars"], -4))
         def fake_save(parts, path, title, wide=False):
             open(path + ".musicxml", "w").write("<xml/>"); open(path + ".pdf", "wb").write(b"%PDF")
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(se, "_save", side_effect=fake_save):
+        def fake_pdf(path, wide=False):
+            open(path + ".pdf", "wb").write(b"%PDF")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(se, "_save", side_effect=fake_save), mock.patch.object(se, "_pdf_from_xml", side_effect=fake_pdf):
             files = se.render_score_json(sj, d)
             need = [f"satb_{v}_{m}_mp3" for v in "SATB" for m in ("focus", "minus")] + [f"duet_{v}_{m}_mp3" for v in "SA" for m in ("focus", "minus")]
             for k in need:
@@ -1080,6 +1085,12 @@ class LyricsImportTest(unittest.TestCase):
         src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "modal_app.py"), encoding="utf8").read()
         for s in ("def lyrics_import_job", "async def lyrics_import", "LYRICS_JOBS", "op == \"submit\"", "op == \"result\"", "lyrics_from_audio"):
             self.assertIn(s, src)
+        # 클로드 필수 1: 완료 기록에도 track·owner 를 남기고, 재사용 조건에도 소유 확인을 건다
+        self.assertIn('\"track\": job.get(\"track\"), \"owner\": job.get(\"owner\")', src)
+        self.assertIn('\"track\": track, \"owner\": user})', src)
+        self.assertIn('def _owned(st):', src)
+        self.assertIn('if _owned(st) and (st.get(\"result\") or {}).get(\"ok\")', src)
+        self.assertIn('if _owned(st) and st.get(\"pending\")', src)
 
 
 if __name__ == "__main__":
