@@ -49,7 +49,7 @@ function uploadToPutUrl(url: string, file: File, contentType: string, onProgress
 export const SCORE_NOTICE = {
   title: "AI가 만드는 악보 초안입니다 · 전 회원 무료 (한 달에 5곡)",
   lines: [
-    "🎤 ① 전체 가사 가져오기는 필수입니다 — 「↗ 수노 라이브러리 열기 (가사 복사)」에서 업로드한 곡의 원본 가사를 복사해 가사 칸에 붙여넣으면(또는 .txt/.lrc/.srt 파일) 2줄·20자 이상부터 AI 받아쓰기 없이 바로 확인되고 악보 만들기 버튼이 열립니다. 원본 가사가 없을 때만 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요(오타 주의 · 1~3분).",
+    "🎤 ① 전체 가사 가져오기는 필수입니다 — 가사를 붙여넣거나 파일(.txt/.lrc/.srt)로 올리세요(수노 앱·메모장 등 어디서 복사한 가사든 OK). 2줄·20자 이상부터 AI 받아쓰기 없이 바로 확인되고 악보 만들기 버튼이 열립니다. 수노 웹 열기(선택)는 웹 로그인 사용자용이며, 전화번호 로그인 등 다른 방법으로 가입한 분은 수노 앱(보관함)에서 복사해 붙여넣으세요. 원본 가사가 없을 때만 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요(오타 주의 · 1~3분).",
     "음 높이, 박자, 가사 위치, 코드가 조금 틀릴 수 있습니다. 결과 파일: 멜로디·2부(S+A)·혼성 4부 PDF/MusicXML · 가사+코드 요약 PDF · MIDI(.mid) · 🎧 L/R 검산 음원 · 보컬/반주 스템 MP3(2부·4부는 파트별 연습 MP3 포함).",
     "🎧 L/R 검산 음원은 왼쪽 귀(L)=악보 피아노, 오른쪽 귀(R)=원곡 보컬입니다. 이어폰으로 들으면 틀린 마디를 귀로 바로 잡을 수 있습니다.",
     "완성된 악보는 이 화면에서 직접 고치고 저장할 수 있습니다(원클릭 조옮김 · 실시간 검산 재생 · 수정·저장은 횟수 차감 없음, 저장은 1시간 20번·하루 40번까지).",
@@ -256,7 +256,7 @@ export default function ScorePanel({
   async function submit() {
     setErr("");
     if (!lyricsGateDone) {
-      setErr("전체 가사를 먼저 넣어 주세요 — 수노 라이브러리에서 복사한 가사를 가사 칸에 붙여넣거나(2줄·20자 이상) 가사 파일을 불러오면 악보 만들기가 열립니다.");
+      setErr("전체 가사를 먼저 넣어 주세요 — 위 가사 칸에 붙여넣거나(2줄·20자 이상) 가사 파일을 불러오면 악보 만들기가 열립니다.");
       return;
     }
     if (bpmStr) {
@@ -348,7 +348,7 @@ export default function ScorePanel({
       <div className="flex flex-col gap-1 text-[0.78rem] font-semibold" data-score-lyrics-section>
         <span>
           ★ 가사 — ① 전체 가사 가져오기(필수) → ② 그 가사로 악보 만들기{" "}
-          <span className="font-normal text-muted">(수노 라이브러리에서 원본 가사 복사 → 붙여넣기 · .txt / .lrc / .srt 파일 · 가사 없이는 다음 단계로 넘어갈 수 없습니다)</span>
+          <span className="font-normal text-muted">(가사 붙여넣기 또는 파일(.txt / .lrc / .srt) · 가사 없이는 다음 단계로 넘어갈 수 없습니다)</span>
         </span>
         <FullLyricsImportBox
           trackId={trackId}
@@ -361,7 +361,7 @@ export default function ScorePanel({
           fileErrDataAttr="data-score-lyrics-file-err"
           fileMsg={lyricsFileMsg}
           fileErr={lyricsFileErr}
-          placeholder="수노 라이브러리에서 복사한 가사를 여기에 붙여넣으세요 (또는 .txt · .lrc · .srt 파일 불러오기)"
+          placeholder="여기에 가사를 붙여넣으세요 (수노 앱 · 메모장 등 어디서 복사했든 OK · 또는 .txt · .lrc · .srt 파일 불러오기)"
           onLyricsChange={(v, replaced) => {
             setLyrics(v);
             if (replaced || lyricsImportState === "no_vocal") setLyricsImportState("idle");
@@ -578,7 +578,7 @@ export default function ScorePanel({
       </button>
       {!lyricsGateDone ? (
         <p role="note" className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] font-semibold text-gold" data-score-lyrics-gate-reason>
-          🔒 {FULL_LYRICS_GATE_REASON} 위 ①의 「↗ 수노 라이브러리 열기 (가사 복사)」에서 가사를 복사해 가사 칸에 붙여넣으면 이 버튼이 열립니다. (2줄 이상 · 공백 제외 20자 이상이면 확인됨)
+          🔒 {FULL_LYRICS_GATE_REASON} 위 ① 가사 칸에 붙여넣거나 가사 파일로 올리면 이 버튼이 열립니다. (2줄 이상 · 공백 제외 20자 이상이면 확인됨)
         </p>
       ) : null}
       {err ? (

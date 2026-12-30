@@ -60,7 +60,7 @@ export const VIDEO_NOTICE = {
       VIDEO_COMPLETE_MONTHLY_EXEMPT ? " — ①②가 셉니다" : ""
     }. 오픈 베타에서도 하루 3곡(③ 포함)·동시 1곡까지만 만들 수 있습니다(관리자 제외).`,
     "실패하거나 30분이 넘으면 횟수는 돌려받습니다. 같은 곡을 같은 설정으로 다시 만들면 24시간 안에는 횟수 차감 없이 기존 결과를 다시 씁니다. 완성 영상은 30일 뒤 자동 삭제됩니다.",
-    "🎤 ① 전체 가사 가져오기는 필수입니다 — 「↗ 수노 라이브러리 열기 (가사 복사)」(https://suno.com/me)에서 업로드한 곡의 원본 가사를 복사해 가사 칸에 붙여넣으면(2줄 이상·공백 제외 20자 이상) AI 받아쓰기 없이 바로 확인되고 영상 만들기 버튼이 열립니다. ② 그 다음 「🎯 이 가사로 싱크 맞추기 (노래에 맞춤)」 모드(기본 켜짐)로 「영상 만들기」를 누르면 서버가 붙여넣은 원본 가사는 그대로 두고 타이밍만 노래에 맞춥니다(보컬 분리 정렬 → 안 되면 에너지 구간에만 배치). .txt · .lrc · .srt 파일의 타임코드는 그대로 씁니다. 원본 가사가 없을 때만 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요(오타 주의 · 1~3분).",
+    "🎤 ① 전체 가사 가져오기는 필수입니다 — 가사를 붙여넣거나 파일(.txt/.lrc/.srt)로 올리세요(수노 앱·메모장 등 어디서 복사한 가사든 OK, 2줄 이상·공백 제외 20자 이상) — AI 받아쓰기 없이 바로 확인되고 영상 만들기 버튼이 열립니다. 수노 웹 열기(선택)는 웹 로그인 사용자용이며, 전화번호 로그인 등 다른 방법으로 가입한 분은 수노 앱(보관함)에서 복사해 붙여넣으세요. ② 그 다음 「🎯 이 가사로 싱크 맞추기 (노래에 맞춤)」 모드(기본 켜짐)로 「영상 만들기」를 누르면 서버가 붙여넣은 원본 가사는 그대로 두고 타이밍만 노래에 맞춥니다(보컬 분리 정렬 → 안 되면 에너지 구간에만 배치). .txt · .lrc · .srt 파일의 타임코드는 그대로 씁니다. 원본 가사가 없을 때만 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요(오타 주의 · 1~3분).",
     "노래가 나오기 직전에 자막이 먼저 뜨게 ‘선행 표시’(기본 0.5초 먼저)와 현재 줄 아래에 다음 줄을 작고 은은하게 미리 보여 주는 ‘다음 줄 미리보기’(기본 켜짐)를 쓸 수 있습니다.",
     "유튜브 자동 업로드는 내 유튜브 채널에만, 기본 ‘비공개’로 올라갑니다. AI 생성 음악 고지(containsSyntheticMedia)를 함께 보냅니다.",
   ],
@@ -404,7 +404,7 @@ export default function VideoPanel({
   async function submit() {
     setErr("");
     if (!lyricsGateOpen) {
-      setErr("전체 가사를 먼저 넣어 주세요 — 수노 라이브러리에서 복사한 가사를 가사 칸에 붙여넣으면(2줄·20자 이상) 영상 만들기가 열립니다.");
+      setErr("전체 가사를 먼저 넣어 주세요 — 위 가사 칸에 붙여넣거나 파일로 올리면(2줄·20자 이상) 영상 만들기가 열립니다.");
       return;
     }
     setBusy(true);
@@ -798,7 +798,7 @@ export default function VideoPanel({
           fileMsgDataAttr="data-video-lyrics-file-msg"
           fileMsg={lyricsFileMsg}
           fileErr={lyricsFileErr}
-          placeholder={"수노 라이브러리에서 복사한 가사를 여기에 붙여넣으세요 (또는 .txt · .lrc · .srt 파일 불러오기)\n\n[00:12.30] LRC 형식으로 붙여넣어도 됩니다"}
+          placeholder={"여기에 가사를 붙여넣으세요 (수노 앱 · 메모장 등 어디서 복사했든 OK · 또는 .txt · .lrc · .srt 파일 불러오기)\n\n[00:12.30] LRC 형식으로 붙여넣어도 됩니다"}
           onLyricsChange={(v, replaced) => {
             setLyrics(v);
             if (replaced || lyricsImportState === "no_vocal") setLyricsImportState("idle");
@@ -817,7 +817,7 @@ export default function VideoPanel({
           }}
         />
         <p className="text-[0.72rem] leading-snug text-muted [word-break:keep-all]" data-video-lyrics-help>
-          💡 ① 수노 라이브러리에서 원본 가사를 복사해 위 가사 칸에 붙여넣으세요(또는 .txt · .lrc · .srt 파일 · UTF-8/EUC-KR 자동 인식). ② 가사가 확인되면 아래
+          💡 ① 위 가사 칸에 가사를 붙여넣거나 파일(.txt · .lrc · .srt · UTF-8/EUC-KR 자동 인식)로 올리세요 — 수노 앱 · 메모장 · 어디서 복사한 가사든 OK. ② 가사가 확인되면 아래
           「🎯 이 가사로 싱크 맞추기 (노래에 맞춤)」 모드(기본 켜짐)로 「영상 만들기」를 누르세요 — 싱크 분석은 영상 만들기를 누른 뒤 서버에서 하며, 원본 가사는 그대로 두고 타이밍만 노래에 맞춥니다. 원본 가사가 없을 때만 상자 맨 아래의 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요.
         </p>
         <label className="flex flex-col gap-1 text-[0.74rem] font-semibold">
@@ -966,7 +966,7 @@ export default function VideoPanel({
         </button>
         {!lyricsGateOpen ? (
           <p role="note" className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] font-semibold text-gold" data-video-lyrics-gate-reason>
-            🔒 {FULL_LYRICS_GATE_REASON} 위 ①의 「↗ 수노 라이브러리 열기 (가사 복사)」에서 가사를 복사해 가사 칸에 붙여넣으면 이 버튼이 열립니다. (2줄 이상 · 공백 제외 20자 이상이면 확인됨)
+            🔒 {FULL_LYRICS_GATE_REASON} 위 ① 가사 칸에 붙여넣거나 가사 파일로 올리면 이 버튼이 열립니다. (2줄 이상 · 공백 제외 20자 이상이면 확인됨)
           </p>
         ) : null}
         {err ? (

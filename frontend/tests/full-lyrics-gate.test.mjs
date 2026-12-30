@@ -12,6 +12,16 @@ import {
 } from "../src/lib/lyrics-proofread.ts";
 import { lyricsGateStatus, stripLyricTags, MANUAL_LYRICS_MIN_CHARS, MANUAL_LYRICS_MIN_LINES } from "../src/lib/score/lyrics-gate.ts";
 import { alignEnglishLines, isSectionTagLine, parseLrc, splitLyricLines } from "../src/lib/video/video-lyrics.ts";
+import {
+  FULL_LYRICS_AI_BUTTON,
+  FULL_LYRICS_FILE_LABEL,
+  FULL_LYRICS_PASTE_LABEL,
+  FULL_LYRICS_REQUIRED_NOTE,
+  FULL_LYRICS_STEPS,
+  SUNO_WEB_LABEL,
+  SUNO_WEB_NOTE,
+  SUNO_WEB_URL,
+} from "../src/lib/score/lyrics-flow-copy.ts";
 
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), "utf8");
 const scorePanel = read("../src/components/ScorePanel.tsx");
@@ -26,18 +36,37 @@ const scoreServer = read("../src/lib/score/score-server.ts");
 const modalApp = read("../../kaimusic-score/engine/modal_app.py");
 const videoEngine = read("../../kaimusic-video/engine/video_engine.py");
 
-test("문구 — 「필수」 배지와 수노 복사→붙여넣기 안내가 상자와 세 화면(악보·완곡 영상·/video 허브)에 일관되게 들어 있다", () => {
-  // 공용 문구(한 곳에 모은 순수 모듈) — 2026-12-30 사용자 지시: 전체 가사 가져오기 = 수노 라이브러리에서 원본 가사 복사 → 붙여넣기
-  assert.ok(lyricsCopy.includes('export const SUNO_LIBRARY_URL = "https://suno.com/me";'));
-  assert.ok(lyricsCopy.includes("전체 가사 가져오기는 필수 — 수노 라이브러리에서 원본 가사를 복사해 붙여넣어 주세요"));
+test("문구 — 「필수」 배지와 가사 붙여넣기·파일 기본 안내, 수노 웹은 선택 보조 — 상자와 세 화면(악보·완곡 영상·/video 허브)에 일관되게 들어 있다", () => {
+  // 공용 문구(한 곳에 모은 순수 모듈) — 2026-12-30 2차 사용자 피드백: 기본은 본인 방법으로 가사 올리기, 수노 웹은 선택 보조
+  assert.equal(SUNO_WEB_URL, "https://suno.com/me");
+  assert.equal(SUNO_WEB_LABEL, "↗ 수노 웹 열기 (선택 · 웹 로그인 사용자용)");
+  assert.equal(
+    SUNO_WEB_NOTE,
+    "전화번호 로그인이나 다른 방법으로 가입하신 분은 웹 대신 수노 앱(보관함)에서 가사를 복사해 위 칸에 붙여넣어 주세요.",
+  );
+  assert.equal(FULL_LYRICS_REQUIRED_NOTE, "전체 가사 가져오기는 필수 — 가사를 붙여넣거나 파일(.txt · .lrc · .srt)로 올려 주세요");
   assert.ok(lyricsCopy.includes("AI 받아쓰기는 원본 가사가 없을 때만"));
-  assert.ok(lyricsCopy.includes("↗ 수노 라이브러리 열기 (가사 복사)"));
-  assert.ok(lyricsCopy.includes("📋 복사한 가사 붙여넣기"));
-  assert.ok(lyricsCopy.includes("🤖 원본 가사가 없을 때만: AI로 받아쓰기 (오타 주의 · 1~3분)"));
+  assert.equal(FULL_LYRICS_PASTE_LABEL, "📋 복사한 가사 붙여넣기");
+  assert.equal(FULL_LYRICS_FILE_LABEL, "📄 가사 파일 불러오기 (.txt · .lrc · .srt)");
+  assert.equal(FULL_LYRICS_AI_BUTTON, "🤖 원본 가사가 없을 때만: AI로 받아쓰기 (오타 주의 · 1~3분)");
   assert.ok(lyricsCopy.includes("연주곡 / 가사 없음"));
+  // ① 단계 안내 — 중립 문구, 그리고 <ol> 번호와 겹치도록 문장 안에 "1)" 를 또 쓰지 않는다("1. 1)" 겹침 수정)
+  assert.equal(FULL_LYRICS_STEPS.length, 3);
+  for (const s of FULL_LYRICS_STEPS) assert.ok(!/^\s*\d+\)/.test(s), "단계 문장이 번호로 시작하면 <ol> 번호와 겹친다: " + s);
+  assert.match(FULL_LYRICS_STEPS[0], /^가사 붙여넣기 또는 파일로 올리기/);
+  assert.ok(FULL_LYRICS_STEPS[0].includes("수노 앱"));
+  assert.ok(FULL_LYRICS_STEPS[0].includes("어디서 복사한 가사든 OK"));
+  assert.ok(FULL_LYRICS_STEPS[2].includes("② 다음 단계에서 이 가사로 싱크를 맞추거나 악보를 만듭니다"));
+  // 상자·허브 모두 번호는 <ol> 이 붙인다(decimal) — 문장에 번호를 직접 적지 않는다
+  assert.match(gateBox, /<ol[^>]*style=\{\{ listStyle: "decimal" \}\}[^>]*data-full-lyrics-steps>[\s\S]*?FULL_LYRICS_STEPS\.map/);
+  assert.match(videoHub, /<ol[^>]*style=\{\{ listStyle: "decimal" \}\}[^>]*data-full-lyrics-steps>[\s\S]*?FULL_LYRICS_STEPS\.map/);
+  // 옛 "수노 라이브러리" 강제 문구가 남아 있지 않다(기본은 붙여넣기·파일)
+  for (const [name, src] of [["box", gateBox], ["copy", lyricsCopy], ["hub", videoHub], ["score", scorePanel], ["video", videoPanel]]) {
+    assert.ok(!src.includes("수노 라이브러리"), name + " 에 옛 '수노 라이브러리' 문구가 남아 있다");
+  }
   // 상자는 공용 문구를 그대로 쓴다(문구를 따로 베껴 쓰지 않는다)
   assert.match(gateBox, /from "@\/lib\/score\/lyrics-flow-copy"/);
-  for (const k of ["FULL_LYRICS_REQUIRED_NOTE", "FULL_LYRICS_FIX_NOTE", "FULL_LYRICS_STEPS", "SUNO_LIBRARY_URL", "SUNO_LIBRARY_LABEL", "FULL_LYRICS_PASTE_LABEL", "FULL_LYRICS_AI_BUTTON"]) {
+  for (const k of ["FULL_LYRICS_REQUIRED_NOTE", "FULL_LYRICS_FIX_NOTE", "FULL_LYRICS_STEPS", "SUNO_WEB_URL", "SUNO_WEB_LABEL", "SUNO_WEB_NOTE", "FULL_LYRICS_PASTE_LABEL", "FULL_LYRICS_FILE_LABEL", "FULL_LYRICS_AI_BUTTON"]) {
     assert.ok(gateBox.includes(k), k);
   }
   assert.match(gateBox, />\s*필수\s*</);
@@ -48,20 +77,43 @@ test("문구 — 「필수」 배지와 수노 복사→붙여넣기 안내가 �
   assert.match(scorePanel, /FullLyricsImportBox/);
   assert.match(videoPanel, /FullLyricsImportBox/);
   assert.match(videoHub, /from "@\/lib\/score\/lyrics-flow-copy"/);
-  for (const k of ["FULL_LYRICS_REQUIRED_NOTE", "FULL_LYRICS_FIX_NOTE", "FULL_LYRICS_STEPS", "SUNO_LIBRARY_URL", "SUNO_LIBRARY_LABEL", "FULL_LYRICS_AI_BUTTON"]) {
+  for (const k of ["FULL_LYRICS_REQUIRED_NOTE", "FULL_LYRICS_FIX_NOTE", "FULL_LYRICS_STEPS", "SUNO_WEB_URL", "SUNO_WEB_LABEL", "SUNO_WEB_NOTE", "FULL_LYRICS_PASTE_LABEL", "FULL_LYRICS_FILE_LABEL", "FULL_LYRICS_AI_BUTTON"]) {
     assert.ok(videoHub.includes(k), "hub " + k);
   }
   assert.match(videoHub, /data-full-lyrics-required="hub"/);
   assert.match(videoHub, /data-full-lyrics-badge/);
   assert.match(videoHub, /data-full-lyrics-suno-link/);
+  assert.match(videoHub, /data-full-lyrics-suno-note/);
   // 허브 문구: 교정이 성공하면 교정본·실패하면 받아쓰기 원본 그대로라고 조건형으로 적는다(단정 금지)
   assert.ok(videoHub.includes("교정에 성공하면 교정본, 실패하면 받아쓰기 원본 그대로"));
 });
 
-test("새 흐름 — ① 수노 라이브러리 링크·복사한 가사 붙여넣기·가사 파일·연주곡 출구, AI 받아쓰기는 원본 없을 때만 보조 버튼", () => {
-  // ① 수노 라이브러리 열기 — 새 창, https://suno.com/me, noopener noreferrer
-  assert.match(gateBox, /href=\{SUNO_LIBRARY_URL\}[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
+test("새 흐름 — 기본은 복사한 가사 붙여넣기·가사 파일·가사 칸(주 버튼), 수노 웹은 아래쪽 선택 보조 버튼, AI 받아쓰기는 원본 없을 때만 보조 버튼", () => {
+  // 수노 웹 열기 — 아래쪽 작은 보조 버튼(btn-sub), 새 창, https://suno.com/me, noopener noreferrer
+  assert.match(gateBox, /<a\s+href=\{SUNO_WEB_URL\}\s+target="_blank"\s+rel="noopener noreferrer"\s+className="btn-sub[^\"]*"\s+data-full-lyrics-suno-link/);
   assert.match(gateBox, /data-full-lyrics-suno-link/);
+  assert.match(gateBox, /data-full-lyrics-suno-note/);
+  // 주 영역 순서 — 붙여넣기(btn)·파일 버튼 → 가사 칸(textarea) → … → 수노 웹 링크(아래쪽)
+  const iMain = gateBox.indexOf("data-full-lyrics-main-actions");
+  assert.ok(iMain > 0, "주 영역(data-full-lyrics-main-actions)이 있다");
+  const rest = gateBox.slice(iMain);
+  const rPaste = rest.indexOf("data-full-lyrics-paste");
+  const rFile = rest.indexOf("FULL_LYRICS_FILE_LABEL");
+  const rTextarea = rest.indexOf("data-full-lyrics-paste-input");
+  const rSuno = rest.indexOf("data-full-lyrics-suno-link");
+  assert.ok(rPaste > 0, "붙여넣기 버튼은 주 영역 안");
+  assert.ok(rFile > rPaste && rFile < rTextarea, "가사 파일 버튼은 붙여넣기 버튼 다음·가사 칸보다 위");
+  assert.ok(rTextarea > rFile, "가사 칸은 주 버튼 아래");
+  assert.ok(rSuno > rTextarea, "수노 웹 링크는 가사 칸(주 영역)보다 아래쪽");
+  // 붙여넣기 버튼이 주 버튼(.btn)이고 파일 버튼은 보조(.btn-sub)
+  assert.match(gateBox, /className="btn px-2\.5 py-1 text-\[0\.74rem\]"[\s\S]{0,160}?data-full-lyrics-paste/);
+  // 허브도 같은 순서 — 붙여넣기·파일이 먼저, 수노 웹 링크는 그 아래 보조
+  const hMain = videoHub.indexOf("data-full-lyrics-main-actions");
+  const hRest = videoHub.slice(hMain);
+  const hPaste = hRest.indexOf("FULL_LYRICS_PASTE_LABEL");
+  const hFile = hRest.indexOf("FULL_LYRICS_FILE_LABEL");
+  const hSuno = hRest.indexOf("data-full-lyrics-suno-link");
+  assert.ok(hMain > 0 && hPaste > 0 && hPaste < hFile && hFile < hSuno, "허브: 붙여넣기·파일 안내가 수노 링크보다 위");
   // 📋 복사한 가사 붙여넣기 — navigator.clipboard.readText(), 실패하면 안내 + 가사 칸 포커스
   assert.match(gateBox, /navigator\.clipboard\.readText\(\)/);
   assert.match(gateBox, /FULL_LYRICS_CLIP_BLOCKED/);

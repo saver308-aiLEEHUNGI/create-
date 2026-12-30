@@ -2,13 +2,16 @@
 /**
  * 🎤 전체 가사 가져오기(필수) — 악보 생성기(ScorePanel) · 완곡 영상(VideoPanel) 공용 상자.
  *
- * 사용자가 정한 순서(2026-12-30):
+ * 사용자가 정한 순서(2026-12-30 2차 — 실사용 피드백):
  *   1) 곡(음원)을 올린다.
- *   2) ① 이 상자 — 「↗ 수노 라이브러리 열기 (가사 복사)」(https://suno.com/me, 새 창)로 수노 라이브러리에서
- *      업로드한 곡의 원본 가사를 복사 → 아래 가사 칸에 붙여넣기(「📋 복사한 가사 붙여넣기」 또는 직접 붙여넣기)
- *      또는 .txt/.lrc/.srt 파일 불러오기. 2줄 이상 · 공백 제외 20자 이상이면 **AI 받아쓰기 없이 즉시**
+ *   2) ① 이 상자 — 기본(주 버튼)은 **본인 방법으로 가사 올리기**:
+ *      「📋 복사한 가사 붙여넣기」·「📄 가사 파일 불러오기 (.txt · .lrc · .srt)」 버튼과 가사 붙여넣기 칸이 맨 위에 있다.
+ *      수노 앱·메모장 등 어디서 복사한 가사든 OK. 2줄 이상 · 공백 제외 20자 이상이면 **AI 받아쓰기 없이 즉시**
  *      「✅ 전체 가사 확인됨」이 되고 부모의 다음 단계 버튼(악보 만들기/영상 만들기)이 열린다.
  *   3) ② 그 다음 — 붙여넣은 원본 가사를 그대로 보존한 채 싱크(타이밍)만 맞추거나 그 가사로 악보를 만든다.
+ *
+ * ↪ 「↗ 수노 웹 열기 (선택 · 웹 로그인 사용자용)」(https://suno.com/me, 새 창)는 **아래쪽의 작은 보조 버튼**이다.
+ *    전화번호 로그인 등 다른 방법으로 가입한 사용자는 웹 링크가 구글/애플 로그인만 보여 줄 수 있어, 수노 앱(보관함)에서 복사해 붙여넣는다.
  *
  * ⚠️ AI 받아쓰기(전곡 ASR + 문맥 교정)는 **원본 가사가 아예 없을 때만** 누르는 작은 보조 버튼(상자 맨 아래, 점선 테두리)으로만 있다.
  *    기본 클릭·자동 실행 경로가 없고, 어떤 버튼도 자동으로 runFullLyricsImport 를 부르지 않는다.
@@ -33,8 +36,9 @@ import {
   FULL_LYRICS_PASTE_LABEL,
   FULL_LYRICS_REQUIRED_NOTE,
   FULL_LYRICS_STEPS,
-  SUNO_LIBRARY_LABEL,
-  SUNO_LIBRARY_URL,
+  SUNO_WEB_LABEL,
+  SUNO_WEB_NOTE,
+  SUNO_WEB_URL,
 } from "@/lib/score/lyrics-flow-copy";
 
 export {
@@ -53,7 +57,7 @@ export function FullLyricsImportBox({
   fileMsg = "",
   fileErr = "",
   maxLength = 8000,
-  placeholder = "수노 라이브러리에서 복사한 가사를 여기에 붙여넣으세요 (또는 .txt · .lrc · .srt 파일 불러오기)",
+  placeholder = "여기에 가사를 붙여넣으세요 (수노 앱 · 메모장 등 어디서 복사했든 OK · 또는 .txt · .lrc · .srt 파일 불러오기)",
   textareaDataAttr = "data-full-lyrics-paste-input",
   fileDataAttr = "data-full-lyrics-file-input",
   fileMsgDataAttr = "",
@@ -220,7 +224,7 @@ export function FullLyricsImportBox({
             ? "✔ 완성본 MP4 등록은 가사를 가져오지 않아도 진행됩니다."
             : gate.lineCount > 0
               ? `가사가 아직 확인되지 않았습니다 — 2줄 이상 · 공백 제외 20자 이상 넣어 주세요 (지금 ${gate.lineCount}줄 · ${gate.chars}자).`
-              : "아직 가사를 넣지 않았습니다 — ① 수노 라이브러리에서 가사를 복사해 위 칸에 붙여넣으세요.";
+              : "아직 가사를 넣지 않았습니다 — 위 가사 칸에 붙여넣거나 📄 가사 파일로 올려 주세요.";
 
   return (
     <div
@@ -235,7 +239,7 @@ export function FullLyricsImportBox({
           필수
         </span>
         <b className="text-[0.78rem] font-extrabold">🎤 전체 가사 가져오기</b>
-        <span className="text-[0.66rem] font-bold text-muted">① 원본 가사 복사 → 붙여넣기</span>
+        <span className="text-[0.66rem] font-bold text-muted">① 가사 붙여넣기 또는 파일로 올리기</span>
       </div>
       <p className="text-[0.72rem] font-extrabold [word-break:keep-all]" style={{ color: "var(--gold)" }} data-full-lyrics-required-note>
         {FULL_LYRICS_REQUIRED_NOTE}
@@ -249,19 +253,11 @@ export function FullLyricsImportBox({
         ))}
       </ol>
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        <a
-          href={SUNO_LIBRARY_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="btn px-2.5 py-1 text-[0.74rem]"
-          data-full-lyrics-suno-link
-        >
-          {SUNO_LIBRARY_LABEL}
-        </a>
+      {/* ① 기본 — 본인 방법으로 가사 올리기: 복사한 가사 붙여넣기 · 가사 파일 · 아래 가사 칸 */}
+      <div className="flex flex-wrap items-center gap-1.5" data-full-lyrics-main-actions>
         <button
           type="button"
-          className="btn-sub px-2.5 py-1 text-[0.72rem]"
+          className="btn px-2.5 py-1 text-[0.74rem]"
           onClick={() => void pasteFromClipboard()}
           disabled={busy}
           data-full-lyrics-paste
@@ -331,6 +327,22 @@ export function FullLyricsImportBox({
           ⚠️ {err}
         </p>
       ) : null}
+
+      {/* ↪ 선택 보조 — 수노 웹은 웹 로그인 사용자용. 전화번호 등 다른 방법으로 가입한 분은 수노 앱(보관함)에서 복사해 붙여넣는다. */}
+      <div className="mt-0.5 grid gap-0.5 border-t border-line pt-1.5" data-full-lyrics-suno-optional>
+        <a
+          href={SUNO_WEB_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="btn-sub justify-self-start px-2.5 py-1 text-[0.68rem]"
+          data-full-lyrics-suno-link
+        >
+          {SUNO_WEB_LABEL}
+        </a>
+        <p className="text-[0.66rem] leading-snug text-muted [word-break:keep-all]" data-full-lyrics-suno-note>
+          {SUNO_WEB_NOTE}
+        </p>
+      </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
         <button

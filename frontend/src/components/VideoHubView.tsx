@@ -18,12 +18,14 @@ import {
 } from "@/lib/video/video-limits";
 import {
   FULL_LYRICS_AI_BUTTON,
+  FULL_LYRICS_FILE_LABEL,
   FULL_LYRICS_FIX_NOTE,
   FULL_LYRICS_PASTE_LABEL,
   FULL_LYRICS_REQUIRED_NOTE,
   FULL_LYRICS_STEPS,
-  SUNO_LIBRARY_LABEL,
-  SUNO_LIBRARY_URL,
+  SUNO_WEB_LABEL,
+  SUNO_WEB_NOTE,
+  SUNO_WEB_URL,
 } from "@/lib/score/lyrics-flow-copy";
 
 const LIMIT_ROWS: { key: string; label: string; value: string; note: string }[] = [
@@ -69,7 +71,7 @@ const LIMIT_ROWS: { key: string; label: string; value: string; note: string }[] 
     key: "lyrics",
     label: "가사 · ① 전체 가사 가져오기 (필수) → ② 싱크 맞추기",
     value: "최대 120줄 · 한 줄 160자 · 전체 9,000자",
-    note: "🎤 전체 가사 가져오기는 필수 — 수노 라이브러리에서 원본 가사를 복사해 붙여넣어 주세요 · 2줄·20자 이상이면 AI 받아쓰기 없이 바로 확인됨 · AI 받아쓰기는 원본 가사가 없을 때만 보조 버튼(오타 주의 · 1~3분) · 한국어 + 영어 병행(선택) 2줄 자막 · .txt/.lrc/.srt 업로드(UTF-8/EUC-KR 자동) · 선행 표시(기본 0.5초) · 다음 줄 미리보기",
+    note: `🎤 ${FULL_LYRICS_REQUIRED_NOTE} → 2줄·20자 이상이면 AI 받아쓰기 없이 바로 확인됨 · 수노 웹 열기(선택 · 웹 로그인 사용자용, 전화번호 로그인 등은 수노 앱에서 복사) · AI 받아쓰기는 원본 가사가 없을 때만 보조 버튼(오타 주의 · 1~3분) · 한국어 + 영어 병행(선택) 2줄 자막 · .txt/.lrc/.srt 업로드(UTF-8/EUC-KR 자동) · 선행 표시(기본 0.5초) · 다음 줄 미리보기`,
   },
   {
     key: "song_upload",
@@ -132,7 +134,7 @@ export function VideoHubView() {
         </div>
       </section>
 
-      {/* ───────── 🎤 ① 전체 가사 가져오기 (필수) — 수노에서 원본 가사를 복사해 붙여넣기(또는 파일) ───────── */}
+      {/* ───────── 🎤 ① 전체 가사 가져오기 (필수) — 기본은 가사 붙여넣기·파일 업로드, 수노 웹은 선택 보조 ───────── */}
       <section
         aria-labelledby="video-full-lyrics-title"
         data-full-lyrics-required="hub"
@@ -158,15 +160,19 @@ export function VideoHubView() {
             <li key={s}>{s}</li>
           ))}
         </ol>
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <a href={SUNO_LIBRARY_URL} target="_blank" rel="noopener noreferrer" className="btn px-2.5 py-1 text-[0.74rem]" data-full-lyrics-suno-link>
-            {SUNO_LIBRARY_LABEL}
+        <div className="mt-2 flex flex-wrap items-center gap-1.5" data-full-lyrics-main-actions>
+          <span className="rounded-md border px-2 py-1 text-[0.7rem] font-semibold" style={{ borderColor: "var(--primary)" }}>{FULL_LYRICS_PASTE_LABEL}</span>
+          <span className="rounded-md border border-line bg-surface px-2 py-1 text-[0.7rem] font-semibold text-muted">{FULL_LYRICS_FILE_LABEL}</span>
+        </div>
+        <div className="mt-2 grid gap-0.5 border-t border-line pt-1.5" data-full-lyrics-suno-optional>
+          <a href={SUNO_WEB_URL} target="_blank" rel="noopener noreferrer" className="justify-self-start text-[0.7rem] font-semibold text-muted underline underline-offset-2" data-full-lyrics-suno-link>
+            {SUNO_WEB_LABEL}
           </a>
-          <span className="rounded-md border border-line bg-surface px-2 py-1 text-[0.7rem] font-semibold text-muted">{FULL_LYRICS_PASTE_LABEL}</span>
+          <p className="text-[0.68rem] leading-snug text-muted [word-break:keep-all]" data-full-lyrics-suno-note>{SUNO_WEB_NOTE}</p>
         </div>
         <ul className="mt-1.5 flex flex-col gap-1 pl-4 text-[0.74rem] leading-relaxed text-muted [word-break:keep-all]" style={{ listStyle: "disc" }}>
           <li>내 방에서 곡 카드의 「악보 만들기」 또는 「완곡 영상 만들기」를 열면 맨 위 ① 자리에 이 순서가 그대로 있습니다. 가사를 넣지 않으면 악보 만들기·영상 만들기 버튼이 잠깁니다.</li>
-          <li>수노 라이브러리에서 복사한 원본 가사를 붙여넣으면 수정 없이 그대로 확인됩니다. 다른 곡으로 바꾸면 그 곡은 다시 가사를 넣어야 합니다.</li>
+          <li>붙여넣거나 파일(.txt · .lrc · .srt)로 올린 가사는 수정 없이 그대로 확인됩니다(수노 앱 · 메모장 · 어디서 복사한 가사든 OK). 다른 곡으로 바꾸면 그 곡은 다시 가사를 넣어야 합니다.</li>
           <li>② 그 다음 — 붙여넣은 원본 가사는 그대로 두고 · 영상은 「🎯 이 가사로 싱크 맞추기 (노래에 맞춤)」 모드(기본 켜짐)로 「영상 만들기」를 누르면 서버가 타이밍만 노래에 맞추고(싱크 분석은 영상 만들기를 누른 뒤 서버에서 함) · 악보는 그 가사로 악보를 만듭니다.</li>
           <li>AI 받아쓰기는 원본 가사가 아예 없을 때만 쓰는 작은 보조 버튼입니다: {FULL_LYRICS_AI_BUTTON}. AI가 받아쓴 글자는 틀릴 수 있습니다(교정에 성공하면 교정본, 실패하면 받아쓰기 원본 그대로).</li>
         </ul>
