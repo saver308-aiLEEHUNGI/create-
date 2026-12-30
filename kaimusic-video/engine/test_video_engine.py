@@ -529,6 +529,19 @@ class EnergySyncTests(unittest.TestCase):
         finally:
             la.MODEL_DIR, ve.SMART_SYNC_MAX_SEC = old_dir, old_max
 
+    def test_plan_no_vocal_skips_asr(self):
+        # 연주곡 / 가사 없음(options.no_vocal)은 가사가 비어 있어도 AI 받아쓰기(transcribe_lines)를 부르지 않는다 (클로드 1차 필수 2)
+        import lyric_align as la
+        calls = []
+        orig = la.transcribe_lines
+        la.transcribe_lines = lambda *a, **k: calls.append(1) or []
+        try:
+            lines, src, auto = self._plan(sync_mode="even", lines=[], lyrics="", options={"no_vocal": True})
+            self.assertEqual((lines, src, auto), ([], "none", None))
+            self.assertEqual(calls, [])
+        finally:
+            la.transcribe_lines = orig
+
 
 if __name__ == "__main__":
     unittest.main()

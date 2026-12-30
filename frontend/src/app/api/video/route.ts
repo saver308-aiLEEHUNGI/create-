@@ -248,6 +248,8 @@ export async function POST(req: Request) {
   const o = (b.options ?? {}) as Record<string, unknown>;
   const bgOpt = typeof o.bg === "string" ? o.bg : "";
   const fontOpt = typeof o.font === "string" ? o.font : "";
+  // 연주곡 / 가사 없음으로 확인한 곡 — 가사가 비어 있어도 서버가 AI 받아쓰기(ASR)를 자동 실행하지 않는다(클로드 1차 필수 2)
+  const noVocalFlag = b.noVocal === true && sched.lines.length === 0;
   const options = {
     bg: path === "bg_video" ? "video" : bgOpt === "cover" ? "cover" : isVideoBackground(bgOpt) ? bgOpt : DEFAULT_BG,
     font: (FONTS as readonly string[]).includes(fontOpt) ? fontOpt : "pretendard",
@@ -256,6 +258,7 @@ export async function POST(req: Request) {
     // 선행 표시(초) · 다음 줄 미리보기 — 기본 0.5초·켜짐
     lead_sec: normalizeLeadSec(o.lead_sec),
     show_next_line: o.show_next_line !== false,
+    ...(noVocalFlag ? { no_vocal: true } : {}),
   };
   const title = (typeof b.title === "string" && b.title.trim() ? b.title.trim() : song.title).slice(0, 120);
   const artist = (song.artist || "").slice(0, 120);
@@ -315,6 +318,7 @@ export async function POST(req: Request) {
               watermark: options.watermark,
               lead_sec: options.lead_sec,
               show_next_line: options.show_next_line,
+              no_vocal: noVocalFlag,
               lines: sched.lines,
               sourceKey,
               coverKey,

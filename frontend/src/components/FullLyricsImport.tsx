@@ -125,9 +125,13 @@ export function FullLyricsImportBox({
         taRef.current?.focus();
         return;
       }
-      onLyricsChange(text.slice(0, maxLength));
-      const n = text.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
-      setClipMsg(`${FULL_LYRICS_CLIP_OK} (${n}줄). 내용이 맞는지 확인해 주세요.`);
+      const next = text.slice(0, maxLength);
+      // 이미 가사가 있으면 확인 없이 덮어쓰지 않는다
+      if (lyrics.trim() && lyrics !== next && !window.confirm("가사 칸에 이미 가사가 있습니다. 복사한 가사로 바꿀까요?")) return;
+      onLyricsChange(next);
+      const n = next.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
+      const cutNote = text.length > maxLength ? ` — 최대 ${maxLength}자를 넘어 뒷부분은 잘랐습니다` : "";
+      setClipMsg(`${FULL_LYRICS_CLIP_OK} (${n}줄${cutNote}). 내용이 맞는지 확인해 주세요.`);
       taRef.current?.focus();
     } catch {
       setClipMsg(FULL_LYRICS_CLIP_BLOCKED);
@@ -170,6 +174,11 @@ export function FullLyricsImportBox({
         );
       } else if (r.code === "no_vocal" || r.code === "no_lyrics") {
         setStatus("");
+        // AI 받아쓰는 사이에 사용자가 가사를 넣었으면 '보컬 없음'으로 바꾸지 않는다
+        if (lyricsLatest.current.trim() && lyricsLatest.current !== lyricsAtStart.current) {
+          setInfo("가져오는 동안 가사 칸이 바뀌어 보컬 없음으로 바꾸지 않았습니다.");
+          return;
+        }
         onNoVocal();
         setInfo("보컬이 없는 곡(연주곡)으로 확인됐습니다 — 가사를 넣지 않고도 다음 단계로 넘어갈 수 있습니다.");
       } else {
@@ -186,6 +195,7 @@ export function FullLyricsImportBox({
 
   const chooseNoVocal = () => {
     if (state === "no_vocal") {
+      setInfo("");
       onNoVocalCancel?.();
       return;
     }
@@ -286,16 +296,18 @@ export function FullLyricsImportBox({
         value={lyrics}
         onChange={(e) => {
           setClipMsg("");
+          setInfo("");
           onLyricsChange(e.target.value);
         }}
         rows={5}
         maxLength={maxLength}
         placeholder={placeholder}
+        aria-label="전체 가사"
         data-full-lyrics-paste-input
         {...taExtra}
       />
       {fileMsg ? (
-        <p className="text-[0.68rem] font-semibold text-good [word-break:keep-all]" data-full-lyrics-file-msg {...fileMsgExtra}>
+        <p role="status" className="text-[0.68rem] font-semibold text-good [word-break:keep-all]" data-full-lyrics-file-msg {...fileMsgExtra}>
           {fileMsg}
         </p>
       ) : null}

@@ -463,6 +463,10 @@ def plan_lyric_sync(job: dict, audio_path: str, dur: float, log=print):
     if lines and sync_mode in ("lrc", "manual"):
         return lines, sync_mode, None
 
+    # 0단 — 연주곡 / 가사 없음으로 명시한 곡: 가사가 비어 있어도 AI 받아쓰기(ASR)를 자동 실행하지 않는다
+    if not lines and not lyrics and (job.get("options") or {}).get("no_vocal"):
+        return [], "none", None
+
     # 1단 — 가사가 아예 없다: 보컬 분리 + SenseVoice 받아쓰기
     if not lines and not lyrics:
         if dur <= SMART_SYNC_MAX_SEC:

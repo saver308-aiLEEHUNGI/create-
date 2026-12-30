@@ -38,6 +38,13 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 
 const LRC_TAG = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
 
+/**
+ * 수노 가사 칸에 흔히 들어 있는 구간 태그 줄 — `[Verse 1]`, `[Chorus]`, `[Outro]` 등.
+ * 괄호만으로 된 줄은 자막·가사 판정에서 뺀다(가사 칸 글은 그대로 두고 자막과 판정에서만 제외).
+ * 실제 가사인 `(oh oh)` 같은 괄호 줄은 자동으로 빼지 않는다(둥근 괄호·소괄호는 대상 아님).
+ */
+export const isSectionTagLine = (line: string): boolean => /^\s*(?:\[[^\]]*\]\s*)+$/.test(String(line ?? ""));
+
 /** LRC 텍스트 → [{t, text}] (시간 오름차순). 타임스탬프 없는 줄·메타 태그는 무시한다. */
 export function parseLrc(input: string): Array<{ t: number; text: string }> {
   const out: Array<{ t: number; text: string }> = [];
@@ -56,7 +63,7 @@ export function parseLrc(input: string): Array<{ t: number; text: string }> {
     }
     if (!tags.length) continue;
     const text = line.replace(LRC_TAG, "").replace(/\s+/g, " ").trim();
-    if (!text) continue;
+    if (!text || isSectionTagLine(text)) continue;
     for (const t of tags) out.push({ t: round2(t), text });
   }
   out.sort((a, b) => a.t - b.t);
@@ -69,7 +76,7 @@ export function splitLyricLines(text: string): string[] {
     .replace(/\r\n?/g, "\n")
     .split("\n")
     .map((l) => l.replace(/\s+/g, " ").trim())
-    .filter((l) => l.length > 0);
+    .filter((l) => l.length > 0 && !isSectionTagLine(l));
 }
 
 /** 영어 병행 가사 → 한글 줄 번호에 맞춘 배열. 줄 수가 정확히 같으면 빈 줄도 자리로 인정한다(번역이 빈 줄이면 뒤가 한 줄씩 밀리던 문제). */
@@ -77,7 +84,8 @@ export function alignEnglishLines(textEn: string, count: number): string[] {
   const raw = String(textEn ?? "")
     .replace(/\r\n?/g, "\n")
     .split("\n")
-    .map((l) => l.replace(/\s+/g, " ").trim());
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => !isSectionTagLine(l));
   return raw.length === count ? raw : raw.filter((l) => l.length > 0);
 }
 

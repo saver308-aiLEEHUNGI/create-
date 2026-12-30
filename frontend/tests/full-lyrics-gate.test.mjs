@@ -10,7 +10,8 @@ import {
   parseProofreadOutput,
   proofreadAsrLines,
 } from "../src/lib/lyrics-proofread.ts";
-import { lyricsGateStatus, MANUAL_LYRICS_MIN_CHARS, MANUAL_LYRICS_MIN_LINES } from "../src/lib/score/lyrics-gate.ts";
+import { lyricsGateStatus, stripLyricTags, MANUAL_LYRICS_MIN_CHARS, MANUAL_LYRICS_MIN_LINES } from "../src/lib/score/lyrics-gate.ts";
+import { alignEnglishLines, isSectionTagLine, parseLrc, splitLyricLines } from "../src/lib/video/video-lyrics.ts";
 
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), "utf8");
 const scorePanel = read("../src/components/ScorePanel.tsx");
@@ -20,8 +21,10 @@ const gateBox = read("../src/components/FullLyricsImport.tsx");
 const lyricsCopy = read("../src/lib/score/lyrics-flow-copy.ts");
 const importLib = read("../src/lib/score/lyrics-import.ts");
 const apiRoute = read("../src/app/api/score/lyrics/route.ts");
+const apiRouteFile = read("../src/app/api/video/route.ts");
 const scoreServer = read("../src/lib/score/score-server.ts");
 const modalApp = read("../../kaimusic-score/engine/modal_app.py");
+const videoEngine = read("../../kaimusic-video/engine/video_engine.py");
 
 test("문구 — 「필수」 배지와 수노 복사→붙여넣기 안내가 상자와 세 화면(악보·완곡 영상·/video 허브)에 일관되게 들어 있다", () => {
   // 공용 문구(한 곳에 모은 순수 모듈) — 2026-12-30 사용자 지시: 전체 가사 가져오기 = 수노 라이브러리에서 원본 가사 복사 → 붙여넣기
@@ -63,7 +66,8 @@ test("새 흐름 — ① 수노 라이브러리 링크·복사한 가사 붙여�
   assert.match(gateBox, /navigator\.clipboard\.readText\(\)/);
   assert.match(gateBox, /FULL_LYRICS_CLIP_BLOCKED/);
   assert.match(gateBox, /taRef\.current\?\.focus\(\)/);
-  assert.match(gateBox, /onLyricsChange\(text\.slice\(0, maxLength\)\)/);
+  assert.match(gateBox, /onLyricsChange\(next\)/);
+  assert.match(gateBox, /if \(lyrics\.trim\(\) && lyrics !== next && !window\.confirm\("가사 칸에 이미 가사가 있습니다/);
   assert.match(gateBox, /data-full-lyrics-paste/);
   assert.match(gateBox, /data-full-lyrics-paste-msg/);
   // 가사 붙여넣기 칸(textarea)과 .txt/.lrc/.srt 파일 버튼이 상자 안에 있다
@@ -153,8 +157,9 @@ test("순서 게이트 — 가사가 채워지기 전에는 악보 만들기·�
   assert.match(scorePanel, /onNoVocal=\{\(\) => setLyricsImportState\("no_vocal"\)\}/);
   assert.match(videoPanel, /onNoVocal=\{\(\) => setLyricsImportState\("no_vocal"\)\}/);
   assert.match(gateBox, /r\.code === "no_vocal" \|\| r\.code === "no_lyrics"/);
-  // 가져온 뒤 가사를 직접 고치면 옛 타임코드는 버린다(고친 글이 악보에 반영되게)
-  assert.match(scorePanel, /setTimedLines\(\(prev\) => \(prev\.length && prev\.map\(\(l\) => l\.text\)\.join\(""\)\.replace\(\/\\s\+\/g, ""\) !== v\.replace\(\/\\s\+\/g, ""\) \? \[\] : prev\)\)/);
+  // 가져온 뒤 가사를 직접 고치면 옛 타임코드는 버린다(고친 글이 악보에 반영되게) — 타임코드 안내도 같이 지운다
+  assert.match(scorePanel, /const dropTimed = timedLines\.length > 0 && timedLines\.map\(\(l\) => l\.text\)\.join\(""\)\.replace\(\/\\s\+\/g, ""\) !== v\.replace\(\/\\s\+\/g, ""\);/);
+  assert.match(scorePanel, /if \(dropTimed\) \{\s*setTimedLines\(\[\]\);\s*setLyricsFileMsg\(""\);/);
   // 가져오는 동안 가사 칸이 바뀐 경우 덮어쓰지 않는다
   assert.ok(gateBox.includes("가져오는 동안 가사 칸이 바뀌어 덮어쓰지 않았습니다"));
   // 상자 상태 문구 구분(가져옴/직접/보컬없음/잠김)
@@ -165,6 +170,41 @@ test("순서 게이트 — 가사가 채워지기 전에는 악보 만들기·�
   // 곡마다 다른 trackId 로 상자를 그린다
   assert.match(scorePanel, /<FullLyricsImportBox\s+trackId=\{trackId\}/);
   assert.match(videoPanel, /<FullLyricsImportBox\s+trackId=\{trackId\}/);
+});
+
+test("2차 수정 — ① 수노 구간 태그 [Verse 1]·[Chorus] 는 자막과 가사 판정에서 빠진다(가사 칸 글은 그대로)", () => {
+  assert.equal(isSectionTagLine("[Verse 1]"), true);
+  assert.equal(isSectionTagLine("[Chorus]  "), true);
+  assert.equal(isSectionTagLine("[Verse 1] [Chorus]"), true);
+  assert.equal(isSectionTagLine("[Outro]"), true);
+  assert.equal(isSectionTagLine("[Verse 1] 어둠이 깊어"), false); // 태그가 붙은 실제 가사 줄은 살린다
+  assert.equal(isSectionTagLine("(oh oh)"), false); // 둥근 괄호는 빼지 않는다
+  assert.equal(isSectionTagLine("어둠이 깊어"), false);
+  // 일반 가사 · LRC 둘 다 태그 줄을 뺀다
+  assert.deepEqual(splitLyricLines("[Verse 1]\n어둠이 깊어 앞이 보이지 않아요\n[Chorus]\n찬바람 불어올 때 나를 붙드네\n[Outro]"), ["어둠이 깊어 앞이 보이지 않아요", "찬바람 불어올 때 나를 붙드네"]);
+  assert.deepEqual(parseLrc("[00:01.00][Verse 1]\n[00:02.00]어둠이 깊어 앞이 보이지 않아요\n[00:05.00][Chorus]\n[00:06.00]찬바람 불어올 때"), [{ t: 2, text: "어둠이 깊어 앞이 보이지 않아요" }, { t: 6, text: "찬바람 불어올 때" }]);
+  // 영어 병행 가사도 태그 줄을 세지 않는다
+  assert.deepEqual(alignEnglishLines("[Verse 1]\nThe night is deep\n[Chorus]\nWhen the cold wind blows", 2), ["The night is deep", "When the cold wind blows"]);
+  // 가사 판정 — 태그만 4줄은 안 되고, 태그 + 진짜 가사 2줄(20자 이상)은 확인됨
+  assert.equal(stripLyricTags("[00:01.00]어둠이 깊어"), "어둠이 깊어");
+  assert.equal(lyricsGateStatus("[Verse 1]\n[Chorus]\n[Outro]\n[Bridge]", "idle").done, false);
+  assert.equal(lyricsGateStatus("[Verse 1]\n어둠이 깊어 앞이 보이지 않아요\n[Chorus]\n찬바람 불어올 때 나를 붙드네", "idle").done, true);
+  assert.equal(lyricsGateStatus("[Verse 1]\n어둠이 깊어 앞이 보이지 않아요\n[Chorus]\n찬바람 불어올 때 나를 붙드네", "idle").lineCount, 2);
+});
+
+test("2차 수정 — ② 연주곡/가사 없음은 서버가 AI 받아쓰기를 자동 실행하지 않는다(화면→API→엔진에 no_vocal 전달)", () => {
+  assert.match(videoPanel, /noVocal: lyricsImportState === "no_vocal",/);
+  assert.match(videoPanel, /aria-pressed=\{syncMode === "even"\}/);
+  assert.match(videoPanel, /🎯 이 가사로 싱크 맞추기 \(노래에 맞춤\)\{syncMode === "even" \? " — 켜짐" : ""\}/);
+  assert.ok(videoPanel.includes("싱크 분석은 영상 만들기를 누른 뒤 서버에서 합니다"));
+  assert.match(apiRouteFile, /const noVocalFlag = b\.noVocal === true && sched\.lines\.length === 0;/);
+  assert.match(apiRouteFile, /\.\.\.\(noVocalFlag \? \{ no_vocal: true \} : \{\}\)/);
+  assert.match(apiRouteFile, /no_vocal: noVocalFlag,/);
+  assert.match(videoEngine, /if not lines and not lyrics and \(job\.get\("options"\) or \{\}\)\.get\("no_vocal"\):\s*return \[\], "none", None/);
+  // 파일 오류는 따로 담아 빨간 안내로 넘긴다
+  assert.match(videoPanel, /const \[lyricsFileErr, setLyricsFileErr\] = useState\(""\);/);
+  assert.match(videoPanel, /fileErr=\{lyricsFileErr\}/);
+  assert.match(gateBox, /aria-label="전체 가사"/);
 });
 
 test("동작 — POST 로 작업을 띄우고 2.5초마다 결과를 물어 전곡 가사를 받는다", () => {

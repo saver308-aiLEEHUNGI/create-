@@ -60,7 +60,7 @@ export const VIDEO_NOTICE = {
       VIDEO_COMPLETE_MONTHLY_EXEMPT ? " — ①②가 셉니다" : ""
     }. 오픈 베타에서도 하루 3곡(③ 포함)·동시 1곡까지만 만들 수 있습니다(관리자 제외).`,
     "실패하거나 30분이 넘으면 횟수는 돌려받습니다. 같은 곡을 같은 설정으로 다시 만들면 24시간 안에는 횟수 차감 없이 기존 결과를 다시 씁니다. 완성 영상은 30일 뒤 자동 삭제됩니다.",
-    "🎤 ① 전체 가사 가져오기는 필수입니다 — 「↗ 수노 라이브러리 열기 (가사 복사)」(https://suno.com/me)에서 업로드한 곡의 원본 가사를 복사해 가사 칸에 붙여넣으면(2줄 이상·공백 제외 20자 이상) AI 받아쓰기 없이 바로 확인되고 영상 만들기 버튼이 열립니다. ② 그 다음 「🎯 이 가사로 싱크 맞추기」를 누르면 붙여넣은 원본 가사는 그대로 두고 타이밍만 노래에 맞춥니다(보컬 분리 정렬 → 안 되면 에너지 구간에만 배치). .txt · .lrc · .srt 파일의 타임코드는 그대로 씁니다. 원본 가사가 없을 때만 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요(오타 주의 · 1~3분).",
+    "🎤 ① 전체 가사 가져오기는 필수입니다 — 「↗ 수노 라이브러리 열기 (가사 복사)」(https://suno.com/me)에서 업로드한 곡의 원본 가사를 복사해 가사 칸에 붙여넣으면(2줄 이상·공백 제외 20자 이상) AI 받아쓰기 없이 바로 확인되고 영상 만들기 버튼이 열립니다. ② 그 다음 「🎯 이 가사로 싱크 맞추기 (노래에 맞춤)」 모드(기본 켜짐)로 「영상 만들기」를 누르면 서버가 붙여넣은 원본 가사는 그대로 두고 타이밍만 노래에 맞춥니다(보컬 분리 정렬 → 안 되면 에너지 구간에만 배치). .txt · .lrc · .srt 파일의 타임코드는 그대로 씁니다. 원본 가사가 없을 때만 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요(오타 주의 · 1~3분).",
     "노래가 나오기 직전에 자막이 먼저 뜨게 ‘선행 표시’(기본 0.5초 먼저)와 현재 줄 아래에 다음 줄을 작고 은은하게 미리 보여 주는 ‘다음 줄 미리보기’(기본 켜짐)를 쓸 수 있습니다.",
     "유튜브 자동 업로드는 내 유튜브 채널에만, 기본 ‘비공개’로 올라갑니다. AI 생성 음악 고지(containsSyntheticMedia)를 함께 보냅니다.",
   ],
@@ -178,6 +178,7 @@ export default function VideoPanel({
   const [leadSec, setLeadSec] = useState<number>(DEFAULT_LEAD_SEC);
   const [showNext, setShowNext] = useState<boolean>(true);
   const [lyricsFileMsg, setLyricsFileMsg] = useState("");
+  const [lyricsFileErr, setLyricsFileErr] = useState("");
   const [font, setFont] = useState<string>("pretendard");
   const [lyrics, setLyrics] = useState("");
   const [lyricsImportState, setLyricsImportState] = useState<LyricsImportState>("idle");
@@ -353,8 +354,9 @@ export default function VideoPanel({
 
   async function loadLyricsFile(f: File) {
     setLyricsFileMsg("");
+    setLyricsFileErr("");
     if (f.size > 512 * 1024) {
-      setLyricsFileMsg("가사 파일이 너무 큽니다(512KB 이하).");
+      setLyricsFileErr("가사 파일이 너무 큽니다(512KB 이하).");
       return;
     }
     try {
@@ -362,7 +364,7 @@ export default function VideoPanel({
       const { text, encoding } = decodeLyricsBuffer(buf);
       const imp = importLyricsText(text);
       if (!imp.count) {
-        setLyricsFileMsg(`${f.name}: 가사 줄을 찾지 못했습니다. .txt · .lrc · .srt 파일인지 확인해 주세요.`);
+        setLyricsFileErr(`${f.name}: 가사 줄을 찾지 못했습니다. .txt · .lrc · .srt 파일인지 확인해 주세요.`);
         return;
       }
       setLyrics(imp.lyrics);
@@ -372,7 +374,7 @@ export default function VideoPanel({
       const encNote = encoding === "euc-kr" ? " · EUC-KR(CP949) 자동 인식" : "";
       setLyricsFileMsg(`📄 ${f.name} — ${imp.count}줄 (${fmtLabel}${encNote}) 불러왔습니다.`);
     } catch {
-      setLyricsFileMsg("가사 파일을 읽지 못했습니다. 다시 시도해 주세요.");
+      setLyricsFileErr("가사 파일을 읽지 못했습니다. 다시 시도해 주세요.");
     }
   }
 
@@ -413,6 +415,8 @@ export default function VideoPanel({
       path,
       lyrics,
       lyricsEn,
+      // 연주곡 / 가사 없음으로 확인한 곡은 서버가 AI 받아쓰기(ASR)를 자동 실행하지 않게 표시한다
+      noVocal: lyricsImportState === "no_vocal",
       times: syncMode === "manual" ? times.map((v) => (Number.isFinite(v) ? v : null)) : null,
       syncMode,
       options: { bg: path === "auto" ? bg : "video", font, lead_sec: leadSec, show_next_line: showNext },
@@ -793,10 +797,11 @@ export default function VideoPanel({
           fileDataAttr="data-video-lrc-file"
           fileMsgDataAttr="data-video-lyrics-file-msg"
           fileMsg={lyricsFileMsg}
+          fileErr={lyricsFileErr}
           placeholder={"수노 라이브러리에서 복사한 가사를 여기에 붙여넣으세요 (또는 .txt · .lrc · .srt 파일 불러오기)\n\n[00:12.30] LRC 형식으로 붙여넣어도 됩니다"}
           onLyricsChange={(v) => {
             setLyrics(v);
-            if (lyricsImportState === "no_vocal") setLyricsImportState("idle");
+            if (lyricsImportState !== "idle") setLyricsImportState("idle");
           }}
           onLyricsFile={(f) => void loadLyricsFile(f)}
           onNoVocal={() => setLyricsImportState("no_vocal")}
@@ -809,7 +814,7 @@ export default function VideoPanel({
         />
         <p className="text-[0.72rem] leading-snug text-muted [word-break:keep-all]" data-video-lyrics-help>
           💡 ① 수노 라이브러리에서 원본 가사를 복사해 위 가사 칸에 붙여넣으세요(또는 .txt · .lrc · .srt 파일 · UTF-8/EUC-KR 자동 인식). ② 가사가 확인되면 아래
-          「🎯 이 가사로 싱크 맞추기 (노래에 맞춤)」를 누르면 원본 가사는 그대로 두고 타이밍만 노래에 맞춥니다. 원본 가사가 없을 때만 상자 맨 아래의 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요.
+          「🎯 이 가사로 싱크 맞추기 (노래에 맞춤)」 모드(기본 켜짐)로 「영상 만들기」를 누르세요 — 싱크 분석은 영상 만들기를 누른 뒤 서버에서 하며, 원본 가사는 그대로 두고 타이밍만 노래에 맞춥니다. 원본 가사가 없을 때만 상자 맨 아래의 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요.
         </p>
         <label className="flex flex-col gap-1 text-[0.74rem] font-semibold">
           <span className="flex flex-wrap items-center justify-between gap-1.5">
@@ -842,6 +847,7 @@ export default function VideoPanel({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
+            aria-pressed={syncMode === "even"}
             className={`btn-sub px-2.5 py-1 text-[0.72rem] ${syncMode === "even" ? "border-primary" : ""}`}
             onClick={() => {
               setSyncMode("even");
@@ -850,7 +856,7 @@ export default function VideoPanel({
             disabled={koLines.length === 0 || !duration}
             data-video-even
           >
-            🎯 이 가사로 싱크 맞추기 (노래에 맞춤)
+            🎯 이 가사로 싱크 맞추기 (노래에 맞춤){syncMode === "even" ? " — 켜짐" : ""}
           </button>
           <button
             type="button"
@@ -863,7 +869,7 @@ export default function VideoPanel({
         </div>
         {syncMode === "even" ? (
           <p className="text-[0.7rem] leading-snug text-muted [word-break:keep-all]" data-video-even-note>
-            🎯 이 가사로 싱크 맞추기: 붙여넣은 원본 가사는 그대로 보존하고 타이밍(싱크)만 노래에 맞춥니다 — 서버가 보컬을 분리해 가사와 노래를 정렬하고, 정렬이 어려우면
+            🎯 이 가사로 싱크 맞추기: 싱크 분석은 영상 만들기를 누른 뒤 서버에서 합니다. 붙여넣은 원본 가사는 그대로 보존하고 타이밍(싱크)만 노래에 맞춥니다 — 서버가 보컬을 분리해 가사와 노래를 정렬하고, 정렬이 어려우면
             전주·간주를 건너뛰고 소리가 있는 구간에만 가사를 배치합니다. 정확히 맞추려면 .lrc·.srt 파일을 불러오거나 ‘줄별 시간 직접 입력’을 쓰세요.
           </p>
         ) : null}
