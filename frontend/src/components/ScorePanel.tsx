@@ -362,9 +362,13 @@ export default function ScorePanel({
           fileMsg={lyricsFileMsg}
           fileErr={lyricsFileErr}
           placeholder="수노 라이브러리에서 복사한 가사를 여기에 붙여넣으세요 (또는 .txt · .lrc · .srt 파일 불러오기)"
-          onLyricsChange={(v) => {
+          onLyricsChange={(v, replaced) => {
             setLyrics(v);
-            if (lyricsImportState !== "idle") setLyricsImportState("idle");
+            if (replaced || lyricsImportState === "no_vocal") setLyricsImportState("idle");
+            if (replaced) {
+              setLyricsFileMsg("");
+              setLyricsFileErr("");
+            }
             // 가져온 가사를 직접 고치면 옛 타임코드(가져온 시각)는 더 이상 맞지 않으므로 버린다
             const dropTimed = timedLines.length > 0 && timedLines.map((l) => l.text).join("").replace(/\s+/g, "") !== v.replace(/\s+/g, "");
             if (dropTimed) {

@@ -799,9 +799,13 @@ export default function VideoPanel({
           fileMsg={lyricsFileMsg}
           fileErr={lyricsFileErr}
           placeholder={"수노 라이브러리에서 복사한 가사를 여기에 붙여넣으세요 (또는 .txt · .lrc · .srt 파일 불러오기)\n\n[00:12.30] LRC 형식으로 붙여넣어도 됩니다"}
-          onLyricsChange={(v) => {
+          onLyricsChange={(v, replaced) => {
             setLyrics(v);
-            if (lyricsImportState !== "idle") setLyricsImportState("idle");
+            if (replaced || lyricsImportState === "no_vocal") setLyricsImportState("idle");
+            if (replaced) {
+              setLyricsFileMsg("");
+              setLyricsFileErr("");
+            }
           }}
           onLyricsFile={(f) => void loadLyricsFile(f)}
           onNoVocal={() => setLyricsImportState("no_vocal")}

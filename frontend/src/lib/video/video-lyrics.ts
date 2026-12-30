@@ -45,6 +45,12 @@ const LRC_TAG = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
  */
 export const isSectionTagLine = (line: string): boolean => /^\s*(?:\[[^\]]*\]\s*)+$/.test(String(line ?? ""));
 
+/** 줄 맨 앞에 붙은 구간 태그("[Chorus] 사랑해" 의 "[Chorus]")만 떼어 낸다. 가사 뒷부분은 그대로 둔다. */
+export const stripLeadingSectionTags = (line: string): string =>
+  String(line ?? "")
+    .replace(/^(?:\s*\[[^\]]*\])+\s*/, "")
+    .trim();
+
 /** LRC 텍스트 → [{t, text}] (시간 오름차순). 타임스탬프 없는 줄·메타 태그는 무시한다. */
 export function parseLrc(input: string): Array<{ t: number; text: string }> {
   const out: Array<{ t: number; text: string }> = [];
@@ -62,7 +68,7 @@ export function parseLrc(input: string): Array<{ t: number; text: string }> {
       if (Number.isFinite(t) && t >= 0) tags.push(t);
     }
     if (!tags.length) continue;
-    const text = line.replace(LRC_TAG, "").replace(/\s+/g, " ").trim();
+    const text = stripLeadingSectionTags(line.replace(LRC_TAG, "").replace(/\s+/g, " ").trim());
     if (!text || isSectionTagLine(text)) continue;
     for (const t of tags) out.push({ t: round2(t), text });
   }
@@ -75,7 +81,7 @@ export function splitLyricLines(text: string): string[] {
   return String(text ?? "")
     .replace(/\r\n?/g, "\n")
     .split("\n")
-    .map((l) => l.replace(/\s+/g, " ").trim())
+    .map((l) => stripLeadingSectionTags(l.replace(/\s+/g, " ").trim()))
     .filter((l) => l.length > 0 && !isSectionTagLine(l));
 }
 

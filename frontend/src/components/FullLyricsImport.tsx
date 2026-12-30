@@ -71,7 +71,8 @@ export function FullLyricsImportBox({
   /** 이 경로는 가사 없이도 진행된다(완성본 MP4 등록) */
   exempt?: boolean;
   /** 가사 칸 글을 바꾼다 (붙여넣기·클립보드·직접 입력 — AI 받아쓰기 아님) */
-  onLyricsChange: (text: string) => void;
+  /** 가사 칸 글을 바꾼다 (붙여넣기·클립보드·직접 입력 — AI 받아쓰기 아님). replaced=붙여넣기·전체 삭제처럼 글을 통째로 바꾼 경우 */
+  onLyricsChange: (text: string, replaced?: boolean) => void;
   /** .txt/.lrc/.srt 파일을 부모가 읽어 가사 칸에 반영한다(없으면 파일 버튼을 숨긴다) */
   onLyricsFile?: (file: File) => void | Promise<void>;
   /** 부모가 읽은 가사 파일 결과 안내 */
@@ -128,7 +129,7 @@ export function FullLyricsImportBox({
       const next = text.slice(0, maxLength);
       // 이미 가사가 있으면 확인 없이 덮어쓰지 않는다
       if (lyrics.trim() && lyrics !== next && !window.confirm("가사 칸에 이미 가사가 있습니다. 복사한 가사로 바꿀까요?")) return;
-      onLyricsChange(next);
+      onLyricsChange(next, true);
       const n = next.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
       const cutNote = text.length > maxLength ? ` — 최대 ${maxLength}자를 넘어 뒷부분은 잘랐습니다` : "";
       setClipMsg(`${FULL_LYRICS_CLIP_OK} (${n}줄${cutNote}). 내용이 맞는지 확인해 주세요.`);
@@ -202,7 +203,7 @@ export function FullLyricsImportBox({
     if (lyrics.trim() && !window.confirm("연주곡(가사 없음)으로 진행하면 가사 칸의 글은 쓰지 않습니다. 계속할까요?")) return;
     setErr("");
     setClipMsg("");
-    if (lyrics.trim()) onLyricsChange("");
+    if (lyrics.trim()) onLyricsChange("", true);
     onNoVocal();
     setInfo("보컬이 없는 곡(연주곡)으로 선택했습니다 — 가사 없이 다음 단계로 넘어갈 수 있습니다.");
   };
@@ -297,7 +298,7 @@ export function FullLyricsImportBox({
         onChange={(e) => {
           setClipMsg("");
           setInfo("");
-          onLyricsChange(e.target.value);
+          onLyricsChange(e.target.value, e.target.value.trim() === "");
         }}
         rows={5}
         maxLength={maxLength}
@@ -343,7 +344,7 @@ export function FullLyricsImportBox({
           {FULL_LYRICS_NO_VOCAL_LABEL}
         </button>
         {state === "no_vocal" && onNoVocalCancel ? (
-          <button type="button" className="btn-sub px-2 py-0.5 text-[0.66rem]" onClick={onNoVocalCancel} data-full-lyrics-no-vocal-cancel>
+          <button type="button" className="btn-sub px-2 py-0.5 text-[0.66rem]" onClick={chooseNoVocal} data-full-lyrics-no-vocal-cancel>
             가사로 진행하기
           </button>
         ) : null}

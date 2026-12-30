@@ -318,7 +318,8 @@ export async function POST(req: Request) {
               watermark: options.watermark,
               lead_sec: options.lead_sec,
               show_next_line: options.show_next_line,
-              no_vocal: noVocalFlag,
+              // 연주곡일 때만 넣는다 — 일반 영상의 기존 재사용 기준값(specHash)은 그대로 유지된다
+              ...(noVocalFlag ? { no_vocal: true } : {}),
               lines: sched.lines,
               sourceKey,
               coverKey,

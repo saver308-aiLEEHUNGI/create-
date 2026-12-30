@@ -66,12 +66,12 @@ test("새 흐름 — ① 수노 라이브러리 링크·복사한 가사 붙여�
   assert.match(gateBox, /navigator\.clipboard\.readText\(\)/);
   assert.match(gateBox, /FULL_LYRICS_CLIP_BLOCKED/);
   assert.match(gateBox, /taRef\.current\?\.focus\(\)/);
-  assert.match(gateBox, /onLyricsChange\(next\)/);
+  assert.match(gateBox, /onLyricsChange\(next, true\)/);
   assert.match(gateBox, /if \(lyrics\.trim\(\) && lyrics !== next && !window\.confirm\("가사 칸에 이미 가사가 있습니다/);
   assert.match(gateBox, /data-full-lyrics-paste/);
   assert.match(gateBox, /data-full-lyrics-paste-msg/);
   // 가사 붙여넣기 칸(textarea)과 .txt/.lrc/.srt 파일 버튼이 상자 안에 있다
-  assert.match(gateBox, /<textarea[\s\S]*?onChange=\{\(e\) => \{[\s\S]*?onLyricsChange\(e\.target\.value\)/);
+  assert.match(gateBox, /<textarea[\s\S]*?onChange=\{\(e\) => \{[\s\S]*?onLyricsChange\(e\.target\.value, e\.target\.value\.trim\(\) === ""\)/);
   assert.match(gateBox, /accept="\.txt,\.lrc,\.srt,text\/plain/);
   assert.match(gateBox, /FULL_LYRICS_FILE_LABEL/);
   assert.match(gateBox, /data-full-lyrics-paste-input/);
@@ -96,11 +96,11 @@ test("새 흐름 — ① 수노 라이브러리 링크·복사한 가사 붙여�
   // 두 부모 화면 모두 붙여넣기·파일 버튼을 상자에 연결한다
   assert.match(scorePanel, /textareaDataAttr="data-score-lyrics"/);
   assert.match(scorePanel, /fileDataAttr="data-score-lyrics-file"/);
-  assert.match(scorePanel, /onLyricsChange=\{\(v\) => \{[\s\S]*?setLyrics\(v\);/);
+  assert.match(scorePanel, /onLyricsChange=\{\(v, replaced\) => \{[\s\S]*?setLyrics\(v\);[\s\S]*?if \(replaced \|\| lyricsImportState === "no_vocal"\) setLyricsImportState\("idle"\);/);
   assert.match(scorePanel, /onLyricsFile=\{\(f\) => void onLyricsFileChange\(f\)\}/);
   assert.match(videoPanel, /textareaDataAttr="data-video-lyrics"/);
   assert.match(videoPanel, /fileDataAttr="data-video-lrc-file"/);
-  assert.match(videoPanel, /onLyricsChange=\{\(v\) => \{[\s\S]*?setLyrics\(v\);/);
+  assert.match(videoPanel, /onLyricsChange=\{\(v, replaced\) => \{[\s\S]*?setLyrics\(v\);[\s\S]*?if \(replaced \|\| lyricsImportState === "no_vocal"\) setLyricsImportState\("idle"\);/);
   assert.match(videoPanel, /onLyricsFile=\{\(f\) => void loadLyricsFile\(f\)\}/);
   // ② 그 다음 싱크 — 붙여넣은 원본 가사를 그대로 보존한 채 타이밍만 맞춘다
   assert.ok(videoPanel.includes("🎯 이 가사로 싱크 맞추기 (노래에 맞춤)"));
@@ -178,6 +178,9 @@ test("2차 수정 — ① 수노 구간 태그 [Verse 1]·[Chorus] 는 자막과
   assert.equal(isSectionTagLine("[Verse 1] [Chorus]"), true);
   assert.equal(isSectionTagLine("[Outro]"), true);
   assert.equal(isSectionTagLine("[Verse 1] 어둠이 깊어"), false); // 태그가 붙은 실제 가사 줄은 살린다
+  // 줄 맨 앞 구간 태그만 떼어 낸다 — "[Chorus] 사랑해" → "사랑해"
+  assert.deepEqual(splitLyricLines("[Chorus] 사랑해\n[Verse 1] 어둠이 깊어"), ["사랑해", "어둠이 깊어"]);
+  assert.deepEqual(parseLrc("[00:01.00][Chorus] 사랑해"), [{ t: 1, text: "사랑해" }]);
   assert.equal(isSectionTagLine("(oh oh)"), false); // 둥근 괄호는 빼지 않는다
   assert.equal(isSectionTagLine("어둠이 깊어"), false);
   // 일반 가사 · LRC 둘 다 태그 줄을 뺀다
@@ -199,7 +202,12 @@ test("2차 수정 — ② 연주곡/가사 없음은 서버가 AI 받아쓰기�
   assert.ok(videoPanel.includes("싱크 분석은 영상 만들기를 누른 뒤 서버에서 합니다"));
   assert.match(apiRouteFile, /const noVocalFlag = b\.noVocal === true && sched\.lines\.length === 0;/);
   assert.match(apiRouteFile, /\.\.\.\(noVocalFlag \? \{ no_vocal: true \} : \{\}\)/);
-  assert.match(apiRouteFile, /no_vocal: noVocalFlag,/);
+  assert.equal((apiRouteFile.match(/\.\.\.\(noVocalFlag \? \{ no_vocal: true \} : \{\}\)/g) || []).length, 2);
+  // 연주곡일 때만 해시에 넣어 일반 영상의 기존 24시간 재사용 기준값은 바뀌지 않는다
+  assert.ok(!apiRouteFile.includes("no_vocal: noVocalFlag,"));
+  // 보컬 없음 취소 버튼도 옛 안내를 지우는 chooseNoVocal 를 쓴다(두 버튼 모두)
+  assert.equal((gateBox.match(/onClick=\{chooseNoVocal\}/g) || []).length, 2);
+  assert.ok(!gateBox.includes("onClick={onNoVocalCancel}"));
   assert.match(videoEngine, /if not lines and not lyrics and \(job\.get\("options"\) or \{\}\)\.get\("no_vocal"\):\s*return \[\], "none", None/);
   // 파일 오류는 따로 담아 빨간 안내로 넘긴다
   assert.match(videoPanel, /const \[lyricsFileErr, setLyricsFileErr\] = useState\(""\);/);
