@@ -156,9 +156,10 @@ class Aligner:
         return re.sub(r"<\|.*?\|>", "", t).replace("▁", " ").strip()
 
 
-def _asr_timed_lines(al, G, frame_sec=0.06, gap_split=0.75):
+def _asr_timed_lines(al, G, frame_sec=0.06, gap_split=1.1, max_chars=36):
     """Aligner.song() 의 프레임별 글자 확률 G → 가사 줄 [{start,end,text}] (초).
-    토큰을 시간순으로 읽어 '▁' 로 새 단어를 구분하고, 소리가 끊긴 시간(gap_split 초 이상)마다 줄을 나눈다.
+    토큰을 시간순으로 읽어 '▁' 로 새 단어를 구분하고, 소리가 끊긴 시간(gap_split 초 이상)이나
+    한 줄이 너무 길어질 때(max_chars 글자 이상 + 새 단어) 줄을 나눈다.
     글자를 새로 만들지 않고 ASR 토큰을 그대로 읽기만 한다(교정은 뒤 단계에서 별도로)."""
     if G is None or len(G) == 0: return []
     a = G.argmax(1); toks = []; prev = -1
@@ -176,7 +177,7 @@ def _asr_timed_lines(al, G, frame_sec=0.06, gap_split=0.75):
     for tok, s, e in toks:
         word_start = tok.startswith("▁"); word = tok.replace("▁", "").strip()
         if not word: continue
-        if cur is not None and s - cur["end"] > gap_split:
+        if cur is not None and (s - cur["end"] > gap_split or (word_start and len(cur["text"]) >= max_chars)):
             lines.append(cur); cur = None
         if cur is None: cur = dict(start=s, end=e, text="")
         if word_start and cur["text"] and not cur["text"].endswith(" "): cur["text"] += " "
