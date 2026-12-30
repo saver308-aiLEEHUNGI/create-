@@ -80,7 +80,7 @@ export async function GET(req: Request) {
     const code = res?.error === "no_lyrics" || res?.error === "no_vocal" ? "no_vocal" : res?.error === "too_long" ? "too_long" : res?.error === "too_short" ? "too_short" : res?.error === "bad_audio" ? "bad_audio" : "server";
     return NextResponse.json({ ok: false, code, ...(res?.message ? { message: String(res.message) } : {}) });
   }
-  const inner = res.result ?? {};
+  const inner = res;
   const rawLines: FullLyricsLine[] = (Array.isArray(inner.lines) ? inner.lines : [])
     .map((l) => {
       const o = (l ?? {}) as Record<string, unknown>;

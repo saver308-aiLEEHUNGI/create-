@@ -121,15 +121,16 @@ def make_score(job: dict):
 def lyrics_import_job(job: dict):
     """가사 가져오기(전곡) — 음원 받기 → 보컬 분리 → SenseVoice 받아쓰기 → 줄·시각. 결과는 LYRICS_JOBS 에 쓴다."""
     from score_engine import lyrics_from_audio, ScoreError
-    out = {"ok": False, "job_id": job["job_id"], "pending": False}
+    # 결과 모양: { ok:True(조회 성공), pending:False, job_id, result:{ ok:True, text, lines, ... } | ok:False, error, message }
+    out = {"ok": True, "pending": False, "job_id": job["job_id"], "result": {"ok": False, "error": "server"}}
     try:
         with tempfile.TemporaryDirectory() as d:
             src = os.path.join(d, "song"); _download(job["audio_url"], src, MAX_BYTES)
-            t = time.time(); res = lyrics_from_audio(src, progress=print)
-            out.update(ok=True, result={**res, "seconds": round(time.time() - t)})
-    except ScoreError as e: out.update(error=e.code, message=str(e))
+            res = lyrics_from_audio(src, progress=print)
+            out["result"] = {"ok": True, **res}
+    except ScoreError as e: out["result"] = {"ok": False, "error": e.code, "message": str(e)}
     except Exception:
-        import traceback; traceback.print_exc(); out.update(error="server")
+        import traceback; traceback.print_exc(); out["result"] = {"ok": False, "error": "server"}
     try: LYRICS_JOBS.put(job["job_id"], out)
     except Exception:
         import traceback; traceback.print_exc()
@@ -151,7 +152,7 @@ async def lyrics_import(request: "Request"):
         try: _check_host(url)
         except Exception: return JSONResponse({"ok": False, "error": "bad_url"}, status_code=400)
         jid = uuid.uuid4().hex
-        await LYRICS_JOBS.put.aio(jid, {"ok": False, "pending": True, "job_id": jid})
+        await LYRICS_JOBS.put.aio(jid, {"ok": True, "pending": True, "job_id": jid})
         await lyrics_import_job.spawn.aio({"job_id": jid, "audio_url": url})
         return {"ok": True, "pending": True, "job_id": jid}
     if op == "result":

@@ -278,12 +278,7 @@ export interface LyricsImportPoll {
   pending?: boolean;
   job_id?: string;
   error?: string;
-  result?: {
-    ok?: boolean;
-    error?: string;
-    message?: string;
-    result?: { text?: string; lines?: Array<{ start?: number; end?: number; text?: string }>; method?: string; engine?: string; seconds?: number };
-  };
+  result?: { ok?: boolean; error?: string; message?: string; text?: string; lines?: Array<{ start?: number; end?: number; text?: string }>; method?: string; engine?: string; seconds?: number };
 }
 
 /** 가사 가져오기 진행/결과 조회 — 진행 중이면 { ok:true, pending:true } */
