@@ -379,3 +379,41 @@ test("normalizeScore — 4부·2부 목소리에서 넘치는 마디도 bar_over
   assert.equal(rd.voice, "A");
   assert.equal(rd.bar, 1);
 });
+
+test("normalizeScore — 쉼표는 흡수되어 음 길이를 늘릴 수 있다 (클로드 필수 1: 쉼표까지 세던 회귀 수정)", () => {
+  // 도4 레4 쉼8 (꽉 찬 마디) — 레를 4→8 로 늘리면 쉼표가 8→4 로 줄며 통과해야 한다
+  const sc = baseScore();
+  sc.bars[0].events = [note(72, 0, 4), note(74, 4, 8), { rest: true, dur: 8, pos: 8 }];
+  sc.satb = null;
+  const info = barOverflowInfo(sc.bars[0].events, 4);
+  assert.equal(info.overflow, false, "쉼표는 넘침으로 세지 않는다");
+  assert.equal(info.total, 12);
+  const r = normalizeScore(sc);
+  assert.equal(r.ok, true);
+  const evs = r.score.bars[0].events;
+  assert.deepEqual(evs.filter((e) => !e.rest).map((e) => [e.pos, e.dur]), [[0, 4], [4, 8]]);
+  assert.equal(evs.reduce((a, e) => a + e.dur, 0), 16); // 쉼표 4칸으로 다시 채워짐
+  assert.equal(evs.find((e) => e.rest)?.pos, 12);
+  // 음 사이의 쉼표도 흡수된다: 도4(pos0) 쉼4(pos4) 레4(pos8) → 도를 8로 → [도8, 레4(pos8), 쉼4]
+  const mid = baseScore();
+  mid.bars[0].events = [note(72, 0, 8), { rest: true, dur: 4, pos: 4 }, note(74, 8, 4), { rest: true, dur: 4, pos: 12 }];
+  mid.satb = null;
+  const rm = normalizeScore(mid);
+  assert.equal(rm.ok, true);
+  assert.deepEqual(rm.score.bars[0].events.filter((e) => !e.rest).map((e) => [e.pos, e.dur]), [[0, 8], [8, 4]]);
+  assert.equal(rm.score.bars[0].events.reduce((a, e) => a + e.dur, 0), 16);
+  // 음표끼리 넘치면(쉼표 없이 꽉 찬 마디) 여전히 거절
+  const full = baseScore();
+  full.bars[0].events = [note(72, 0, 8), note(74, 4, 4), note(76, 8, 4), note(77, 12, 4)];
+  full.satb = null;
+  assert.equal(normalizeScore(full).code, "bar_overflow");
+});
+
+test("parseAlter — \"Bb\"(B♭=-1)·\"-1b\"(-1) 표기도 정확히 읽는다", () => {
+  assert.equal(parseAlter("Bb"), -1);
+  assert.equal(parseAlter("F#"), 1);
+  assert.equal(parseAlter("-1b"), -1);
+  assert.equal(parseAlter("+1b"), 1);
+  assert.equal(parseAlter("bb"), -2);
+  assert.equal(parseAlter("B"), -1);
+});

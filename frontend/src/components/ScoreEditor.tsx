@@ -69,7 +69,7 @@ const SAVE_ERR: Record<string, string> = {
 /** 마디 넘침 경고 문구 — 음·가사가 조용히 지워지지 않도록 넘치는 편집은 적용하지 않는다 */
 function overflowMessage(barIndex: number, voice: string, total: number, limit: number): string {
   const v = VOICE_LABEL[voice] ? `(${VOICE_LABEL[voice]})` : "";
-  return `${barIndex + 1}번 마디${v}: 음 길이 합이 ${total}칸으로 한 마디(${limit}칸)를 넘어 바꿀 수 없습니다. 줄이지 않아 막았습니다 — 다른 음이나 쉼표의 길이를 먼저 줄여 주세요.`;
+  return `${barIndex + 1}번 마디${v}: 음표 길이 합이 ${total}칸으로 한 마디(${limit}칸)를 넘어 바꿀 수 없습니다. 줄이지 않아 막았습니다 — 다른 음의 길이를 먼저 줄여 주세요. (쉼표는 남은 자리에 자동으로 맞춰집니다)`;
 }
 
 /* ------------------------------------------------------------ 재생 합성·음정 고정(피치 유지) 시간 늘이기 */
@@ -469,6 +469,10 @@ export default function ScoreEditor({
         pianoBuf = satbBufs.S;
       }
 
+      // 느린 재생 보컬 버퍼(WSOLA)를 먼저 다 만들어 둔다 — 피아노를 출발시킨 뒤에 계산하면 그 시간만큼 보컬이 늦게 나온다(클로드 필수 2).
+      let vPlayBuf: AudioBuffer | null = null;
+      if (kind === "melody" && needVocal && vocalBuf) vPlayBuf = stretch ? getStretchedVocal(ctx, vocalBuf, rate as 0.5 | 0.75) : vocalBuf;
+
       const now = ctx.currentTime + 0.04;
       const sources: AudioBufferSourceNode[] = [];
       const gains: { piano?: GainNode; vocal?: GainNode; parts?: Record<Part, GainNode> } = {};
@@ -505,11 +509,10 @@ export default function ScoreEditor({
         ps.connect(pianoGain);
         ps.start(now, Math.min(bufTime(startBuf), Math.max(0, pianoBuf.duration - 0.01)));
         sources.push(ps);
-        if (needVocal && vocalBuf && vocalGain) {
+        if (needVocal && vocalBuf && vocalGain && vPlayBuf) {
           const vOff = verifyOffset + startBuf;
           if (vOff < vocalBuf.duration - 0.02) {
-            // 음정 고정이면 WSOLA 로 늘인 보컬 버퍼를 1.0배로 재생(음높이 유지). 길이 경계는 원래 버퍼(원곡 길이) 기준.
-            const vPlayBuf = stretch ? getStretchedVocal(ctx, vocalBuf, rate as 0.5 | 0.75) : vocalBuf;
+            // 음정 고정이면 WSOLA 로 늘인 보컬 버퍼(vPlayBuf)를 1.0배로 재생(음높이 유지). 길이 경계는 원래 버퍼(원곡 길이) 기준.
             const vs = ctx.createBufferSource();
             vs.buffer = vPlayBuf;
             vs.playbackRate.value = pbRate;
@@ -523,7 +526,9 @@ export default function ScoreEditor({
               }
             }
             vs.connect(vocalGain);
-            vs.start(now, Math.max(0, bufTime(vOff)));
+            // 시작점이 음수인 곡(검산 offset 보정)은 보컬 0초가 원래 시점보다 (-vOff/rate)초 늦게 시작해야 어긋나지 않는다.
+            if (vOff < 0) vs.start(now + -vOff / rate, 0);
+            else vs.start(now, Math.max(0, bufTime(vOff)));
             sources.push(vs);
           }
         }
@@ -1027,7 +1032,7 @@ export default function ScoreEditor({
             {pitchLock
               ? "0.5x·0.75x 느린 재생은 음정 고정으로 음 높이를 그대로 유지합니다(멜로디 피아노·원곡 보컬·L/R 검산·4부 연습 모두)."
               : rate < 1
-                ? `음정 고정이 꺼져 있어 ${rate}x에서는 음이 ${rate === 0.5 ? "한 옥타브" : "단3도"} 아래로 내려갑니다.`
+                ? `음정 고정이 꺼져 있어 ${rate}x에서는 음이 ${rate === 0.5 ? "한 옥타브" : "완전4도"} 아래로 내려갑니다.`
                 : "음정 고정이 꺼져 있습니다(1.0x에서는 차이가 없고, 0.5x·0.75x에서 음이 내려갑니다)."}
           </span>
         </p>
@@ -1332,7 +1337,7 @@ export default function ScoreEditor({
                   })}
                 </div>
                 <div className="mt-1 text-right text-[0.62rem] text-muted">
-                  이 마디 합 {bar.events.reduce((a, e) => a + e.dur, 0)}/{score.beats * 4}칸 · 길이를 바꾸면 빈칸은 쉼표로 채워지고, 한 마디를 넘기는 변경은 막혀 경고합니다
+                  이 마디 합 {bar.events.reduce((a, e) => a + e.dur, 0)}/{score.beats * 4}칸 · 길이를 바꾸면 빈칸은 쉼표로 채워지고, 한 마디를 넘기는 변경은 막혀 경고합니다 (쉼표는 남은 자리로 자동 조정)
                 </div>
               </div>
             );

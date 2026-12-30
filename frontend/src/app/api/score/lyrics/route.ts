@@ -46,9 +46,10 @@ export async function POST(req: Request) {
   if (!audioKey) return NextResponse.json({ code: "not_found" }, { status: 404 });
   try {
     const audioUrl = await signedGetUrl(audioKey, 3600);
-    const r = await startLyricsImport(audioUrl);
+    const r = await startLyricsImport(audioUrl, trackId, user);
     if (!r.ok || !r.job_id) {
       console.error("[api/score/lyrics] start", r.error);
+      if (r.error === "rate_limited") return NextResponse.json({ code: "rate_limited" }, { status: 429 });
       return NextResponse.json({ code: "server" }, { status: 502 });
     }
     return NextResponse.json({ ok: true, job_id: r.job_id });
@@ -68,11 +69,11 @@ export async function GET(req: Request) {
   const owned = await getOwnedAudioKey(user, track);
   if (!owned) return NextResponse.json({ code: "not_found" }, { status: 404 });
 
-  const r = await lyricsImportResult(job);
+  const r = await lyricsImportResult(job, track, user);
   if (!r.ok) {
     if (r.error === "not_found") return NextResponse.json({ ok: false, code: "not_found" });
     console.error("[api/score/lyrics] poll", r.error);
-    return NextResponse.json({ ok: false, code: "server" }, { status: 502 });
+    return NextResponse.json({ ok: false, code: r.error === "rate_limited" ? "rate_limited" : "server" }, { status: 502 });
   }
   if (r.pending) return NextResponse.json({ ok: true, pending: true, job_id: job });
   const res = r.result;

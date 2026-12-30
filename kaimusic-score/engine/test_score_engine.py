@@ -1035,6 +1035,15 @@ class LyricsImportTest(unittest.TestCase):
         self.assertAlmostEqual(lines[1]["start"], 30 * 0.06, places=2)
         self.assertEqual(se._asr_timed_lines(FakeAl(), np.zeros((0, 8), "f4")), [])
 
+    def test_asr_timed_lines_standalone_word_marker_token(self):
+        # 단독 '▁' 토큰이 나와도 다음 글자가 새 단어로 띄어쓰기된다(작은종을작은 -> 작은 종을 작은)
+        inv_map = {1: "▁작은", 2: "종", 3: "을", 4: "▁", 5: "작은"}
+        G = np.zeros((8, 6), "f4")
+        for t, k in enumerate([1, 1, 2, 3, 4, 4, 5, 5]): G[t, k] = 1.0
+        class FakeAl: inv = inv_map
+        lines = se._asr_timed_lines(FakeAl(), G)
+        self.assertEqual([l["text"] for l in lines], ["작은종을 작은"])
+
     def test_lyrics_from_audio_with_mocked_models(self):
         from unittest import mock
         class FakeAl:

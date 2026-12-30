@@ -249,7 +249,7 @@ function lyricsImportUrl(): string {
   return env("SCORE_ENGINE_URL").replace(/-submit(?=\.)/, "-lyrics-import");
 }
 
-async function signedJsonPost(url: string, payload: unknown, timeoutMs: number): Promise<Record<string, unknown> | null> {
+async function signedJsonPost(url: string, payload: unknown, timeoutMs: number): Promise<{ status: number; body: Record<string, unknown> | null }> {
   const body = JSON.stringify(payload);
   const ts = String(Math.floor(Date.now() / 1000));
   try {
@@ -259,18 +259,20 @@ async function signedJsonPost(url: string, payload: unknown, timeoutMs: number):
       headers: { "content-type": "application/json", "x-score-ts": ts, "x-score-sig": sign(ts, body) },
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!r.ok) return null;
-    return (await r.json().catch(() => null)) as Record<string, unknown> | null;
+    const j = (await r.json().catch(() => null)) as Record<string, unknown> | null;
+    return { status: r.status, body: j };
   } catch {
-    return null;
+    return { status: 0, body: null };
   }
 }
 
-/** 가사 가져오기 작업 접수 — 곡 음원의 서명된 GET 주소를 넘기면 Modal 이 보컬 분리 + 받아쓰기를 시작하고 job_id 를 준다 */
-export async function startLyricsImport(audioUrl: string): Promise<{ ok: boolean; job_id?: string; error?: string }> {
-  const d = await signedJsonPost(lyricsImportUrl(), { op: "submit", audio_url: audioUrl }, 28_000);
-  if (!d || d.ok !== true || typeof d.job_id !== "string") return { ok: false, error: typeof d?.error === "string" ? d.error : "network" };
-  return { ok: true, job_id: d.job_id };
+/** 가사 가져오기 작업 접수 — 곡 음원의 서명된 GET 주소를 넘기면 Modal 이 보컬 분리 + 받아쓰기를 시작하고 job_id 를 준다
+ *  (같은 회원·같은 곡은 진행 중 작업을 돌려받고, 끝난 결과는 재사용하며, Modal 쪽에서 회원별 횟수를 제한한다) */
+export async function startLyricsImport(audioUrl: string, trackId: string, userId: string): Promise<{ ok: boolean; job_id?: string; error?: string }> {
+  const r = await signedJsonPost(lyricsImportUrl(), { op: "submit", audio_url: audioUrl, track: trackId, user: userId }, 28_000);
+  if (r.body && typeof r.body.job_id === "string") return { ok: true, job_id: r.body.job_id };
+  const err = typeof r.body?.error === "string" ? r.body.error : r.status === 429 ? "rate_limited" : "network";
+  return { ok: false, error: err };
 }
 
 export interface LyricsImportPoll {
@@ -282,10 +284,10 @@ export interface LyricsImportPoll {
 }
 
 /** 가사 가져오기 진행/결과 조회 — 진행 중이면 { ok:true, pending:true } */
-export async function lyricsImportResult(jobId: string): Promise<LyricsImportPoll> {
-  const d = await signedJsonPost(lyricsImportUrl(), { op: "result", job_id: jobId }, 20_000);
-  if (!d) return { ok: false, error: "network" };
-  return d as unknown as LyricsImportPoll;
+export async function lyricsImportResult(jobId: string, trackId: string, userId: string): Promise<LyricsImportPoll> {
+  const r = await signedJsonPost(lyricsImportUrl(), { op: "result", job_id: jobId, track: trackId, user: userId }, 20_000);
+  if (!r.body) return { ok: false, error: r.status === 429 ? "rate_limited" : "network" };
+  return r.body as unknown as LyricsImportPoll;
 }
 
 /**

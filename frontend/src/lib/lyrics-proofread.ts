@@ -25,6 +25,39 @@ export type ProofProvider = "claude" | "openai";
 
 export type ProofLlm = (system: string, user: string, provider: ProofProvider) => Promise<string | null>;
 
+/** 한글을 자모(초·중·종성)로 풀어 쓴 문자열 — 비슷한 발음인지 비교하기 위함 */
+export function jamoOf(text: string): string {
+  let out = "";
+  for (const ch of String(text ?? "")) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code >= 0xac00 && code <= 0xd7a3) {
+      const s = code - 0xac00;
+      const l = Math.floor(s / 588);
+      const v = Math.floor((s % 588) / 28);
+      const t = s % 28;
+      out += String.fromCharCode(0x1100 + l) + String.fromCharCode(0x1161 + v) + (t ? String.fromCharCode(0x11a7 + t) : "");
+    } else if (!/\s/.test(ch)) out += ch.toLowerCase();
+  }
+  return out;
+}
+
+/** 자모 편집거리 유사도(0~1) — 받아쓰기 오타 교정은 발음이 비슷해야, 지어낸 문장과 구분한다 */
+export function jamoSimilarity(a: string, b: string): number {
+  const x = jamoOf(a);
+  const y = jamoOf(b);
+  if (!x.length && !y.length) return 1;
+  if (!x.length || !y.length) return 0;
+  let prev = Array.from({ length: y.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= x.length; i += 1) {
+    const cur = [i];
+    for (let j = 1; j <= y.length; j += 1) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return 1 - prev[y.length] / Math.max(x.length, y.length);
+}
+
 /** 교정된 줄 하나가 원문 줄을 바탕으로 한 것인지 검사한다(지어내기·줄 바꿈·내용 삭제 방지). */
 export function isAcceptableProofreadLine(oldLine: string, newLine: string): boolean {
   const o = String(oldLine ?? "").replace(/\s+/g, " ").trim();
@@ -38,6 +71,8 @@ export function isAcceptableProofreadLine(oldLine: string, newLine: string): boo
   // 받아쓰기 교정은 일부 글자·단어를 고치는 것 — 글자 수가 크게 달라지면 다른 내용으로 바꾼 것으로 보고 거절한다
   if (nn.length < Math.max(1, Math.floor(on.length * 0.55) - 1)) return false;
   if (nn.length > Math.ceil(on.length * 1.5) + 3) return false;
+  // 발음이 비슷한 자리만 고칠 수 있다: 자모 유사도가 너무 낮으면 (예: '어둠이 앞을 가리고' → '치킨이 정말 맛있다') 지어낸 것으로 본다
+  if (jamoSimilarity(o, n) < 0.4) return false;
   // 숫자·영문 토큰은 지워지지 않아야 한다
   for (const tok of o.match(/[0-9A-Za-z]+/g) ?? []) {
     if (!n.toLowerCase().includes(tok.toLowerCase())) return false;
@@ -49,7 +84,8 @@ export function isAcceptableProofreadLine(oldLine: string, newLine: string): boo
   return true;
 }
 
-/** LLM 응답(JSON {"lines":[...]})을 읽어 입력 줄 수·검증을 통과하면 교정 줄 배열을 돌려준다. 실패면 null */
+/** LLM 응답(JSON {"lines":[...]})을 읽어 교정 줄 배열을 돌려준다.
+ *  줄 수가 다르거나 전부 검증 탈락이면 null. 한두 줄만 검증에 걸리면 그 줄만 원문으로 두고 나머지는 교정본을 쓴다. */
 export function parseProofreadOutput(raw: string, expected: string[]): string[] | null {
   let t = String(raw ?? "").trim();
   t = t.replace(/^```[a-zA-Z]*\s*/, "").replace(/\s*```$/, "").trim();
@@ -64,37 +100,53 @@ export function parseProofreadOutput(raw: string, expected: string[]): string[] 
   const lines = Array.isArray(obj) ? obj : obj && typeof obj === "object" ? (obj as { lines?: unknown }).lines : null;
   if (!Array.isArray(lines) || lines.length !== expected.length) return null;
   const out: string[] = [];
+  let accepted = 0;
   for (let i = 0; i < expected.length; i += 1) {
-    const l = typeof lines[i] === "string" ? (lines[i] as string) : "";
-    if (!isAcceptableProofreadLine(expected[i], l)) return null;
-    out.push(l.replace(/\s+/g, " ").trim());
+    const l = typeof lines[i] === "string" ? (lines[i] as string).replace(/\s+/g, " ").trim() : "";
+    if (l && isAcceptableProofreadLine(expected[i], l)) {
+      out.push(l);
+      accepted += 1;
+    } else {
+      out.push(expected[i]);
+    }
   }
-  return out;
+  return accepted > 0 ? out : null;
 }
 
-/** 기본 LLM 호출기 — 프론트 서버 환경변수의 Anthropic/OpenAI 키(/api/lyrics 와 같은 키)를 쓴다. */
+/** 기본 LLM 호출기 — 프론트 서버 환경변수의 Anthropic/OpenAI 키(/api/lyrics 와 같은 키)를 쓴다.
+ *  조회 20초와 합쳐 60초 안에 끝나도록 Claude 18초·OpenAI 14초로 제한한다. 실패 사유는 로그로 남긴다(비밀값 제외). */
 export const defaultProofLlm: ProofLlm = async (system, user, provider) => {
   try {
     if (provider === "claude") {
       const key = (process.env.ANTHROPIC_API_KEY ?? "").trim();
-      if (!key) return null;
+      if (!key) {
+        console.warn("[lyrics-proofread] claude skip: no ANTHROPIC_API_KEY");
+        return null;
+      }
       const res = await fetch(ANTHROPIC_URL, {
         method: "POST",
         headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": ANTHROPIC_VERSION },
-        signal: AbortSignal.timeout(25_000),
+        signal: AbortSignal.timeout(18_000),
         body: JSON.stringify({ model: MODEL_CLAUDE, max_tokens: 3000, temperature: 0.2, system, messages: [{ role: "user", content: user }] }),
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        console.warn("[lyrics-proofread] claude http", res.status);
+        return null;
+      }
       const j = (await res.json()) as { content?: { type?: string; text?: string }[] };
       const text = (j.content ?? []).filter((b) => b?.type === "text").map((b) => b.text ?? "").join("").trim();
+      if (!text) console.warn("[lyrics-proofread] claude empty");
       return text || null;
     }
     const oaiKey = (process.env.OPENAI_API_KEY ?? "").trim();
-    if (!oaiKey) return null;
+    if (!oaiKey) {
+      console.warn("[lyrics-proofread] openai skip: no OPENAI_API_KEY");
+      return null;
+    }
     const res = await fetch(OPENAI_URL, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${oaiKey}` },
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(14_000),
       body: JSON.stringify({
         model: MODEL_OPENAI,
         temperature: 0.2,
@@ -106,10 +158,16 @@ export const defaultProofLlm: ProofLlm = async (system, user, provider) => {
         ],
       }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.warn("[lyrics-proofread] openai http", res.status);
+      return null;
+    }
     const j = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-    return (j.choices?.[0]?.message?.content ?? "").trim() || null;
-  } catch {
+    const text = (j.choices?.[0]?.message?.content ?? "").trim();
+    if (!text) console.warn("[lyrics-proofread] openai empty");
+    return text || null;
+  } catch (e) {
+    console.warn("[lyrics-proofread] " + provider + " error:", (e as Error)?.name || "error");
     return null;
   }
 };
@@ -128,6 +186,7 @@ export async function proofreadAsrLines(lines: string[], callLlm: ProofLlm = def
   const input = lines.map((l) => String(l ?? "").replace(/\s+/g, " ").trim()).filter((l) => l.length > 0);
   if (!input.length) return { ok: false, lines: [], provider: null, label: "빈 가사", changed: false, error: "empty" };
   const user = JSON.stringify({ lines: input });
+  const reasons: string[] = [];
   for (const provider of ["claude", "openai"] as const) {
     let raw: string | null = null;
     try {
@@ -135,7 +194,10 @@ export async function proofreadAsrLines(lines: string[], callLlm: ProofLlm = def
     } catch {
       raw = null;
     }
-    if (!raw) continue;
+    if (!raw) {
+      reasons.push(provider + ":no_response");
+      continue;
+    }
     const parsed = parseProofreadOutput(raw, input);
     if (parsed) {
       const changed = parsed.some((l, i) => l !== input[i]);
@@ -147,6 +209,8 @@ export async function proofreadAsrLines(lines: string[], callLlm: ProofLlm = def
         changed,
       };
     }
+    reasons.push(provider + ":validation_failed");
   }
+  console.warn("[lyrics-proofread] no provider accepted:", reasons.join(", "));
   return { ok: false, lines: input, provider: null, label: "자동 교정 미적용 — 원본 받아쓰기 그대로", changed: false, error: "llm_failed" };
 }

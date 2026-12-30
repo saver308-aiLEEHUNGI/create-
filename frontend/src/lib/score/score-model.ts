@@ -171,15 +171,18 @@ export function parseAlter(v: unknown): Alter {
   const s = v.trim().replace(/♭/g, "b").replace(/♯/g, "#").replace(/𝄪/g, "##").replace(/𝄫/g, "bb");
   if (!s) return 0;
   if (/^[+-]?\d+$/.test(s)) return clamp(parseInt(s, 10));
-  // "b1"·"-1b"·"#1" 같은 형태도 받는다
-  const numFirst = /^(?:(-?)(b+)|(\+?)(#+))(?:1)?$/.exec(s);
-  if (numFirst) {
-    const sign = numFirst[1] === "-" || numFirst[2] ? -1 : 1;
-    const marks = numFirst[2] ? numFirst[2].length : numFirst[4].length;
-    return clamp(sign * marks);
-  }
-  if (/^b+$/i.test(s)) return clamp(-s.length);
+  if (/^[+-]?\d+\s*[b#]$/.test(s)) return clamp(parseInt(s.replace(/[b#\s]/g, ""), 10)); // "-1b" 같은 형태
+  if (/^b+$/.test(s)) return clamp(-s.length); // 소문자 "b"·"bb" = 내림·겹내림
+  if (s === "B") return -1; // 예전 데이터의 'B' 단독 표기도 내림표
   if (/^#+$/.test(s)) return clamp(s.length);
+  if (/^[+-]?(b+|#+)\d*$/.test(s)) { // "b1"·"-bb"·"##1" 처럼 기호가 먼저 오는 형태
+    const neg = s.startsWith("-");
+    const marks = (s.match(/[b#]/g) ?? []).length;
+    const marksNeg = (s.match(/b/g) ?? []).length > 0;
+    return clamp((neg || marksNeg ? -1 : 1) * marks);
+  }
+  const noteAcc = /^[A-Ga-g](b+|#+)$/.exec(s); // "Bb"(B♭=-1)·"F#" 같은 음이름+임시표 표기
+  if (noteAcc) return clamp(s[1] === "b" ? -noteAcc[1].length : noteAcc[1].length);
   if (/^(flat|f)$/i.test(s)) return -1;
   if (/^(sharp|s)$/i.test(s)) return 1;
   if (/^x$/i.test(s)) return 2; // 겹올림표(char x)
@@ -219,6 +222,8 @@ function cleanLyric(v: unknown): string | null {
  * 넘치는 편집은 저장·적용을 막기 위한 것으로, normalizeScore 는 이 경우 bar_overflow 로 거절한다(음·가사를 조용히 버리지 않는다).
  */
 export function barOverflowInfo(events: unknown, beats: number): { overflow: boolean; total: number; limit: number; index?: number } {
+  // 쉼표(rest)는 normalizeBar 가 남은 자리에 자동으로 다시 채우므로 세지 않는다 — 음표끼리 한 마디를 넘칠 때만 막는다.
+  // (음표의 pos 는 그대로 살려서 앞 음을 늘리면 뒤의 쉼표가 줄어드는 '흡수'가 된다)
   const B = beats * 4;
   const list = Array.isArray(events) ? events : [];
   let pos = 0;
@@ -229,19 +234,16 @@ export function barOverflowInfo(events: unknown, beats: number): { overflow: boo
     const item = list[i];
     if (!item || typeof item !== "object") continue;
     const e = item as Record<string, unknown>;
+    if (e.rest === true) continue;
     const dur = isDur(e.dur) ? (e.dur as number) : NaN;
     if (!Number.isFinite(dur)) continue;
     const p = typeof e.pos === "number" && Number.isInteger(e.pos) && e.pos > pos && e.pos < B ? e.pos : pos;
-    if (p > pos) {
-      total += p - pos;
-      pos = p;
-    }
-    if (pos >= B || pos + dur > B) {
+    if (pos >= B || p + dur > B) {
       overflow = true;
       if (index === undefined) index = i;
     }
-    pos += dur;
-    total += dur;
+    pos = p + dur;
+    total = Math.max(total, pos);
   }
   return { overflow, total, limit: B, ...(index !== undefined ? { index } : {}) };
 }
@@ -254,7 +256,10 @@ export function normalizeBar(input: unknown, beats: number): ScoreBar {
     events?: unknown;
     chords?: unknown;
   };
-  const list = Array.isArray(raw.events) ? raw.events.slice(0, MAX_EVENTS_PER_BAR * 2) : [];
+  // 쉼표(rest)는 장식일 뿐이다: 버리고, 음표 사이/뒤의 빈 자리는 아래에서 쉼표로 다시 채운다.
+  // (엔진·저장 악보의 음표는 모두 pos 가 있어 앞 음을 늘리면 뒤 쉼표가 흡수되고 음표는 제자리를 지킨다)
+  const rawList = Array.isArray(raw.events) ? raw.events : [];
+  const list = rawList.filter((x) => !(x && typeof x === "object" && (x as { rest?: unknown }).rest === true)).slice(0, MAX_EVENTS_PER_BAR * 2);
   const events: ScoreEvent[] = [];
   let pos = 0;
   const pushRest = (d: number) => {

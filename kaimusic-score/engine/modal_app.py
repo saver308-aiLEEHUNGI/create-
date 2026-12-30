@@ -29,8 +29,21 @@ image = (
     .add_local_file(HERE / "score_engine.py", "/root/score_engine.py")
 )
 app = modal.App("kaimusic-score", image=image)
-# 가사 가져오기 작업 상태 저장소(job_id → {pending|ok, result}). kaimusic-score 앱 전용.
+# 가사 가져오기 작업 상태 저장소(job_id → {pending|ok, result, track, owner}). kaimusic-score 앱 전용.
 LYRICS_JOBS = modal.Dict.from_name("kaimusic-score-lyrics-jobs", create_if_missing=True)
+# 가사 가져오기 횟수 제한·재사용(회원별): h:{user}:{시각} · d:{user}:{날짜} · g:{날짜} · active:{user}:{track} · done:{user}:{track}
+LYRICS_RATE = modal.Dict.from_name("kaimusic-score-lyrics-rate", create_if_missing=True)
+# render(저장) 단계별 소요 시간 진단 기록
+RENDER_DIAG = modal.Dict.from_name("kaimusic-score-render-diag", create_if_missing=True)
+LYRICS_PER_HOUR = 4        # 회원당 시간당 (66:58 등가 — 한 건 ~2분 작업이므로 연타 방지)
+LYRICS_PER_DAY = 12        # 회원당 하루(한국 시간)
+LYRICS_GLOBAL_DAY = 150    # 서비스 전체 하루 상한(비용 보호)
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+
+
+def _kst_stamp():
+    t = time.gmtime(time.time() + 9 * 3600)
+    return time.strftime("%Y%m%d", t), time.strftime("%Y%m%d%H", t)
 try:
     from fastapi import Request                  # 서버 안에서만 필요. PC에는 없어도 배포된다
 except ImportError:
@@ -134,6 +147,14 @@ def lyrics_import_job(job: dict):
     try: LYRICS_JOBS.put(job["job_id"], out)
     except Exception:
         import traceback; traceback.print_exc()
+    # 같은 곡 재요청 재사용·연타 방지용 표시 갱신
+    tkey = job.get("tkey") or ""
+    if tkey:
+        try:
+            if (out.get("result") or {}).get("ok"): LYRICS_RATE.put("done:" + tkey, job["job_id"])
+            LYRICS_RATE.put("active:" + tkey, "")
+        except Exception:
+            import traceback; traceback.print_exc()
 
 
 @app.function(secrets=[secret], max_containers=2)
@@ -148,18 +169,42 @@ async def lyrics_import(request: "Request"):
     except Exception: return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
     op = str(d.get("op") or "")
     if op == "submit":
-        url = str(d.get("audio_url") or "")
+        url = str(d.get("audio_url") or ""); track = str(d.get("track") or ""); user = str(d.get("user") or "")
         try: _check_host(url)
         except Exception: return JSONResponse({"ok": False, "error": "bad_url"}, status_code=400)
+        if not (UUID_RE.match(track) and UUID_RE.match(user)):
+            return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
+        tkey = f"{user}:{track}"
+        # ① 끝난 결과가 있으면 그 job_id 재사용(횟수 차감 없음)
+        done_job = await LYRICS_RATE.get.aio("done:" + tkey)
+        if done_job:
+            st = await LYRICS_JOBS.get.aio(done_job)
+            if st and (st.get("result") or {}).get("ok"): return {"ok": True, "pending": True, "job_id": done_job}
+        # ② 진행 중인 같은 곡 작업이 있으면 그 job_id 를 돌려준다(연타로 작업이 쌓이지 않게)
+        active = await LYRICS_RATE.get.aio("active:" + tkey)
+        if active:
+            st = await LYRICS_JOBS.get.aio(active)
+            if st and st.get("pending"): return {"ok": True, "pending": True, "job_id": active}
+        # ③ 회원별 횟수 제한(시간 4 · 하루 12 · 전체 하루 150)
+        day, hour = _kst_stamp()
+        hk, dk, gk = f"h:{user}:{hour}", f"d:{user}:{day}", f"g:{day}"
+        h = int(await LYRICS_RATE.get.aio(hk) or 0); dd = int(await LYRICS_RATE.get.aio(dk) or 0); gg = int(await LYRICS_RATE.get.aio(gk) or 0)
+        if h >= LYRICS_PER_HOUR or dd >= LYRICS_PER_DAY or gg >= LYRICS_GLOBAL_DAY:
+            return JSONResponse({"ok": False, "error": "rate_limited"}, status_code=429)
+        await LYRICS_RATE.put.aio(hk, h + 1); await LYRICS_RATE.put.aio(dk, dd + 1); await LYRICS_RATE.put.aio(gk, gg + 1)
         jid = uuid.uuid4().hex
-        await LYRICS_JOBS.put.aio(jid, {"ok": True, "pending": True, "job_id": jid})
-        await lyrics_import_job.spawn.aio({"job_id": jid, "audio_url": url})
+        await LYRICS_JOBS.put.aio(jid, {"ok": True, "pending": True, "job_id": jid, "track": track, "owner": user})
+        await LYRICS_RATE.put.aio("active:" + tkey, jid)
+        await lyrics_import_job.spawn.aio({"job_id": jid, "audio_url": url, "tkey": tkey})
         return {"ok": True, "pending": True, "job_id": jid}
     if op == "result":
-        jid = str(d.get("job_id") or "")
+        jid = str(d.get("job_id") or ""); track = str(d.get("track") or ""); user = str(d.get("user") or "")
         if not re.match(r"^[0-9a-f]{32}$", jid): return JSONResponse({"ok": False, "error": "bad_job"}, status_code=400)
         st = await LYRICS_JOBS.get.aio(jid)
         if not st: return JSONResponse({"ok": False, "error": "not_found"}, status_code=200)
+        # 그 회원·그 곡의 작업인지 확인(남의 job_id 로 결과를 물을 수 없게)
+        if st.get("track") != track or st.get("owner") != user:
+            return JSONResponse({"ok": False, "error": "not_found"}, status_code=200)
         return st
     return JSONResponse({"ok": False, "error": "bad_op"}, status_code=400)
 
@@ -175,7 +220,7 @@ async def submit(request: "Request"):
     return {"ok": True}
 
 
-@app.function(cpu=2, memory=4096, timeout=60, max_containers=2, secrets=[secret])
+@app.function(cpu=2, memory=4096, timeout=120, min_containers=1, max_containers=2, secrets=[secret])
 @modal.fastapi_endpoint(method="POST")
 async def render(request: "Request"):
     """편집한 score_json 을 MusicXML·PDF·요약 PDF·MIDI 로 다시 그리고(보컬 스템이 있으면 L/R 검산 MP3 도) upload_urls 로 올린다(동기)."""
@@ -189,18 +234,29 @@ async def render(request: "Request"):
         t = time.time()
         with tempfile.TemporaryDirectory() as td:
             from score_engine import render_score_json, make_verify_from_file
-            files = render_score_json(sj, os.path.join(td, "out"), str(d.get("title") or ""))
+            tdict = {}
+            files = render_score_json(sj, os.path.join(td, "out"), str(d.get("title") or ""), timing=tdict)
+            t1 = time.time(); tdict["score_json_total"] = round(t1 - t, 1); tdict["files"] = len(files)
             if d.get("vocal_url") and d.get("timing"):
                 try:
                     vp = _download(d["vocal_url"], os.path.join(td, "vocal.mp3"), MAX_BYTES)
                     files["verify_mp3"] = make_verify_from_file(vp, sj, d["timing"], os.path.join(td, "out", "verify.mp3"))
                 except Exception:
                     import traceback; traceback.print_exc()
-            for k, p in files.items():
+            t2 = time.time(); tdict["verify"] = round(t2 - t1, 1)
+            # 파일 22개를 하나씩 올리면 17초나 걸려 저장이 시간 초과된다 — 병렬로 올린다
+            def _put(item):
+                k, p = item
                 u = upload_urls.get(k)
-                if not u: continue
+                if not u: return
                 _check_host(u)
                 _http.open(urllib.request.Request(u, open(p, "rb").read(), {"content-type": _ctype(k)}, method="PUT"), timeout=120).read()
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                list(ex.map(_put, list(files.items())))
+            tdict["upload"] = round(time.time() - t2, 1); tdict["total"] = round(time.time() - t, 1)
+            try: RENDER_DIAG.put("last", tdict)
+            except Exception: pass
         return {"ok": True, "files": sorted(files), "seconds": round(time.time() - t)}
     except ValueError as e:
         return JSONResponse({"ok": False, "error": "bad_score"}, status_code=200)

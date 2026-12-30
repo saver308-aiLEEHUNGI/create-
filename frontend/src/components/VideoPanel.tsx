@@ -47,6 +47,7 @@ import {
 } from "@/lib/video/video-lyrics";
 import { VIDEO_COMPLETE_MONTHLY_EXEMPT, VIDEO_COMPLETE_QUOTA_NOTE, YOUTUBE_UNVERIFIED_MAX_SEC, validateVideoDuration } from "@/lib/video/video-limits";
 import { FULL_LYRICS_GATE_REASON, FullLyricsImportBox } from "./FullLyricsImport";
+import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gate";
 
 export const VIDEO_NOTICE = {
   title: "3~6분 완곡 가사 영상(180~360초) · 16:9 1920×1080 30fps MP4 · 한·영 2줄 자막 · 배경 80종",
@@ -179,6 +180,7 @@ export default function VideoPanel({
   const [lyricsFileMsg, setLyricsFileMsg] = useState("");
   const [font, setFont] = useState<string>("pretendard");
   const [lyrics, setLyrics] = useState("");
+  const [lyricsImportState, setLyricsImportState] = useState<LyricsImportState>("idle");
   const [lyricsEn, setLyricsEn] = useState("");
   const [syncMode, setSyncMode] = useState<SyncMode>("even");
   const [times, setTimes] = useState<number[]>([]);
@@ -398,8 +400,8 @@ export default function VideoPanel({
 
   async function submit() {
     setErr("");
-    if (!lyricsGateDone) {
-      setErr("전체 가사 가져오기를 먼저 실행해 주세요 — 가사 칸이 전체 가사로 채워져야 다음 단계로 넘어갈 수 있습니다.");
+    if (!lyricsGateOpen) {
+      setErr("전체 가사 가져오기를 먼저 실행해 주세요 — 가사 칸이 전체 가사로 채워져야 다음 단계로 넘어갈 수 있습니다. (직접 넣은 가사도 2줄·20자 이상이면 됩니다)");
       return;
     }
     setBusy(true);
@@ -519,9 +521,12 @@ export default function VideoPanel({
   // 서버(/api/video)와 같은 함수로 미리 확인한다 — 500MB 를 다 올린 뒤에야 거절되는 일을 막는다
   const lengthCheck = durationSec === null ? null : validateVideoDuration(path, duration);
   const lengthErr = lengthCheck && !lengthCheck.ok ? lengthCheck.code : null;
-  // 🎤 전체 가사 가져오기(필수) — 가사 칸이 채워져야(가져왔거나 이미 적혀 있으면) 다음 단계 버튼이 열린다.
-  const lyricsGateDone = lyrics.trim().length > 0;
-  const submitDisabled = busy || running || upBusy || !consent || !srcOk || !coverOk || lengthErr !== null || !lyricsGateDone;
+  // 🎤 전체 가사 가져오기(필수) — 상태 구분: imported / manual(2줄·20자 이상) / no_vocal / none.
+  // 완성본 MP4 등록(path=complete)은 가사를 쓰지 않으므로 열어 둔다(클로드 필수 3).
+  const lyricsGate = lyricsGateStatus(lyrics, lyricsImportState);
+  const lyricsGateExempt = path === "complete";
+  const lyricsGateOpen = lyricsGate.done || lyricsGateExempt;
+  const submitDisabled = busy || running || upBusy || !consent || !srcOk || !coverOk || lengthErr !== null || !lyricsGateOpen;
 
   return (
     <section className="mt-2 grid min-w-0 gap-2 rounded-[12px] border border-line bg-surface2 p-2.5" data-video-panel data-video-auto={autoOpen ? "1" : undefined}>
@@ -779,10 +784,14 @@ export default function VideoPanel({
         </div>
         <FullLyricsImportBox
           trackId={trackId}
-          hasLyrics={lyricsGateDone}
+          lyrics={lyrics}
+          state={lyricsImportState}
+          exempt={lyricsGateExempt}
+          onNoVocal={() => setLyricsImportState("no_vocal")}
           onImported={(text) => {
             setLyrics(text.slice(0, 9000));
             setLyricsFileMsg("");
+            setLyricsImportState("done");
           }}
         />
         <p className="text-[0.72rem] leading-snug text-muted" data-video-lyrics-help>
@@ -952,9 +961,9 @@ export default function VideoPanel({
           className="btn w-full sm:w-auto"
           onClick={() => void submit()}
           disabled={submitDisabled}
-          aria-disabled={!lyricsGateDone}
+          aria-disabled={!lyricsGateOpen}
           data-video-submit
-          data-video-lyrics-gate={lyricsGateDone ? "open" : "locked"}
+          data-video-lyrics-gate={lyricsGateOpen ? "open" : "locked"}
         >
           {running
             ? "만드는 중… (보통 1~3분 · 창을 닫아도 계속)"
@@ -966,9 +975,9 @@ export default function VideoPanel({
                   ? "내 영상에 음원·가사 입혀 만들기"
                   : "완곡 영상 만들기"}
         </button>
-        {!lyricsGateDone ? (
+        {!lyricsGateOpen ? (
           <p role="note" className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] font-semibold text-gold" data-video-lyrics-gate-reason>
-            🔒 {FULL_LYRICS_GATE_REASON} 위의 「🎤 전체 가사 가져오기」를 먼저 실행해 주세요.
+            🔒 {FULL_LYRICS_GATE_REASON} 위의 「🎤 전체 가사 가져오기」를 먼저 실행해 주세요. (직접 넣은 가사도 2줄·20자 이상이면 열립니다)
           </p>
         ) : null}
         {err ? (

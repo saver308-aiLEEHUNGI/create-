@@ -173,10 +173,14 @@ def _asr_timed_lines(al, G, frame_sec=0.06, gap_split=1.1, max_chars=36):
         tok = re.sub(r"<\|.*?\|>", "", str(al.inv.get(k, "")))
         if tok: toks.append([tok, round(t * frame_sec, 2), round((t + 1) * frame_sec, 2)])
         prev = k
-    lines = []; cur = None
+    lines = []; cur = None; pending_start = False
     for tok, s, e in toks:
-        word_start = tok.startswith("▁"); word = tok.replace("▁", "").strip()
-        if not word: continue
+        word_start = tok.startswith("▁") or pending_start
+        word = tok.replace("▁", "").strip()
+        if not word:
+            if tok.startswith("▁"): pending_start = True  # 단독 '▁' 토큰 = 다음 토큰이 새 단어 시작
+            continue
+        pending_start = False
         if cur is not None and (s - cur["end"] > gap_split or (word_start and len(cur["text"]) >= max_chars)):
             lines.append(cur); cur = None
         if cur is None: cur = dict(start=s, end=e, text="")
@@ -1557,9 +1561,14 @@ def _part_from_json(bars, meta, cl, name, voice, first=True, with_chords=False):
     P.append(M); return P
 
 
-def render_score_json(sj, out_dir, fallback_title=""):
-    """편집된 score_json 으로 MusicXML 과 PDF 를 다시 만든다. 파일 경로 dict 반환."""
+def render_score_json(sj, out_dir, fallback_title="", timing=None):
+    """편집된 score_json 으로 MusicXML 과 PDF 를 다시 만든다. 파일 경로 dict 반환.
+    timing 을 dict 로 넘기면 단계별 걸린 시간(초)을 기록한다(진단용)."""
     from music21 import clef
+    _t0 = time.time(); _tm = timing if isinstance(timing, dict) else None
+    def _mark(k):
+        nonlocal _t0
+        if _tm is not None: _tm[k] = round(time.time() - _t0, 1); _t0 = time.time()
     os.makedirs(out_dir, exist_ok=True)
     title = re.sub(r"[\x00-\x1f<>&]", "", str(sj.get("title") or fallback_title or "")).strip()[:80] or "제목 없음"
     bars = sj.get("bars") or []
@@ -1569,41 +1578,46 @@ def render_score_json(sj, out_dir, fallback_title=""):
     meta = dict(bpm=bpm, beats=beats, fifths=fifths)
     p = os.path.join(out_dir, "melody")
     _save([_part_from_json(bars, meta, clef.TrebleClef(), "", "노래", True, True)], p, title)
-    files = {"melody_pdf": p + ".pdf", "melody_xml": p + ".musicxml"}
+    files = {"melody_pdf": p + ".pdf", "melody_xml": p + ".musicxml"}; _mark("melody")
     satb = sj.get("satb")
     if isinstance(satb, dict) and satb.get("S"):
         P = lambda k, c, nm, vo, fi: _part_from_json(satb.get(k) or [], meta, c, nm, vo, fi, k == "S")
         p = os.path.join(out_dir, "satb")
         _save([P("S", clef.TrebleClef(), "S", "소프라노", True), P("A", clef.TrebleClef(), "A", "알토", False),
                P("T", clef.Treble8vbClef(), "T", "테너", False), P("B", clef.BassClef(), "B", "베이스", False)], p, title + " (혼성 4부)", True)
-        files.update(satb_pdf=p + ".pdf", satb_xml=p + ".musicxml")
+        files.update(satb_pdf=p + ".pdf", satb_xml=p + ".musicxml"); _mark("satb")
     duet = sj.get("duet")
     if isinstance(duet, dict) and duet.get("S"):
         P2 = lambda k, c, nm, vo, fi: _part_from_json(duet.get(k) or [], meta, c, nm, vo, fi, k == "S")
         p = os.path.join(out_dir, "duet")
         _save([P2("S", clef.TrebleClef(), "S", "소프라노", True), P2("A", clef.TrebleClef(), "A", "알토", False)], p, title + " (2부 · S+A)", True)
-        files.update(duet_pdf=p + ".pdf", duet_xml=p + ".musicxml")
+        files.update(duet_pdf=p + ".pdf", duet_xml=p + ".musicxml"); _mark("duet")
     # MIDI 와 가사+코드 요약 PDF 는 실패해도 메인 악보 성공을 막지 않는다
     try: files["midi"] = write_midi(sj, os.path.join(out_dir, "melody.mid"))
     except Exception:
         import traceback; traceback.print_exc()
+    _mark("midi")
     if isinstance(duet, dict) and duet.get("S"):
         try: files["duet_midi"] = write_duet_midi(sj, os.path.join(out_dir, "duet.mid"))
         except Exception:
             import traceback; traceback.print_exc()
+    _mark("midis")
     # 파트별 연습 MP3(내 파트 강조·빼고 MR)도 수정본 score_json 기준으로 다시 만든다 —
     # 최초 초안 음원이 수정본 자리에 남지 않도록 render 폴더에 새로 렌더한다.
     if isinstance(satb, dict) and satb.get("S"):
         try: files.update(make_satb_practice_mp3s(None, sj, out_dir))
         except Exception:
             import traceback; traceback.print_exc()
+        _mark("practice_satb")
     if isinstance(duet, dict) and duet.get("S"):
         try: files.update(make_duet_practice_mp3s(None, sj, out_dir))
         except Exception:
             import traceback; traceback.print_exc()
+        _mark("practice_duet")
     try: files["chord_sheet_pdf"] = write_chord_sheet_pdf(sj, os.path.join(out_dir, "chord_sheet.pdf"), title)
     except Exception:
         import traceback; traceback.print_exc()
+    _mark("chord_sheet")
     return files
 
 
@@ -1794,7 +1808,7 @@ def _make_practice_mp3s(prefix, voice_bars, sj, out_dir, sr=44100):
     total = int((len(sj.get("bars") or []) * B * u + 0.6) * sr)
     voices = list(voice_bars)
     parts = {v: _fit_len(_synth_bars(voice_bars.get(v) or [], beats, u, total, sr), total) for v in voices}
-    out = {}
+    jobs = []
     for v in voices:
         focus = np.zeros(total, "f4"); minus = np.zeros(total, "f4")
         for w in voices:
@@ -1802,8 +1816,14 @@ def _make_practice_mp3s(prefix, voice_bars, sj, out_dir, sr=44100):
             if w != v: minus += parts[w] * 0.9
         pk = float(np.abs(focus).max()); focus = focus * (0.85 / pk) if pk > 1e-6 else focus
         pk = float(np.abs(minus).max()); minus = minus * (0.85 / pk) if pk > 1e-6 else minus
-        out[f"{prefix}_{v}_focus_mp3"] = write_mp3(focus, os.path.join(out_dir, f"{prefix}_{v}_focus.mp3"), sr=sr, bitrate="96k")
-        out[f"{prefix}_{v}_minus_mp3"] = write_mp3(minus, os.path.join(out_dir, f"{prefix}_{v}_minus.mp3"), sr=sr, bitrate="96k")
+        jobs.append((f"{prefix}_{v}_focus_mp3", focus, os.path.join(out_dir, f"{prefix}_{v}_focus.mp3")))
+        jobs.append((f"{prefix}_{v}_minus_mp3", minus, os.path.join(out_dir, f"{prefix}_{v}_minus.mp3")))
+    # ffmpeg 인코딩은 파일마다 따로라 병렬로 돌린다 — 저장(render) 요청이 오래 걸려 시간 초과되는 것을 막는다
+    from concurrent.futures import ThreadPoolExecutor
+    out = {}
+    with ThreadPoolExecutor(max_workers=min(8, len(jobs) or 1)) as ex:
+        futs = {k: ex.submit(write_mp3, x, p, sr=sr, bitrate="96k") for k, x, p in jobs}
+        for k, fu in futs.items(): out[k] = fu.result()
     return out
 
 

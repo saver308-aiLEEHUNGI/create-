@@ -147,7 +147,7 @@ export function VideoHubView() {
         <ul className="mt-1.5 flex flex-col gap-1 pl-4 text-[0.74rem] leading-relaxed text-muted [word-break:keep-all]" style={{ listStyle: "disc" }}>
           <li>내 방에 곡을 올린 뒤 바로 「🎤 전체 가사 가져오기」를 실행하세요. 가사를 가져오지 않으면 악보 만들기·영상 만들기 같은 다음 단계 버튼이 잠깁니다.</li>
           <li>실행하면 가사 칸이 전곡(全曲) 가사로 채워지고 다음 단계가 열립니다. 다른 곡으로 바꾸면 그 곡은 다시 가져와야 합니다.</li>
-          <li>가져온 가사는 AI 문맥 교정본입니다(맞춤법·띄어쓰기 교정, 교정 여부 표시). 교정본도 틀릴 수 있으니 꼭 확인하고 고쳐 주세요.</li>
+          <li>가져온 가사는 AI가 받아쓴 글자를 문맥 교정한 것입니다 — 교정에 성공하면 교정본, 실패하면 받아쓰기 원본 그대로이며 어느 것인지 화면에 표시됩니다. 교정본도 틀릴 수 있으니 꼭 확인하고 고쳐 주세요.</li>
         </ul>
       </section>
 

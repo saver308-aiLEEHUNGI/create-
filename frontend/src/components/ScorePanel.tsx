@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ScoreEditor from "./ScoreEditor";
 import { FULL_LYRICS_GATE_REASON, FullLyricsImportBox } from "./FullLyricsImport";
+import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gate";
 import { SCORE_FILE_LABEL, scoreFetch, type ScoreDetailResponse, type ScoreListResponse, type ScoreQuota } from "@/lib/score/client";
 import type { ScoreEdited } from "@/lib/score/client";
 import {
@@ -149,9 +150,12 @@ export default function ScorePanel({
   const [err, setErr] = useState("");
   const [editor, setEditor] = useState<{ jobId: string; detail: ScoreDetailResponse } | null>(null);
   const [loadingJob, setLoadingJob] = useState<string | null>(null);
-  // 🎤 전체 가사 가져오기(필수) — 곡을 올린 직후 전체 가사를 가져와야(가사 칸이 채워져야) 악보 만들기가 열린다.
-  // 가사 칸에 이미 가사가 있으면 그대로 '확인됨'으로 본다. 다른 곡은 이 칸이 따로 떨어져 있어 다시 잠긴 상태로 시작한다.
-  const lyricsGateDone = lyrics.trim().length > 0;
+  // 🎤 전체 가사 가져오기(필수) — 곡을 올린 직후 전체 가사를 가져와야 악보 만들기가 열린다.
+  // 상태 구분: imported(AI 가져옴) · manual(직접 넣은 가사 2줄·20자 이상) · no_vocal(보컬 없는 곡) · none(잠김).
+  // 다른 곡은 이 칸이 따로 떨어져 있어 다시 잠긴 상태로 시작한다.
+  const [lyricsImportState, setLyricsImportState] = useState<LyricsImportState>("idle");
+  const lyricsGate = lyricsGateStatus(lyrics, lyricsImportState);
+  const lyricsGateDone = lyricsGate.done;
 
   const load = useCallback(async () => { 
     const r = await scoreFetch<ScoreListResponse>(`/api/score?track=${encodeURIComponent(trackId)}`);
@@ -351,11 +355,14 @@ export default function ScorePanel({
         </span>
         <FullLyricsImportBox
           trackId={trackId}
-          hasLyrics={lyricsGateDone}
+          lyrics={lyrics}
+          state={lyricsImportState}
+          onNoVocal={() => setLyricsImportState("no_vocal")}
           onImported={(text, lines) => {
             setLyrics(text.slice(0, 8000));
             setLyricsFileMsg("");
             setLyricsFileErr("");
+            setLyricsImportState("done");
             // 가사 줄 시각이 있으면 타임코드로 함께 넘겨 엔진 가사 정렬에 반영한다
             const timed: TimedLyricLine[] = lines
               .filter((l) => typeof l.start === "number" && Number.isFinite(l.start))
@@ -391,7 +398,20 @@ export default function ScorePanel({
             </button>
           ) : null}
         </div>
-        <textarea className="field" value={lyrics} onChange={(e) => setLyrics(e.target.value)} rows={6} maxLength={8000} placeholder="가사를 붙여 넣거나 위에서 .txt/.lrc/.srt 파일을 올려 주세요" data-score-lyrics />
+        <textarea
+          className="field"
+          value={lyrics}
+          onChange={(e) => {
+            const v = e.target.value;
+            setLyrics(v);
+            // 가져온 가사를 직접 고치면 옛 타임코드(가져온 시각)는 더 이상 맞지 않으므로 버린다
+            setTimedLines((prev) => (prev.length && prev.map((l) => l.text).join("").replace(/\s+/g, "") !== v.replace(/\s+/g, "") ? [] : prev));
+          }}
+          rows={6}
+          maxLength={8000}
+          placeholder="전체 가사 가져오기를 누르거나, 가사를 붙여 넣거나 위에서 .txt/.lrc/.srt 파일을 올려 주세요"
+          data-score-lyrics
+        />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -566,7 +586,7 @@ export default function ScorePanel({
       </button>
       {!lyricsGateDone ? (
         <p role="note" className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] font-semibold text-gold" data-score-lyrics-gate-reason>
-          🔒 {FULL_LYRICS_GATE_REASON} 위의 「🎤 전체 가사 가져오기」를 누르면 가사 칸이 전체 가사로 채워지고 이 버튼이 열립니다.
+          🔒 {FULL_LYRICS_GATE_REASON} 위의 「🎤 전체 가사 가져오기」를 누르면 가사 칸이 전체 가사로 채워지고 이 버튼이 열립니다. (직접 넣은 가사도 2줄·20자 이상이면 확인됨으로 열립니다)
         </p>
       ) : null}
       {err ? (

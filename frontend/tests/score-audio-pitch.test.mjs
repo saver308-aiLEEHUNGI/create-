@@ -118,7 +118,14 @@ test("ScoreEditor — 음정 고정 토글(기본 켬)이 멜로디·보컬·L/R
   // 피아노·4부 합성 모두 느린 빠르기(effBpm), 보컬은 WSOLA 스트레치 + pbRate
   assert.match(src, /synthVoiceBuffer\(ctx, score\.bars, beats, effBpm\)/);
   assert.match(src, /synthVoiceBuffer\(ctx, getVoiceBars\(score, v\), beats, effBpm\)/);
-  assert.match(src, /const vPlayBuf = stretch \? getStretchedVocal\(ctx, vocalBuf, rate as 0\.5 \| 0\.75\) : vocalBuf;/);
+  assert.match(src, /vPlayBuf = stretch \? getStretchedVocal\(ctx, vocalBuf, rate as 0\.5 \| 0\.75\) : vocalBuf;/);
+  // 클로드 필수 2: 보컬 시간 늘이기 계산은 피아노를 출발시키기 전(now 를 정하기 전)에 끝나야 한다
+  assert.ok(src.indexOf("vPlayBuf = stretch ? getStretchedVocal") < src.indexOf("const now = ctx.currentTime + 0.04;"));
+  // 시작점이 음수인 곡 보컬 지연 출발
+  assert.match(src, /if \(vOff < 0\) vs\.start\(now \+ -vOff \/ rate, 0\);/);
+  // 0.75x 는 단3도(3반음)가 아니라 완전4도(약 5반음)
+  assert.ok(src.includes("완전4도"));
+  assert.ok(!src.includes("\"단3도\""));
   assert.match(src, /ps\.playbackRate\.value = pbRate;/);
   assert.match(src, /vs\.playbackRate\.value = pbRate;/);
   assert.match(src, /s\.playbackRate\.value = pbRate;/);
