@@ -466,5 +466,12 @@ test("구조 템플릿은 가사로 내보내지 않는다 · AI 가사 언어 �
     assert.equal(lyricTextMatchesLang(`[Verse 1: soft]\n${line}`, lang), true, `${lang} 통과`);
     if (lang !== "ko") assert.equal(lyricTextMatchesLang("[Verse 1]\n비 오는 밤 우리 이별했지", lang), false, `${lang} 에 한국어 답변`);
   }
+  // 영어 후렴이 섞인 곡은 통과하고, 통째로 다른 언어인 답변만 거른다
+  const hook = "Oh baby dance with me tonight\nWe are shining in the light";
+  const verse = { ko: "빈 도화지 같은 새 아침에\n서툰 발걸음으로 길을 나서", ja: "濡れた窓に君が浮かぶ\n言えなかった言葉が震える", zh: "雨打窗前你的影子\n没说出口的话还在", hi: "भीगी खिड़की पर तेरी परछाईं\nअनकही बातें गले में" };
+  for (const [lang, v] of Object.entries(verse)) {
+    assert.equal(lyricTextMatchesLang(`[Verse 1]\n${v}\n[Chorus]\n${hook}`, lang), true, `${lang} + 영어 후렴`);
+    assert.equal(lyricTextMatchesLang(`[Chorus]\n${hook}`, lang), false, `${lang} 인데 전부 영어`);
+  }
   assert.ok(route.includes("instrumental_no_lyrics"));
 });

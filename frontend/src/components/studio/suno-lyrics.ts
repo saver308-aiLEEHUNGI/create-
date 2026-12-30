@@ -180,10 +180,12 @@ export function lyricTextMatchesLang(lyrics: string, lang: LyricLang): boolean {
   const han = count(/\p{Script=Han}/gu) / letters;
   const deva = count(/\p{Script=Devanagari}/gu) / letters;
   const latin = count(/\p{Script=Latin}/gu) / letters;
-  if (lang === "ko") return hangul >= 0.5;
-  if (lang === "ja") return kana >= 0.2 && kana + han >= 0.5;
-  if (lang === "zh") return han >= 0.5 && kana < 0.1;
-  if (lang === "hi") return deva >= 0.5;
+  // 영어 후렴·랩이 섞인 곡은 정상이다. 영어는 글자 수가 많이 세어지므로 기준을 낮게 두고, 아예 다른 언어로 온 답변만 거른다.
+  if (lang === "ko") return hangul >= 0.05;
+  if (hangul >= 0.3) return false;
+  if (lang === "ja") return kana >= 0.05;
+  if (lang === "zh") return han >= 0.05 && kana < 0.05;
+  if (lang === "hi") return deva >= 0.05;
   return latin >= 0.5;
 }
 
