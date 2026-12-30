@@ -689,7 +689,7 @@ export default function ScoreEditor({
       const p = defaultPitch(bi, ei);
       const midi = p ? midiOf(p.step ?? "C", p.alter ?? 0, p.octave ?? 4) : 60;
       const n = fromMidi(midi);
-      patchEvent(bi, ei, () => ({ rest: false, step: n.step, alter: n.alter, octave: n.octave, midi, dur: ev.dur, lyric: null, tie: null }));
+      patchEvent(bi, ei, () => ({ rest: false, step: n.step, alter: n.alter, octave: n.octave, midi, dur: ev.dur, pos: ev.pos ?? 0, lyric: null, tie: null }));
     } else {
       patchEvent(bi, ei, () => ({ rest: true, dur: ev.dur, lyric: null, tie: null }));
     }
@@ -1310,7 +1310,14 @@ export default function ScoreEditor({
                             </span>
                           </>
                         )}
-                        <select aria-label="길이" className="score-ctl text-[0.7rem]" value={ev.dur} onChange={(e) => patchEvent(bi, ei, (x) => ({ ...x, dur: Number(e.target.value) }))}>
+                        <select
+                          aria-label="길이"
+                          className="score-ctl text-[0.7rem]"
+                          value={ev.dur}
+                          disabled={ev.rest}
+                          title={ev.rest ? "쉼표 길이는 남은 자리에 자동으로 맞춰지므로 직접 바꾸지 않습니다" : undefined}
+                          onChange={(e) => patchEvent(bi, ei, (x) => ({ ...x, dur: Number(e.target.value) }))}
+                        >
                           {ALLOWED_DUR.map((d) => (
                             <option key={d} value={d}>
                               {DUR_LABEL[d]}

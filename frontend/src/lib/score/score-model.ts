@@ -171,7 +171,8 @@ export function parseAlter(v: unknown): Alter {
   const s = v.trim().replace(/♭/g, "b").replace(/♯/g, "#").replace(/𝄪/g, "##").replace(/𝄫/g, "bb");
   if (!s) return 0;
   if (/^[+-]?\d+$/.test(s)) return clamp(parseInt(s, 10));
-  if (/^[+-]?\d+\s*[b#]$/.test(s)) return clamp(parseInt(s.replace(/[b#\s]/g, ""), 10)); // "-1b" 같은 형태
+  const numAcc = /^([+-]?\d+)\s*([b#])$/.exec(s);
+  if (numAcc) { const nn = Math.abs(parseInt(numAcc[1], 10)); return clamp(numAcc[2] === "b" ? -nn : nn); } // "1b"·"-1b"·"1#"
   if (/^b+$/.test(s)) return clamp(-s.length); // 소문자 "b"·"bb" = 내림·겹내림
   if (s === "B") return -1; // 예전 데이터의 'B' 단독 표기도 내림표
   if (/^#+$/.test(s)) return clamp(s.length);

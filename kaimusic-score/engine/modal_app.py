@@ -187,7 +187,7 @@ async def lyrics_import(request: "Request"):
         active = await LYRICS_RATE.get.aio("active:" + tkey)
         if active:
             st = await LYRICS_JOBS.get.aio(active)
-            if _owned(st) and st.get("pending"): return {"ok": True, "pending": True, "job_id": active}
+            if _owned(st) and st.get("pending") and (time.time() - float(st.get("at") or 0)) < 1500: return {"ok": True, "pending": True, "job_id": active}  # 25분 넘은 pending 은 죽은 작업으로 보고 새로 접수
         # ③ 회원별 횟수 제한(시간 4 · 하루 12 · 전체 하루 150)
         day, hour = _kst_stamp()
         hk, dk, gk = f"h:{user}:{hour}", f"d:{user}:{day}", f"g:{day}"
@@ -196,7 +196,7 @@ async def lyrics_import(request: "Request"):
             return JSONResponse({"ok": False, "error": "rate_limited"}, status_code=429)
         await LYRICS_RATE.put.aio(hk, h + 1); await LYRICS_RATE.put.aio(dk, dd + 1); await LYRICS_RATE.put.aio(gk, gg + 1)
         jid = uuid.uuid4().hex
-        await LYRICS_JOBS.put.aio(jid, {"ok": True, "pending": True, "job_id": jid, "track": track, "owner": user})
+        await LYRICS_JOBS.put.aio(jid, {"ok": True, "pending": True, "job_id": jid, "track": track, "owner": user, "at": time.time()})
         await LYRICS_RATE.put.aio("active:" + tkey, jid)
         await lyrics_import_job.spawn.aio({"job_id": jid, "audio_url": url, "tkey": tkey, "track": track, "owner": user})
         return {"ok": True, "pending": True, "job_id": jid}

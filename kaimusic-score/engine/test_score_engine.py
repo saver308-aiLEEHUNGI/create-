@@ -1090,7 +1090,8 @@ class LyricsImportTest(unittest.TestCase):
         self.assertIn('\"track\": track, \"owner\": user})', src)
         self.assertIn('def _owned(st):', src)
         self.assertIn('if _owned(st) and (st.get(\"result\") or {}).get(\"ok\")', src)
-        self.assertIn('if _owned(st) and st.get(\"pending\")', src)
+        self.assertIn('if _owned(st) and st.get(\"pending\") and (time.time() - float(st.get(\"at\") or 0)) < 1500', src)
+        self.assertIn('"at": time.time()', src)
 
 
 if __name__ == "__main__":

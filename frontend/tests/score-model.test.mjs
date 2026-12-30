@@ -413,7 +413,9 @@ test("parseAlter — \"Bb\"(B♭=-1)·\"-1b\"(-1) 표기도 정확히 읽는다"
   assert.equal(parseAlter("Bb"), -1);
   assert.equal(parseAlter("F#"), 1);
   assert.equal(parseAlter("-1b"), -1);
-  assert.equal(parseAlter("+1b"), 1);
+  assert.equal(parseAlter("+1b"), -1); // 내림표 b 가 붙으면 부호와 무관하게 -1
+  assert.equal(parseAlter("1b"), -1);
+  assert.equal(parseAlter("1#"), 1);
   assert.equal(parseAlter("bb"), -2);
   assert.equal(parseAlter("B"), -1);
 });

@@ -6,7 +6,7 @@
  */
 import { NextResponse } from "next/server";
 import { getUserId } from "@/lib/score/score-adapter";
-import { allFiles, allFilesChecked, audioToken, db, deleteRevision, renderScore, signedGetUrl, staticKeyOf } from "@/lib/score/score-server";
+import { allFiles, allFilesChecked, audioToken, db, deleteRevision, renderKeysFor, renderScore, signedGetUrl, staticKeyOf } from "@/lib/score/score-server";
 import { draftOf, loadOwnedJob, resultFiles } from "@/lib/score/score-jobs";
 import { normalizeScore, type ScoreJson } from "@/lib/score/score-model";
 
@@ -126,5 +126,8 @@ export async function PUT(req: Request, ctx: { params: Promise<{ jobId: string }
   }
   if (done.old_rev) await deleteRevision(job.id, done.old_rev);
   const files = await allFiles(job.id, rendered.files, job.title, rev);
-  return NextResponse.json({ ok: true, score, edited: { revised: done.revised, updated_at: done.updated_at }, files, missingFiles: [], render_seconds: rendered.seconds ?? null });
+  // 실제로 만들어지지 않은 파일이 있으면 숨기지 않고 missingFiles 로 알린다(초안 음원으로 대신 보여 주지 않는다)
+  const expectedKeys = renderKeysFor(score, Boolean(renderOpts.vocalUrl && renderOpts.timing));
+  const missingFiles = expectedKeys.filter((k) => !rendered.files.includes(k));
+  return NextResponse.json({ ok: true, score, edited: { revised: done.revised, updated_at: done.updated_at }, files, missingFiles, render_seconds: rendered.seconds ?? null });
 }

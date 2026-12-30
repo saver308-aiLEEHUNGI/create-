@@ -139,10 +139,12 @@ test("횟수 제한·재사용·소유 확인 — 가사 가져오기 API 남용
   // 끝난 결과 재사용·진행 중 작업 재사용(연타 방지)
   assert.match(modalApp, /done_job = await LYRICS_RATE\.get\.aio\("done:" \+ tkey\)/);
   assert.match(modalApp, /active = await LYRICS_RATE\.get\.aio\("active:" \+ tkey\)/);
-  assert.match(modalApp, /if st and st\.get\("pending"\): return \{"ok": True, "pending": True, "job_id": active\}/);
+  assert.match(modalApp, /if _owned\(st\) and st\.get\("pending"\) and \(time\.time\(\) - float\(st\.get\("at"\) or 0\)\) < 1500: return \{"ok": True, "pending": True, "job_id": active\}/);
+  // 25분 넘은 pending 은 죽은 작업으로 보고 새로 접수한다
+  assert.match(modalApp, /"at": time\.time\(\)/);
   // 결과 조회에서 그 회원·그 곡의 작업인지 확인
   assert.match(modalApp, /if st\.get\("track"\) != track or st\.get\("owner"\) != user:/);
-  assert.match(modalApp, /await LYRICS_JOBS\.put\.aio\(jid, \{"ok": True, "pending": True, "job_id": jid, "track": track, "owner": user\}\)/);
+  assert.match(modalApp, /await LYRICS_JOBS\.put\.aio\(jid, \{"ok": True, "pending": True, "job_id": jid, "track": track, "owner": user, "at": time\.time\(\)\}\)/);
   // 작업이 끝나면 성공 시 done 표시, 항상 active 해제
   assert.match(modalApp, /if \(out\.get\("result"\) or \{\}\)\.get\("ok"\): LYRICS_RATE\.put\("done:" \+ tkey, job\["job_id"\]\)/);
   assert.match(modalApp, /LYRICS_RATE\.put\("active:" \+ tkey, ""\)/);
