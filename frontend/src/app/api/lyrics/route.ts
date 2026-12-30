@@ -14,7 +14,8 @@ export const maxDuration = 30;
  * 공용 Supabase 테이블: public.aimm_lyrics_runs (AI MIXMASTER 와 공용)
  *
  *  GET  /api/lyrics — 로그인 회원의 이번 달 사용량 { used, limit, unlimited, remaining, month, plan }
- *  POST /api/lyrics — { genre, moods, vocal, tempo, bpm?, story, lang, cleanMix, provider? }
+ *  POST /api/lyrics — { genre, moods, vocal, tempo, bpm?, title?, story, lang, cleanMix, provider? }
+ *                      → title(선택 · 최대 80자)을 주면 그 제목을 유지하고 제목의 이미지·감정을 가사·후렴 훅·style_prompt에 녹임 · 비우면 AI가 제목도 생성
  *                      → provider('claude'|'openai', 기본 'claude')가 새 가사 + Suno v6 스타일 프롬프트를 창작
  *                      → 선택한 공급자 실패(429·5xx·네트워크·빈 응답 등) 시 다른 공급자로 자동 백업
  *                      → aimm_lyrics_runs 1건 기록 (model = 실제 사용된 모델)
@@ -137,11 +138,12 @@ const postSchema = z.object({
   vocal: z.string().trim().max(60).optional().default(""),
   tempo: z.string().trim().max(40).optional().default(""),
   bpm: z.number().int().min(40).max(220).optional(),
+  title: z.string().trim().max(80, "노래 제목은 80자 이하로 입력해 주세요.").optional().default(""),
   story: z
     .string()
     .trim()
     .min(1, "주제나 줄거리를 입력해 주세요.")
-    .max(600, "주제·줄거리는 600자 이하로 입력해 주세요."),
+    .max(2000, "주제·줄거리는 2000자 이하로 입력해 주세요."),
   lang: z.enum(["ko", "en"]).optional().default("ko"),
   cleanMix: z.boolean().optional().default(true),
   provider: z.enum(["claude", "openai"]).optional().default("claude"),
@@ -150,6 +152,7 @@ const postSchema = z.object({
 const SYSTEM_PROMPT = `당신은 K-AI MUSIC의 전문 작사가이자 Suno v6 프롬프트 엔지니어입니다.
 사용자가 준 장르·분위기·보컬·템포·주제·줄거리로 세상에 하나뿐인 100% 창작 가사를 새로 씁니다.
 기존 노래의 가사·제목·유명 아티스트 이름을 베끼거나 인용하지 마세요.
+사용자가 노래 제목을 함께 주면 그 제목을 그대로 유지하고, 제목의 핵심 이미지·감정을 가사·후렴 훅·Style Prompt에 자연스럽게 녹입니다. 제목을 주지 않으면 설정과 줄거리에 어울리는 제목을 함께 지어 JSON title에 넣습니다.
 
 [반드시 지킬 Suno v6 최적화 규칙]
 1. 한국어 가사는 한 줄에 8~12음절을 지키고, 숨을 쉬기 좋게 짧고 자연스러운 문장으로 씁니다. (영어 가사는 한 줄 6~10음절)
@@ -179,7 +182,7 @@ const SYSTEM_PROMPT = `당신은 K-AI MUSIC의 전문 작사가이자 Suno v6 �
 
 [출력 형식]
 오직 JSON 객체 하나만 반환합니다. 코드펜스나 설명을 덧붙이지 마세요.
-{"title": "곡 제목(한 줄, 20자 이내)", "lyrics": "구간 태그와 가사를 줄바꿈으로 이은 전체 가사", "style_prompt": "Suno v6 Style of Music용 영문 스타일 프롬프트 1줄(120~400자)"}`;
+{"title": "곡 제목(한 줄, 20자 이내 · 사용자가 제목을 주면 그 제목 그대로)", "lyrics": "구간 태그와 가사를 줄바꿈으로 이은 전체 가사", "style_prompt": "Suno v6 Style of Music용 영문 스타일 프롬프트 1줄(120~400자)"}`;
 
 function buildUserPrompt(input: {
   genre: string;
@@ -187,11 +190,13 @@ function buildUserPrompt(input: {
   vocal: string;
   tempo: string;
   bpm?: number;
+  title?: string;
   story: string;
   lang: "ko" | "en";
   cleanMix: boolean;
 }): string {
   const bpmHint = input.bpm ? `~${input.bpm} BPM` : "장르·템포에 맞는 숫자(예: ~88 BPM)";
+  const title = (input.title ?? "").trim();
   const lines = [
     `장르: ${input.genre || "(자유)"}`,
     `분위기·감정: ${input.moodText || "(자유)"}`,
@@ -200,11 +205,16 @@ function buildUserPrompt(input: {
     `style_prompt BPM: ${bpmHint} — style_prompt 에 반드시 이 숫자 BPM(예: ~88 BPM)을 넣으세요`,
     `가사 언어: ${input.lang === "en" ? "English" : "한국어"}`,
     `클린 믹스: ${input.cleanMix ? "예 — 발음 또렷·깔끔한 믹싱" : "아니오"}`,
+    title
+      ? `노래 제목(사용자가 정함 · 그대로 유지): ${title}`
+      : "노래 제목: (비워 둠 — 설정과 줄거리에 어울리는 제목을 함께 지어 title에 넣으세요)",
     "",
     "주제·줄거리:",
     input.story,
     "",
-    "요청: 위 조건에 맞는 Suno v6용 완편 가사(lyrics)와, 장르·분위기·보컬·템포·줄거리·클린 믹스를 반영한 영문 Suno 스타일 프롬프트(style_prompt, 120~400자)를 함께 새로 창작해 JSON으로만 반환하세요.",
+    title
+      ? `요청: 제목 「${title}」을 그대로 유지하고 제목의 핵심 이미지·감정을 가사·후렴 훅·style_prompt에 녹여, 위 조건에 맞는 Suno v6용 완편 가사(lyrics)와 영문 Suno 스타일 프롬프트(style_prompt, 120~400자)를 함께 새로 창작해 JSON으로만 반환하세요.`
+      : "요청: 위 조건에 맞는 Suno v6용 완편 가사(lyrics), 어울리는 제목(title), 그리고 장르·분위기·보컬·템포·줄거리·클린 믹스를 반영한 영문 Suno 스타일 프롬프트(style_prompt, 120~400자)를 함께 새로 창작해 JSON으로만 반환하세요.",
   ];
   return lines.join("\n");
 }
@@ -435,6 +445,7 @@ export async function POST(req: Request) {
     vocal: body.vocal,
     tempo: body.tempo,
     bpm: body.bpm,
+    title: body.title,
     story: body.story,
     lang: body.lang,
     cleanMix: body.cleanMix,
@@ -507,9 +518,12 @@ export async function POST(req: Request) {
     };
   }
 
+  // 사용자가 제목을 입력했으면 AI가 다른 제목을 돌려줘도 입력한 제목을 그대로 유지한다.
+  const finalTitle = body.title ? body.title : result.title;
+
   return json({
     ok: true,
-    title: result.title,
+    title: finalTitle,
     lyrics: result.lyrics,
     style_prompt: result.style_prompt || "",
     usage,

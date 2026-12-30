@@ -5,7 +5,43 @@
 /* ================================================================== */
 
 export type LyricLang = "ko" | "en";
-export type LyricMoodId = "heartbreak" | "love" | "hope" | "party" | "dreamy" | "epic";
+export type LyricMoodId =
+  | "heartbreak"
+  | "love"
+  | "hope"
+  | "party"
+  | "dreamy"
+  | "epic"
+  | "longing"
+  | "comfort"
+  | "nostalgia"
+  | "gratitude"
+  | "anger"
+  | "loneliness"
+  | "healing"
+  | "reunion"
+  | "rebellion"
+  | "mystery";
+
+/** 분위기·감정 16종 id (SunoPromptHelper 의 MOODS 와 1:1 동기화) */
+export const LYRIC_MOOD_IDS: LyricMoodId[] = [
+  "heartbreak",
+  "love",
+  "hope",
+  "party",
+  "dreamy",
+  "epic",
+  "longing",
+  "comfort",
+  "nostalgia",
+  "gratitude",
+  "anger",
+  "loneliness",
+  "healing",
+  "reunion",
+  "rebellion",
+  "mystery",
+];
 
 export interface LyricGenre {
   id: string;
@@ -62,7 +98,7 @@ interface LyricThemeDef {
 }
 
 /* ------------------------------------------------------------------ */
-/*  주제 · 줄거리 예시 7종 (한국어 / English 시적 가사 2~3세트씩)       */
+/*  주제 · 줄거리 예시 20종 (한국어 / English 시적 가사 2~3세트씩)      */
 /* ------------------------------------------------------------------ */
 
 export const LYRIC_THEMES: LyricThemeDef[] = [
@@ -1101,6 +1137,1020 @@ export const LYRIC_THEMES: LyricThemeDef[] = [
       ],
     },
   },
+
+  /* 8. 부모님의 은혜 */
+  {
+    id: "parents",
+    emoji: "🫶",
+    label: "부모님의 은혜",
+    story: "등 굽은 아버지의 뒷모습과 늘 기다리시는 부모님의 사랑에 감사하는 이야기",
+    keywords: ["부모님", "아버지", "아빠", "부모", "키워 주", "부모은혜", "parents", "father", "dad", "sacrifice"],
+    instrument: { ko: "따뜻한 피아노와 첼로, 잔잔한 어쿠스틱 기타", en: "warm piano, cello, and gentle acoustic guitar" },
+    ko: {
+      intro: [
+        ["새벽보다 먼저 일어나시던", "그 손길이 떠올라요"],
+        ["등 굽은 아버지의 뒷모습", "어느새 내 눈에 번져와"],
+      ],
+      verse1: [
+        ["말없이 밥 한 끼 챙겨 주시던", "그 마음 이제야 알겠어"],
+        ["주름진 두 손을 잡아 드리면", "울컥한 마음이 차올라"],
+      ],
+      pre: [
+        ["그 옛날 내 등을 밀어 주던", "따뜻한 손길이 그리워"],
+        ["고맙다는 말이 늦어져서", "가슴이 미어져 온다"],
+      ],
+      chorus: [
+        ["아버지 어머니 사랑으로", "오늘의 내가 서 있어"],
+        ["갈 수 없는 길을 걸어 주신", "그 은혜 평생 갚으며 살게"],
+      ],
+      verse2: [
+        ["가난해도 늘 웃어 주시던", "그 얼굴 잊을 수 없어"],
+        ["이제 내가 손잡아 드릴게", "천천히 걸으셔도 돼"],
+      ],
+      bridge: [
+        ["언제나 돌아갈 곳이 있어", "그것만으로도 충분해"],
+        ["세월이 아프게 새겨 놓은", "그 손등 꼭 잡고 싶어"],
+      ],
+      finalExtra: [
+        ["부모님 은혜를 노래해", "오늘도 감사하며 살게"],
+        ["사랑해요 그 한마디를", "오늘 꼭 전하고 싶어"],
+      ],
+      outro: [
+        ["이 노래 부모님께 드려", "건강하시길 빌어 봐"],
+        ["다음 생에도 우리 곁에", "있어 주세요 부탁해"],
+      ],
+    },
+    en: {
+      intro: [
+        ["You woke before the dawn for me", "I still remember those hands"],
+        ["The bent back of my father's shoulders", "Fades into my eyes again"],
+      ],
+      verse1: [
+        ["You set a warm meal down without a word", "I understand that heart at last"],
+        ["When I hold your wrinkled hands in mine", "A rush of tears wells up inside"],
+      ],
+      pre: [
+        ["Those hands that pushed my back along", "I miss that warm touch so"],
+        ["I'm sorry my thank-you came so late", "My heart is aching now"],
+      ],
+      chorus: [
+        ["Father, mother, through your love", "Today is where I stand"],
+        ["You walked the roads I could not walk", "I'll spend my life repaying that grace"],
+      ],
+      verse2: [
+        ["Poor or not, you always smiled for me", "I can never forget that face"],
+        ["Now let me hold your hand, I will", "It's okay to walk real slow"],
+      ],
+      bridge: [
+        ["There is always a place to go back to", "That alone is enough for me"],
+        ["The years carved deep and painful lines", "I want to hold those hands so tight"],
+      ],
+      finalExtra: [
+        ["I sing the grace of my parents", "With thanks today again"],
+        ["Those three words I love you", "I want to give them today"],
+      ],
+      outro: [
+        ["This song I offer to my parents", "Wishing you health and peace"],
+        ["In the next life too, stay by us", "Please stay with us, I pray"],
+      ],
+    },
+  },
+
+  /* 9. 퇴근길 도시의 밤 */
+  {
+    id: "commute",
+    emoji: "🚇",
+    label: "퇴근길·도시의 밤",
+    story: "막차 지하철과 네온이 번지는 퇴근길, 오늘 하루를 내려놓고 집으로 향하는 이야기",
+    keywords: ["퇴근", "막차", "지하철", "야근", "회사", "commute", "subway", "way home", "after work"],
+    instrument: { ko: "잔잔한 일렉 피아노와 베이스, 네온 같은 신스 패드", en: "soft electric piano, warm bass, and neon-like synth pads" },
+    ko: {
+      intro: [
+        ["저녁 여덟 시 지하철 계단", "무거운 하루를 내려놓아"],
+        ["네온이 번지는 거리 위로", "오늘의 하루가 흘러가"],
+      ],
+      verse1: [
+        ["구겨진 하루를 털어 내고", "계단을 천천히 내려와"],
+        ["이어폰 속 노래에 기대어", "창밖의 불빛을 바라봐"],
+      ],
+      pre: [
+        ["다들 어디로 가는 걸까", "나도 집으로 가는 거야"],
+        ["오늘 하루도 참 애썼어", "이제는 조금 쉬어도 돼"],
+      ],
+      chorus: [
+        ["퇴근길 도시의 불빛 아래", "오늘의 나를 안아 줘"],
+        ["막차가 나를 데려가", "내일의 나는 괜찮을 거야"],
+      ],
+      verse2: [
+        ["창문에 비친 지친 얼굴도", "오늘은 그냥 웃어 봐"],
+        ["집 앞 편의점 불빛처럼", "작은 위로가 반겨 줘"],
+      ],
+      bridge: [
+        ["수고했다고 말해 줄래", "가장 나다운 나에게"],
+        ["내일 또 출근길이라도", "오늘은 충분히 빛났어"],
+      ],
+      finalExtra: [
+        ["퇴근길 바람이 포근해", "집으로 가는 이 길이 좋아"],
+        ["오늘의 나에게 박수를", "내일은 더 환하게 웃자"],
+      ],
+      outro: [
+        ["문을 열고 불을 켜면", "우리 집이 나를 반겨"],
+        ["잘 자라 오늘의 도시", "내일도 잘 부탁해요"],
+      ],
+    },
+    en: {
+      intro: [
+        ["At eight in the evening, subway stairs", "I set my heavy day down"],
+        ["Neon spreads across the street", "And today's hours drift away"],
+      ],
+      verse1: [
+        ["I shake the crumpled day off me", "And step down the stairs real slow"],
+        ["Leaning on the song inside my earphones", "I watch the lights outside the window"],
+      ],
+      pre: [
+        ["Where is everyone going now", "I am going home too"],
+        ["You worked so hard again today", "You can rest a little now"],
+      ],
+      chorus: [
+        ["Under the city lights on my way home", "Hold today's me close tonight"],
+        ["The last train carries me away", "Tomorrow's me will be okay"],
+      ],
+      verse2: [
+        ["Even the tired face in the window", "Just smile at it tonight"],
+        ["Like the lights of the shop by my house", "A small comfort welcomes me"],
+      ],
+      bridge: [
+        ["Will someone tell me, well done", "To the me who is most myself"],
+        ["Even if tomorrow means the commute again", "Tonight you shone enough"],
+      ],
+      finalExtra: [
+        ["The wind on my way home is warm", "I love this road that leads me home"],
+        ["A round of applause for today's me", "Let us smile brighter tomorrow"],
+      ],
+      outro: [
+        ["When I open the door and turn on the light", "My home welcomes me"],
+        ["Good night, city of tonight", "Please be kind again tomorrow"],
+      ],
+    },
+  },
+
+  /* 10. 학창시절·졸업 */
+  {
+    id: "school",
+    emoji: "🎒",
+    label: "학창시절·졸업",
+    story: "칠판 가득 남은 낙서와 교복 입던 날들, 졸업 앨범 속 학창시절을 추억하는 이야기",
+    keywords: ["학창", "졸업", "교복", "교실", "칠판", "운동장", "school", "graduation", "classroom"],
+    instrument: { ko: "경쾌한 어쿠스틱 기타와 벨, 교실 창가 같은 밝은 멜로디", en: "bright acoustic guitar, bells, and sunny classroom melody" },
+    ko: {
+      intro: [
+        ["교실 창가로 들어오는", "그때의 햇살이 눈부셔"],
+        ["칠판 가득 남은 낙서가", "그 시절을 불러와요"],
+      ],
+      verse1: [
+        ["교복을 입고 달리던 날", "운동장 잔디가 그리워"],
+        ["종이 울리면 웃음이 번져", "우리는 그렇게 자랐지"],
+      ],
+      pre: [
+        ["졸업 앨범을 펼쳐 보면", "그 얼굴들 그대로야"],
+        ["시간이 흘러도 잊지 않아", "그 교실의 우리 약속"],
+      ],
+      chorus: [
+        ["학창시절 그 햇살처럼", "우리는 참 반짝였어"],
+        ["졸업하는 그날에도", "우리 웃으며 작별해"],
+      ],
+      verse2: [
+        ["몰래 적은 책상 낙서와", "삐뚤빼뚤한 이름들"],
+        ["체육 시간 매점 앞 줄", "그때는 다 행복했어"],
+      ],
+      bridge: [
+        ["다시 돌아갈 수는 없어도", "이 마음은 그대로야"],
+        ["빛바랜 사진 속 우리가", "오늘도 웃고 있잖아"],
+      ],
+      finalExtra: [
+        ["그 시절 우리를 기억해", "꿈 없이 웃던 그날을"],
+        ["졸업의 종이 울려도", "우리의 봄은 계속돼"],
+      ],
+      outro: [
+        ["교실 문을 닫고 나서도", "이 노래는 남아 있어"],
+        ["안녕 우리의 학창시절", "오래오래 빛나기를"],
+      ],
+    },
+    en: {
+      intro: [
+        ["Sunlight pours through the classroom window", "Those days are dazzling bright"],
+        ["Old doodles cover the blackboard", "They call that season back to me"],
+      ],
+      verse1: [
+        ["The days I ran in my school uniform", "I miss the playground grass"],
+        ["When the bell rang, laughter spread", "That is how we grew up"],
+      ],
+      pre: [
+        ["When I open the old yearbook", "Those faces are just the same"],
+        ["Though time goes by, I won't forget", "Our promise in that classroom"],
+      ],
+      chorus: [
+        ["Like the sunlight of those school days", "We truly shone so bright"],
+        ["Even on the day we graduate", "We'll smile and say goodbye"],
+      ],
+      verse2: [
+        ["Doodles secretly left on the desk", "And our crooked little names"],
+        ["The snack bar line at P.E. time", "Back then we were all so happy"],
+      ],
+      bridge: [
+        ["Though we can never go back there", "This heart stays just the same"],
+        ["We in the faded old photographs", "Are still smiling today"],
+      ],
+      finalExtra: [
+        ["Remember us from those days", "The days we laughed without a dream"],
+        ["Even when the graduation bell rings", "Our spring keeps going on"],
+      ],
+      outro: [
+        ["Even after the classroom door closes", "This song will still remain"],
+        ["Goodbye, our school days", "May they shine forever more"],
+      ],
+    },
+  },
+
+  /* 11. 계절·가을 바람 */
+  {
+    id: "autumn",
+    emoji: "🍂",
+    label: "계절·가을 바람",
+    story: "낙엽 지는 길을 걸으며 스쳐 가는 가을 바람과 계절의 그리움을 담은 이야기",
+    keywords: ["가을", "낙엽", "단풍", "autumn", "fall leaves", "maple"],
+    instrument: { ko: "잔잔한 어쿠스틱 기타와 피아노, 가을 바람 같은 스트링", en: "gentle acoustic guitar, piano, and autumn-breeze strings" },
+    ko: {
+      intro: [
+        ["낙엽이 한 잎씩 떨어져", "가을 길이 물들어 와"],
+        ["바람이 스쳐 간 자리에", "잊었던 기억이 떠올라"],
+      ],
+      verse1: [
+        ["가로수 길을 걸어가다", "그 사람이 또 생각나"],
+        ["스카프를 고쳐 매고서", "고개를 살짝 들어 봐"],
+      ],
+      pre: [
+        ["계절은 자꾸만 흘러가", "우리도 변해 가는데"],
+        ["가을 냄새가 나면 말야", "네 얼굴이 그려져 와"],
+      ],
+      chorus: [
+        ["가을 바람이 불어오면", "그날의 우리가 보여"],
+        ["낙엽처럼 흩어진 마음", "아직 너를 그리워해"],
+      ],
+      verse2: [
+        ["주황빛으로 물든 길 위로", "해가 짧아져만 가고"],
+        ["따뜻한 차 한 잔 들고서", "창밖을 조용히 바라봐"],
+      ],
+      bridge: [
+        ["계절이 바뀌어도 기억은", "그 자리에 남아 있어"],
+        ["찬 바람이 불어와도", "이 마음은 참 따뜻해"],
+      ],
+      finalExtra: [
+        ["가을아 천천히 가 줘", "이 마음을 담고 갈게"],
+        ["낙엽 위를 걸어가며", "오늘도 너를 불러 봐"],
+      ],
+      outro: [
+        ["첫눈이 오기 전까지", "이 가을을 안고 살게"],
+        ["가을 바람아 잘 가요", "내년 가을 또 만나요"],
+      ],
+    },
+    en: {
+      intro: [
+        ["Leaves fall one by one", "The autumn road is painted gold"],
+        ["Where the wind has brushed past", "Forgotten memories rise again"],
+      ],
+      verse1: [
+        ["Walking down the tree-lined street", "I think of that person again"],
+        ["I fix the scarf around my neck", "And lift my head a little"],
+      ],
+      pre: [
+        ["The seasons keep on slipping by", "And we keep changing too"],
+        ["When I smell the autumn air", "Your face comes back to me"],
+      ],
+      chorus: [
+        ["When the autumn wind comes blowing in", "I see us as we were that day"],
+        ["A heart scattered like the leaves", "Still I miss you so"],
+      ],
+      verse2: [
+        ["On the road painted in orange light", "The days grow short again"],
+        ["Holding a warm cup of tea", "I quietly look outside"],
+      ],
+      bridge: [
+        ["Though seasons change, the memory", "Stays right where it was"],
+        ["Even when the cold wind blows", "This heart stays warm"],
+      ],
+      finalExtra: [
+        ["Autumn, please go slowly now", "I'll carry this heart with me"],
+        ["Walking over fallen leaves", "I call your name again today"],
+      ],
+      outro: [
+        ["Until the first snow falls", "I'll hold this autumn close"],
+        ["Goodbye, autumn wind", "See you again next year"],
+      ],
+    },
+  },
+
+  /* 12. 여행·바다로 떠나기 */
+  {
+    id: "sea",
+    emoji: "🌊",
+    label: "여행·바다로 떠나기",
+    story: "짐을 가볍게 챙겨 바다로 떠나, 파도 소리와 넓은 하늘에 마음을 맡기는 여행",
+    keywords: ["바다", "여행", "파도", "해변", "바닷가", "travel", "ocean", "sea", "beach", "trip"],
+    instrument: { ko: "청량한 어쿠스틱 기타와 가벼운 드럼, 파도 같은 신스 패드", en: "bright acoustic guitar, light drums, and wave-like synth pads" },
+    ko: {
+      intro: [
+        ["가벼운 가방 하나 메고", "바다로 떠나고 싶어"],
+        ["창밖에 바다가 보이면", "벌써 마음이 설레요"],
+      ],
+      verse1: [
+        ["기차역 플랫폼 바람을 맞으며", "설레는 마음으로 걸어가"],
+        ["파란 하늘이 펼쳐지면", "모든 걱정이 날아가"],
+      ],
+      pre: [
+        ["멀리 바다가 불러와", "우리 지금 당장 떠나요"],
+        ["파도 소리 들려오면", "내 마음이 환해져요"],
+      ],
+      chorus: [
+        ["바다로 떠나자 멀리멀리", "파도에 마음을 맡겨"],
+        ["끝없는 하늘 아래에서", "나는 참 자유로워져"],
+      ],
+      verse2: [
+        ["맨발로 모래를 밟으며", "한 걸음씩 천천히 걸어"],
+        ["수평선 너머로 해가 져", "하늘이 붉게 물들어"],
+      ],
+      bridge: [
+        ["모두 잊고 싶은 날이면", "여기 바다로 달려와"],
+        ["파도가 쓸어 간 자리엔", "새로운 내가 서 있어"],
+      ],
+      finalExtra: [
+        ["여행의 끝은 없어요", "우리는 계속 걸어가"],
+        ["파도야 반가워 인사해", "오늘의 나는 행복해"],
+      ],
+      outro: [
+        ["노을 진 바다를 등지고", "천천히 집으로 가며"],
+        ["다음 여행을 꿈꾸며", "오늘도 힘차게 살아요"],
+      ],
+    },
+    en: {
+      intro: [
+        ["With one light bag on my shoulder", "I want to leave for the sea"],
+        ["When the ocean shows outside the window", "My heart flutters already"],
+      ],
+      verse1: [
+        ["On the platform in the station wind", "I walk on with a fluttering heart"],
+        ["When the blue sky opens wide", "All my worries fly away"],
+      ],
+      pre: [
+        ["The faraway sea is calling us", "Let us leave right now"],
+        ["When I hear the sound of waves", "My heart turns bright again"],
+      ],
+      chorus: [
+        ["Let us go to the sea, far away", "Leave my heart to the waves"],
+        ["Under the endless sky above", "I feel so free"],
+      ],
+      verse2: [
+        ["Walking barefoot on the sand", "One step at a time, slowly"],
+        ["The sun sets beyond the horizon", "The sky is painted red"],
+      ],
+      bridge: [
+        ["On days you want to forget it all", "Run down to the sea"],
+        ["Where the waves have washed away", "A brand new me is standing"],
+      ],
+      finalExtra: [
+        ["A journey has no end", "We keep on walking on"],
+        ["Waves, hello and welcome", "Today I am happy"],
+      ],
+      outro: [
+        ["Turning from the sunset sea", "On the way back home"],
+        ["Dreaming of the next trip", "I live on with all my heart"],
+      ],
+    },
+  },
+
+  /* 13. 재회·오랜 친구 */
+  {
+    id: "friends",
+    emoji: "🤝",
+    label: "재회·오랜 친구",
+    story: "오랜만에 만난 친구들과 밤새 나누는 옛날 이야기, 변치 않은 우정의 약속",
+    keywords: ["친구", "동창", "재회", "우정", "건배", "오랜 친구", "friend", "reunion", "old friend"],
+    instrument: { ko: "따뜻한 어쿠스틱 기타와 아코디언, 잔잔한 라이브 드럼", en: "warm acoustic guitar, accordion, and soft live drums" },
+    ko: {
+      intro: [
+        ["오랜만에 만난 얼굴들", "하나도 낯설지 않아"],
+        ["십 년이 지나도 우리는", "그날의 우리 그대로"],
+      ],
+      verse1: [
+        ["서로의 머리카락 보며", "너도 늙었네 웃어 봐"],
+        ["기억을 하나씩 꺼내면", "밤새도록 말이 많아"],
+      ],
+      pre: [
+        ["그때는 몰랐던 마음들을", "이제서야 알 것 같아"],
+        ["지나온 세월이 아파도", "우리는 지금 여기 있어"],
+      ],
+      chorus: [
+        ["오랜 친구야 반가워", "오늘 밤 우리 건배해"],
+        ["변치 않을 우리 우정", "영원히 함께해 줘요"],
+      ],
+      verse2: [
+        ["취한 목소리로 옛날엔", "그랬다며 웃음 짓지"],
+        ["사진 속 우리 어색해도", "그게 참 좋았던 거야"],
+      ],
+      bridge: [
+        ["각자의 길을 걸어가도", "가끔은 생각나는 거야"],
+        ["힘들 때 언제든 불러 줘", "내가 달려갈 테니까"],
+      ],
+      finalExtra: [
+        ["친구야 고맙고 사랑해", "말하지 않아도 알아"],
+        ["다음에 또 만나기로", "우리 새끼 손가락 걸어"],
+      ],
+      outro: [
+        ["헤어지는 게 아쉬워도", "환하게 웃으며 보내 줄게"],
+        ["언제든 다시 만나자", "우리의 우정 영원히"],
+      ],
+    },
+    en: {
+      intro: [
+        ["Faces I haven't seen in so long", "Not one of them feels strange"],
+        ["Even after ten years pass", "We are who we were that day"],
+      ],
+      verse1: [
+        ["Looking at each other's gray hair", "You got old too, we laugh"],
+        ["Pulling out one memory at a time", "We talk all through the night"],
+      ],
+      pre: [
+        ["The feelings we did not know back then", "Now I think I understand"],
+        ["Though the years behind us hurt", "We are right here now"],
+      ],
+      chorus: [
+        ["Old friend, how good to see you", "Let us raise a toast tonight"],
+        ["Our friendship will never change", "Stay with me forever"],
+      ],
+      verse2: [
+        ["In a tipsy voice, back then", "You smiled and said that is how it was"],
+        ["Even if we look awkward in the photos", "That was truly wonderful"],
+      ],
+      bridge: [
+        ["Though we walk our separate roads", "Sometimes I think of you"],
+        ["Whenever it's hard, call me", "I will run to you"],
+      ],
+      finalExtra: [
+        ["My friend, thank you and I love you", "You know without a word"],
+        ["Let us meet again next time", "Link our little fingers now"],
+      ],
+      outro: [
+        ["Even though parting is bittersweet", "I'll smile and let you go"],
+        ["Let us meet again anytime", "Our friendship lasts forever"],
+      ],
+    },
+  },
+
+  /* 14. 신앙·은혜와 감사 */
+  {
+    id: "faith",
+    emoji: "✝️",
+    label: "신앙·은혜와 감사",
+    story: "십자가 은혜에 감사하며, 어두운 밤에도 임재를 신뢰하는 찬양의 고백",
+    keywords: ["은혜", "감사", "찬양", "예배", "십자가", "구원", "ccm", "worship", "grace", "praise", "blessed"],
+    instrument: { ko: "잔잔한 피아노와 워십 기타, 따뜻한 스트링과 합창", en: "gentle piano, worship guitar, warm strings, and choir harmonies" },
+    ko: {
+      intro: [
+        ["십자가 아래 무릎 꿇고", "당신의 은혜 고백해"],
+        ["어두운 밤에도 나를 비추는", "한 줄기 빛을 바라봐"],
+      ],
+      verse1: [
+        ["지치고 힘들었던 날에도", "나를 붙들어 주셨어"],
+        ["세상이 나를 버려도", "주님은 나를 찾았네"],
+      ],
+      pre: [
+        ["내 삶의 짐을 내려놓고", "주님께 가까이 가요"],
+        ["두 손을 높이 들어 올려", "찬양을 올려 드려요"],
+      ],
+      chorus: [
+        ["은혜 아니면 살 수 없어", "감사하며 노래해요"],
+        ["십자가 사랑 영원해", "나를 이끌어 가세요"],
+      ],
+      verse2: [
+        ["넘어질 때마다 일으켜", "손잡아 주신 그 사랑"],
+        ["말로 다 할 수 없어도", "이 마음으로 고백해"],
+      ],
+      bridge: [
+        ["광야를 지나도 두렵지 않아", "주님 곁에 있으니까"],
+        ["주의 이름 높여 부르면", "참 평안이 내려와요"],
+      ],
+      finalExtra: [
+        ["받은 은혜 감사해요", "찬양을 멈추지 않아"],
+        ["이 노래 주님께 드려", "영원토록 찬양해요"],
+      ],
+      outro: [
+        ["주님께 모든 영광을", "영원히 감사드려요"],
+        ["아멘이라 찬양해요", "평안 가득 채워 주세요"],
+      ],
+    },
+    en: {
+      intro: [
+        ["Kneeling down before the cross", "I confess Your grace today"],
+        ["Even in the dark night, the light", "That shines on me I look to"],
+      ],
+      verse1: [
+        ["Even on days I was tired and weak", "You held me in Your hand"],
+        ["Even if the world turns from me", "You came and found me still"],
+      ],
+      pre: [
+        ["I lay down the burdens of my life", "And come closer to You"],
+        ["I lift my two hands high above", "And send my praise to You"],
+      ],
+      chorus: [
+        ["Without Your grace I cannot live", "With thanks I sing to You"],
+        ["The love of the cross is forever", "Lead me on, I pray"],
+      ],
+      verse2: [
+        ["Every time I fell, You raised me up", "That love that held my hand"],
+        ["Words cannot tell it all", "My heart confesses now"],
+      ],
+      bridge: [
+        ["Through the wilderness I am not afraid", "You are right by my side"],
+        ["When I lift Your holy name", "True peace comes over me"],
+      ],
+      finalExtra: [
+        ["For the grace I have received", "I will never stop my praise"],
+        ["I give this song to You, Lord", "I praise You forever more"],
+      ],
+      outro: [
+        ["All glory to You, Lord", "I thank You forever more"],
+        ["Amen, amen, I sing praise", "Fill me with Your peace"],
+      ],
+    },
+  },
+
+  /* 15. 반려동물·기다림 */
+  {
+    id: "pet",
+    emoji: "🐾",
+    label: "반려동물·기다림",
+    story: "현관 앞에서 꼬리를 흔들며 기다리는 반려견과의 하루, 작은 발바닥이 주는 큰 사랑",
+    keywords: ["반려", "강아지", "고양이", "반려견", "반려묘", "꼬리", "산책", "멍멍", "dog", "cat", "puppy", "pet"],
+    instrument: { ko: "귀여운 우쿨렐레와 벨, 포근한 피아노", en: "sweet ukulele, bells, and cozy piano" },
+    ko: {
+      intro: [
+        ["현관 앞에서 꼬리를 흔들며", "오늘도 나를 기다려"],
+        ["작은 발바닥 소리가", "내 하루를 다 녹여요"],
+      ],
+      verse1: [
+        ["문을 열면 달려오는 너", "반가워 꼬리를 흔들어"],
+        ["말을 못 해도 난 알아", "내가 슬플 때면 와서"],
+      ],
+      pre: [
+        ["하루 종일 집을 비워도", "넌 늘 그 자리에 있어"],
+        ["작은 꼬리 흔드는 걸 보면", "모든 게 다 괜찮아져"],
+      ],
+      chorus: [
+        ["작은 발바닥 나의 친구야", "오늘도 너무 고마워"],
+        ["기다려 준 그 마음에", "내가 노래를 부를게"],
+      ],
+      verse2: [
+        ["산책길 위에 그림자", "너와 나 발맞춰 걸어"],
+        ["작은 혀끝으로 내 손등", "간지럽게 핥아 주지"],
+      ],
+      bridge: [
+        ["네가 아파 보일 때면", "가슴이 철렁 내려앉아"],
+        ["오래오래 곁에 있어", "내가 꼭 지켜 줄게요"],
+      ],
+      finalExtra: [
+        ["반려라는 말보다는", "가족이라 불러 줄게"],
+        ["작은 발이 남긴 온기", "오늘 밤도 안고 잘게"],
+      ],
+      outro: [
+        ["잘 자라 나의 작은 친구", "우리 내일 또 산책 가요"],
+        ["꼬리 흔드는 너라서", "넌 내 하루의 전부야"],
+      ],
+    },
+    en: {
+      intro: [
+        ["At the door, wagging your tail", "You wait for me again today"],
+        ["The sound of little paws", "Makes my whole day melt"],
+      ],
+      verse1: [
+        ["When I open the door you run to me", "Hello, wag your tail"],
+        ["You can't speak but I know", "When I'm sad you come to me"],
+      ],
+      pre: [
+        ["Even when I leave the house all day", "You are always in that spot"],
+        ["When I see that little tail wagging", "Everything turns out fine"],
+      ],
+      chorus: [
+        ["Little paws, my dear friend", "Thank you so much today"],
+        ["For the heart that waited for me", "I will sing you this song"],
+      ],
+      verse2: [
+        ["On the walk, our two shadows", "Step in step together"],
+        ["With the tip of your little tongue", "You lick my hand so gently"],
+      ],
+      bridge: [
+        ["When you look like you're in pain", "My heart drops to the floor"],
+        ["Stay with me for a long, long time", "I will surely protect you"],
+      ],
+      finalExtra: [
+        ["More than the word pet", "I will call you family"],
+        ["The warmth your little feet left", "I'll hold it close tonight"],
+      ],
+      outro: [
+        ["Good night, my little friend", "Let us walk again tomorrow"],
+        ["You with the wagging tail", "You are my whole day"],
+      ],
+    },
+  },
+
+  /* 16. 새벽·혼자 있는 방 */
+  {
+    id: "dawnroom",
+    emoji: "🌌",
+    label: "새벽·혼자 있는 방",
+    story: "불 꺼진 방 안, 새벽의 적막 속에서 혼자 생각에 잠기는 조용한 이야기",
+    keywords: ["혼자", "혼자 있는", "빈 방", "있는 방", "새벽", "불면", "이불", "적막", "dawn", "alone", "empty room", "insomnia"],
+    instrument: { ko: "낮은 피아노와 공간감 있는 신스 패드, 먼 새소리", en: "low piano, spacious synth pads, and distant morning birds" },
+    ko: {
+      intro: [
+        ["불을 끈 방에 혼자 앉아", "시계 소리만 들려와"],
+        ["창밖은 아직 어두운데", "새벽이 천천히 다가와"],
+      ],
+      verse1: [
+        ["휴대폰 불빛을 끄고서", "그냥 천장을 바라봐"],
+        ["생각이 꼬리를 물고서", "잠은 어느새 달아나"],
+      ],
+      pre: [
+        ["오늘의 말들을 되새기며", "혼자 조용히 웃어 봐"],
+        ["아무도 모르는 이 밤이", "나의 편이 되어 줘요"],
+      ],
+      chorus: [
+        ["새벽 혼자 있는 방 안에서", "오늘의 나를 안아 줘"],
+        ["적막 위로 퍼지는 노래", "이 밤을 지켜 줄게요"],
+      ],
+      verse2: [
+        ["벽에 걸린 옛 사진 속", "웃고 있는 내가 보여"],
+        ["창문 틈으로 들어오는", "차가운 새벽 바람도"],
+      ],
+      bridge: [
+        ["누군가에게는 잠들 시간", "내겐 깨어 있는 밤이야"],
+        ["새벽이 오면 잠시라도", "살며시 눈을 붙여 볼게"],
+      ],
+      finalExtra: [
+        ["고요한 이 밤이 지나면", "내일이 찾아와 줄 거야"],
+        ["혼자가 아니란 걸 알아", "이 노래가 있는걸요"],
+      ],
+      outro: [
+        ["창밖이 밝아 오기 전에", "조금만 눈을 감아 봐"],
+        ["고요한 새벽아 안녕", "내일 밤에 또 만나요"],
+      ],
+    },
+    en: {
+      intro: [
+        ["Sitting alone in the dark room", "I only hear the clock"],
+        ["Outside the window is still dark", "The dawn comes slowly near"],
+      ],
+      verse1: [
+        ["I turn off the glow of my phone", "And stare at the ceiling"],
+        ["My thoughts chase round and round", "Sleep slips farther away"],
+      ],
+      pre: [
+        ["I replay the words of today", "And smile to myself"],
+        ["This night nobody knows", "Please be on my side now"],
+      ],
+      chorus: [
+        ["Alone in this room at dawn", "Hold today's me close"],
+        ["A song spreading over the silence", "Keep this night for me"],
+      ],
+      verse2: [
+        ["In the old photo on the wall", "I see myself smiling"],
+        ["Through the gap in the window", "The cold dawn wind comes in"],
+      ],
+      bridge: [
+        ["For someone it is time to sleep", "For me it is a waking night"],
+        ["When dawn comes, just for a while", "I'll try closing my eyes"],
+      ],
+      finalExtra: [
+        ["When this quiet night passes", "Tomorrow will come find me"],
+        ["I know I'm not alone", "This song is here with me"],
+      ],
+      outro: [
+        ["Before the window lightens up", "Close my eyes a little now"],
+        ["Quiet dawn, goodbye", "See you again tomorrow night"],
+      ],
+    },
+  },
+
+  /* 17. 청춘·도전과 꿈 */
+  {
+    id: "challenge",
+    emoji: "🏆",
+    label: "청춘·도전과 꿈",
+    story: "땀 흘린 연습실과 무대 위에서 꿈을 향해 다시 일어서는 도전의 이야기",
+    keywords: ["도전", "무대", "오디션", "연습", "노력", "꿈을 향", "challenge", "stage", "audition", "dream big"],
+    instrument: { ko: "힘찬 드럼과 신나는 일렉기타, 상승하는 신스 브라스", en: "driving drums, energetic electric guitar, and rising synth brass" },
+    ko: {
+      intro: [
+        ["연습실 불빛은 꺼지지 않아", "오늘도 땀방울 흘려"],
+        ["무대 위 조명이 켜지면", "내 심장이 크게 뛰어"],
+      ],
+      verse1: [
+        ["넘어진 곳에 다시 서서", "먼지를 털어 내고서"],
+        ["눈물은 삼키고 웃으며", "한 번 더 크게 노래해"],
+      ],
+      pre: [
+        ["누가 뭐라 해도 괜찮아", "나는 나를 믿을 거야"],
+        ["지금은 작은 불빛도", "결국엔 별이 될 거야"],
+      ],
+      chorus: [
+        ["꿈을 향해 달려가요", "넘어져도 다시 일어나"],
+        ["뜨거운 이 가슴으로", "무대 위를 환히 밝혀요"],
+      ],
+      verse2: [
+        ["새벽 연습실 거울 앞", "지친 나를 보고 웃어"],
+        ["몇 번을 다시 넘어져도", "난 포기할 수 없잖아"],
+      ],
+      bridge: [
+        ["무대 조명이 꺼진 뒤에도", "이 노래는 계속돼요"],
+        ["포기하고 싶던 그 순간", "너의 박수가 들려와"],
+      ],
+      finalExtra: [
+        ["한 번 더 힘껏 노래해", "오늘의 나를 꼭 믿어"],
+        ["꿈은 아직 끝나지 않아", "우리의 무대는 여기야"],
+      ],
+      outro: [
+        ["불을 끄고 문을 닫아도", "이 노래는 남아 있어"],
+        ["다음 무대에서 만나", "꼭 웃으며 인사해요"],
+      ],
+    },
+    en: {
+      intro: [
+        ["The practice room light never goes out", "I sweat it out again today"],
+        ["When the stage lights turn on", "My heart beats loud and fast"],
+      ],
+      verse1: [
+        ["Standing again where I had fallen", "Brushing off the dust"],
+        ["Swallowing tears and smiling", "I sing one more time, louder now"],
+      ],
+      pre: [
+        ["Whatever they say, it's alright", "I will believe in myself"],
+        ["Even a small light right now", "Will become a star at last"],
+      ],
+      chorus: [
+        ["Run toward the dream", "Even if I fall, I get up again"],
+        ["With this burning heart of mine", "Light up the stage"],
+      ],
+      verse2: [
+        ["Before the mirror in the dawn practice room", "I look at tired me and smile"],
+        ["No matter how many times I fall", "I cannot give it up"],
+      ],
+      bridge: [
+        ["Even after the stage lights go out", "The song keeps going on"],
+        ["That moment I wanted to quit", "I hear your applause"],
+      ],
+      finalExtra: [
+        ["Sing one more time with all my might", "Believe in today's me"],
+        ["The dream is not over yet", "Our stage is right here"],
+      ],
+      outro: [
+        ["Even with the lights off and doors closed", "This song will still remain"],
+        ["See you on the next stage", "We'll smile and say hello"],
+      ],
+    },
+  },
+
+  /* 18. 결혼·평생의 약속 */
+  {
+    id: "wedding",
+    emoji: "💍",
+    label: "결혼·평생의 약속",
+    story: "꽃길 위에서 손을 잡고, 평생을 함께하자는 약속을 건네는 결혼식 이야기",
+    keywords: ["결혼", "웨딩", "신부", "신랑", "반지", "평생", "wedding", "bride", "groom", "marriage", "vow"],
+    instrument: { ko: "맑은 피아노와 스트링, 반짝이는 하프와 벨", en: "bright piano, strings, shimmering harp, and bells" },
+    ko: {
+      intro: [
+        ["흰 꽃이 가득한 길 위로", "우리 둘이서 걸어가"],
+        ["오늘 이 순간을 위해", "얼마나 기다렸는지"],
+      ],
+      verse1: [
+        ["떨리는 손을 꼭 잡고", "우리 눈을 마주 보며"],
+        ["오늘부터 내 사람이야", "약속해 줄게 평생을"],
+      ],
+      pre: [
+        ["울컥하는 마음을 안고", "한 걸음씩 나아가요"],
+        ["이제 혼자가 아니야", "내 손을 꼭 잡아 줘요"],
+      ],
+      chorus: [
+        ["평생을 함께하자는", "그 말이 나의 전부야"],
+        ["오늘 우리의 이 약속", "영원히 변하지 않아"],
+      ],
+      verse2: [
+        ["반지를 끼며 웃는 네 얼굴", "내가 더더욱 행복해"],
+        ["함께 걷는 이 길 위에", "꽃길처럼 펼쳐져요"],
+      ],
+      bridge: [
+        ["다투는 날이 있어도", "손을 절대 놓지 않을게"],
+        ["세월이 지나고 늙어도", "너의 손을 꼭 잡을게"],
+      ],
+      finalExtra: [
+        ["오늘 우리를 축복해", "박수 소리 가득해요"],
+        ["사랑해요 내 사람아", "평생 곁에 있어 줄게"],
+      ],
+      outro: [
+        ["마지막 꽃잎이 날려도", "우리는 영원히 함께"],
+        ["다음 생에도 너와 나", "다시 함께 걷고 싶어"],
+      ],
+    },
+    en: {
+      intro: [
+        ["On the path full of white flowers", "The two of us walk on"],
+        ["For this very moment today", "How long we waited"],
+      ],
+      verse1: [
+        ["Holding your trembling hand so tight", "Looking into each other's eyes"],
+        ["From today you are my person", "I promise you a lifetime"],
+      ],
+      pre: [
+        ["Holding this overwhelming heart", "We take one step at a time"],
+        ["Now I am not alone", "Please hold my hand so tight"],
+      ],
+      chorus: [
+        ["To spend my whole life together", "Those words are all of me"],
+        ["This promise of ours today", "Will never ever change"],
+      ],
+      verse2: [
+        ["Your smiling face as I slip on the ring", "I am even happier"],
+        ["The road we walk together", "Opens up like a path of flowers"],
+      ],
+      bridge: [
+        ["Even on days we may argue", "I will never let go of your hand"],
+        ["Through the years and when we grow old", "I will hold your hand so tight"],
+      ],
+      finalExtra: [
+        ["Bless us today, everyone", "Applause fills up the room"],
+        ["I love you, my person", "I will stay by your side for life"],
+      ],
+      outro: [
+        ["Even as the last petals fly", "We are together always"],
+        ["In the next life too, you and I", "I want to walk together"],
+      ],
+    },
+  },
+
+  /* 19. 고향·어릴 적 골목 */
+  {
+    id: "childhood",
+    emoji: "🏘️",
+    label: "고향·어릴 적 골목",
+    story: "해 질 녘 골목길에서 쫄래쫄래 뛰놀던 어릴 적 동네의 추억",
+    keywords: ["어릴 적", "어린 시절", "골목", "동네", "옛날", "추억", "childhood", "alley", "old neighbor"],
+    instrument: { ko: "동요 같은 피아노 멜로디와 어쿠스틱 기타, 먼 마을의 앰비언스", en: "playful piano melody, acoustic guitar, and distant village ambience" },
+    ko: {
+      intro: [
+        ["해 질 녘 골목길 끝에서", "누군가 나를 불러요"],
+        ["어릴 적 동네 골목길", "그 향기가 떠올라요"],
+      ],
+      verse1: [
+        ["쫄래쫄래 뛰어놀던 길", "구슬치기 하던 마당"],
+        ["해가 지면 불러 대도", "대답 없던 그 시절이"],
+      ],
+      pre: [
+        ["엄마의 밥 짓는 냄새", "아직도 코끝에 남아"],
+        ["그때로 돌아가고 싶어", "이 마음은 참 간절해"],
+      ],
+      chorus: [
+        ["어릴 적 골목길 위에서", "우리 다시 만나 볼까요"],
+        ["그리운 동네 친구들", "모두 잘 지내고 있니"],
+      ],
+      verse2: [
+        ["물총 싸움 하던 여름", "그 땀 냄새가 그리워"],
+        ["골목 끝 구멍가게에서", "사탕 하나가 세상 전부"],
+      ],
+      bridge: [
+        ["동네를 벗어나 멀리 와도", "내 마음은 그대로야"],
+        ["해 질 녘 놀이터 그네", "아직도 흔들리고 있어"],
+      ],
+      finalExtra: [
+        ["어릴 적 그 골목길로", "내 마음이 달려가요"],
+        ["추억아 안녕 잘 있니", "오늘도 너를 불러요"],
+      ],
+      outro: [
+        ["커진 내가 돌아가도", "이 골목은 그대로야"],
+        ["어릴 적 나에게 안녕", "잘 자라서 인사해요"],
+      ],
+    },
+    en: {
+      intro: [
+        ["At the end of the alley at sunset", "Someone is calling me"],
+        ["The old neighborhood alley", "That scent comes back to me"],
+      ],
+      verse1: [
+        ["The road where I ran and skipped along", "The yard where we played marbles"],
+        ["Even when the sun went down and called", "That time with no reply"],
+      ],
+      pre: [
+        ["The smell of my mother's cooking rice", "Still stays in my nose"],
+        ["I want to go back to that time", "This heart is longing so"],
+      ],
+      chorus: [
+        ["On the alley of my childhood", "Shall we meet again someday"],
+        ["Dear friends of that old town", "Are you all doing well"],
+      ],
+      verse2: [
+        ["The summer of our water gun fights", "I miss that smell of sweat"],
+        ["The little shop at the alley's end", "One candy was the whole world"],
+      ],
+      bridge: [
+        ["Even far from that old town", "My heart stays just the same"],
+        ["The swing at the sunset playground", "Is still swaying now"],
+      ],
+      finalExtra: [
+        ["To that alley of my childhood", "My heart runs back again"],
+        ["Memory, hello, how are you", "I call you again today"],
+      ],
+      outro: [
+        ["Even grown up and coming back", "This alley is the same"],
+        ["Hello to my childhood me", "You grew up well, I say"],
+      ],
+    },
+  },
+
+  /* 20. 다시 시작·새 출발 */
+  {
+    id: "restart",
+    emoji: "🔁",
+    label: "다시 시작·새 출발",
+    story: "실패와 아픔을 뒤로하고, 두 번째 첫걸음을 내딛는 새 출발의 이야기",
+    keywords: ["다시 시작", "새 출발", "재기", "두 번째", "극복", "이겨", "restart", "second chance", "start again", "try again"],
+    instrument: { ko: "잔잔한 피아노로 시작해 점점 커지는 스트링과 드럼", en: "quiet piano building into soaring strings and drums" },
+    ko: {
+      intro: [
+        ["주저앉았던 그 자리에서", "다시 한 번 일어나요"],
+        ["넘어진 그 자국 위로", "새싹이 훌쩍 돋아나"],
+      ],
+      verse1: [
+        ["실패란 이름의 벽 앞에", "한참 동안 울었어요"],
+        ["터진 무릎 털고 일어나", "한 걸음 더 나아가요"],
+      ],
+      pre: [
+        ["어제의 나는 넘어졌어", "오늘도 다시 일어나"],
+        ["두 번째 기회가 왔어", "꼭 놓치지 않을 거야"],
+      ],
+      chorus: [
+        ["다시 시작하는 거야", "다시 일어서는 거야"],
+        ["새 출발 앞에 선 나는", "이제는 두렵지 않아"],
+      ],
+      verse2: [
+        ["넘어진 횟수만큼 나는", "전보다 더 단단해졌어"],
+        ["먼지 묻은 어제를 털고", "새 문을 활짝 열어요"],
+      ],
+      bridge: [
+        ["처음엔 남들보다 느려도", "괜찮아 나만의 길이야"],
+        ["차가운 바람이 불어도", "나는 멈추지 않아요"],
+      ],
+      finalExtra: [
+        ["두 번째 첫걸음 떼는", "오늘의 내가 참 좋아"],
+        ["새 출발 노래를 불러", "다시 힘껏 뛰어 볼 거야"],
+      ],
+      outro: [
+        ["문을 열고 밖으로 나가", "새로운 아침이 왔어"],
+        ["다시 시작하는 오늘이", "내일을 빛나게 해요"],
+      ],
+    },
+    en: {
+      intro: [
+        ["From the place where I had fallen", "I stand up once again"],
+        ["Above the marks where I once fell", "A little sprout comes up"],
+      ],
+      verse1: [
+        ["Before the wall named failure", "I cried for such a long time"],
+        ["I brush off my scraped knees and rise", "One more step forward now"],
+      ],
+      pre: [
+        ["Yesterday's me fell down again", "Today I rise once more"],
+        ["A second chance has come to me", "I won't let it slip by"],
+      ],
+      chorus: [
+        ["This is a brand new start", "I am standing up again"],
+        ["Standing here before the new start", "I am no longer afraid"],
+      ],
+      verse2: [
+        ["As many times as I have fallen", "I have grown even stronger"],
+        ["Dusting off the dusty yesterday", "I open a brand new door"],
+      ],
+      bridge: [
+        ["Even if I'm slower than the rest", "It's okay, my own road"],
+        ["Even when the cold wind blows", "I will not stop at all"],
+      ],
+      finalExtra: [
+        ["Taking a second first step", "I love today's me so"],
+        ["I sing a song of a new start", "I will run hard again"],
+      ],
+      outro: [
+        ["I open the door and step outside", "A brand new morning is here"],
+        ["Today that starts again", "Makes tomorrow shine so bright"],
+      ],
+    },
+  },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -1132,6 +2182,46 @@ const MOOD_POETIC: Record<LyricMoodId, Record<LyricLang, string[]>> = {
     ko: ["거대한 물결이 우리를 부르네", "멀고 먼 길 위에 운명이 빛나", "하늘 끝까지 소리 높여 외쳐"],
     en: ["A mighty wave calls out to us", "On a long and distant road, destiny shines", "Shout out until the edge of the sky"],
   },
+  longing: {
+    ko: ["가슴 한켠에 그리움이 번져", "그 시절 어딘가에 네가 있어", "달빛 따라 그리움이 흘러와"],
+    en: ["Longing spreads through a corner of my heart", "Somewhere in those days, you are still there", "Along the moonlight, longing flows to me"],
+  },
+  comfort: {
+    ko: ["괜찮단 말에 마음이 녹아", "토닥이는 손길이 잠을 재워", "내일은 조금 더 맑아질 거야"],
+    en: ["Those words it's okay melt my heart", "A pat on my back rocks me to sleep", "Tomorrow will be a little clearer"],
+  },
+  nostalgia: {
+    ko: ["낡은 사진 속 햇살이 번져", "그때 우리가 참 좋았어", "추억이란 이름으로 안아 봐"],
+    en: ["Old sunlight spreads across faded photos", "We were so good back then", "I hold it close under the name of memory"],
+  },
+  gratitude: {
+    ko: ["감사하다는 말이 모자라", "받은 사랑을 노래합니다", "이 마음 가득한 은혜 감사해"],
+    en: ["The words thank you are not enough", "I sing about the love I received", "My heart is full of grace and thanks"],
+  },
+  anger: {
+    ko: ["차오르는 울분을 삼키지 마", "소리쳐 부숴 버려 이 밤을", "통쾌하게 웃어 버리는 거야"],
+    en: ["Don't swallow the anger rising inside", "Shout and break this night apart", "Throw your head back and laugh it off"],
+  },
+  loneliness: {
+    ko: ["켜지 않은 불빛 속에 앉아", "빈 방 가득 쓸쓸함이 차고", "아무도 없는 밤이 길어"],
+    en: ["Sitting in the light I never turned on", "Loneliness fills this empty room", "The night without anyone is so long"],
+  },
+  healing: {
+    ko: ["따뜻한 차 한 잔에 마음을 놓고", "창문 열어 신선한 바람 마셔", "천천히 숨 쉬며 나를 안아 봐"],
+    en: ["Let my heart rest beside a warm cup of tea", "Open the window and breathe the fresh air", "Breathe slow and hold yourself close"],
+  },
+  reunion: {
+    ko: ["다시 만난 너의 두 손을 잡고", "변한 것 없이 웃어 주는 너", "우리의 약속을 다시 새겨"],
+    en: ["I hold your two hands, meeting you again", "You smile like nothing ever changed", "We write our promise once again"],
+  },
+  rebellion: {
+    ko: ["정해진 길은 걷지 않아", "내 멋대로 달려갈 거야", "목소리 높여 자유를 외쳐"],
+    en: ["I won't walk the road they set for me", "I'll run wherever my heart says", "Lift my voice and shout for freedom"],
+  },
+  mystery: {
+    ko: ["어둠 속에 숨은 그림자 하나", "촛불이 흔들릴 때마다", "비밀은 조용히 다가와"],
+    en: ["A shadow hiding in the dark", "Every time the candle flickers", "A secret quietly comes closer"],
+  },
 };
 
 /** 장르별 마지막 후렴 끝에 붙는 짧은 애드리브 (장르 색을 가사에 살짝 얹는다) */
@@ -1151,7 +2241,7 @@ const GENRE_ADLIB: Record<string, Record<LyricLang, string>> = {
   lofi: { ko: "(Mmm...)", en: "(Mmm...)" },
 };
 
-const MOOD_ORDER: LyricMoodId[] = ["heartbreak", "love", "hope", "party", "dreamy", "epic"];
+const MOOD_ORDER: LyricMoodId[] = LYRIC_MOOD_IDS;
 
 const MOOD_DEFAULT_THEME: Record<LyricMoodId, string> = {
   heartbreak: "rain",
@@ -1160,6 +2250,16 @@ const MOOD_DEFAULT_THEME: Record<LyricMoodId, string> = {
   party: "youth",
   dreamy: "drive",
   epic: "hope",
+  longing: "hometown",
+  comfort: "comfort",
+  nostalgia: "childhood",
+  gratitude: "faith",
+  anger: "restart",
+  loneliness: "dawnroom",
+  healing: "sea",
+  reunion: "friends",
+  rebellion: "drive",
+  mystery: "dawnroom",
 };
 
 /* ------------------------------------------------------------------ */
@@ -1243,14 +2343,21 @@ function resolveTheme(story: string, moodId: LyricMoodId): { theme: LyricThemeDe
   const lower = story.toLowerCase();
   let best: LyricThemeDef | null = null;
   let bestScore = 0;
+  /* 동점이면 더 긴 키워드로 맞은 주제를 고른다 (예: 「다시 시작」은 youth 의 「시작」보다 restart 의 「다시 시작」) */
+  let bestHitLen = 0;
   for (const theme of LYRIC_THEMES) {
     let score = 0;
+    let hitLen = 0;
     for (const keyword of theme.keywords) {
       const k = keyword.toLowerCase();
-      if (lower.includes(k)) score += k.length >= 2 ? 2 : 1;
+      if (lower.includes(k)) {
+        score += k.length >= 2 ? 2 : 1;
+        if (k.length > hitLen) hitLen = k.length;
+      }
     }
-    if (score > bestScore) {
+    if (score > bestScore || (score > 0 && score === bestScore && hitLen > bestHitLen)) {
       bestScore = score;
+      bestHitLen = hitLen;
       best = theme;
     }
   }

@@ -525,7 +525,7 @@ export function StudioView() {
         >
           <span className="min-w-0">
             <b>🎹 Suno용 프롬프트 도우미</b>
-            <small>Suno v6 황금 순서 프롬프트(13종) + 주제·줄거리로 만드는 시적 완편 가사 · Claude·ChatGPT 가사 &amp; 맞춤 스타일 프롬프트</small>
+            <small>Suno v6 황금 순서 프롬프트(13종) + 분위기 16종·주제 20종 시적 완편 가사 · 노래 제목 · Claude·ChatGPT 가사 &amp; 맞춤 스타일 프롬프트</small>
           </span>
           <span className="sph-toggle-cta">{promptOpen ? "접기 ▲" : "열기 ▼"}</span>
         </button>

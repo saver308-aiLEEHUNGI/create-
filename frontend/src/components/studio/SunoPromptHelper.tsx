@@ -5,7 +5,13 @@ import { Card, SectionTitle } from "@/components/ui";
 import { LinkedAppLinks } from "@/components/LinkedAppLinks";
 import { useSession } from "@/components/SessionProvider";
 import { apiFetch, ApiClientError, errorMessage } from "@/lib/client-api";
-import { buildLyricResult, LYRIC_THEMES, type LyricLang, type LyricDraftResult } from "./suno-lyrics";
+import { buildLyricResult, LYRIC_THEMES, type LyricLang, type LyricDraftResult, type LyricMoodId } from "./suno-lyrics";
+import {
+  buildExternalSunoPrompt,
+  EXTERNAL_PROMPT_BUTTON_LABEL,
+  EXTERNAL_PROMPT_TITLE_MAX,
+  normalizeExternalTitle,
+} from "./suno-external-prompt";
 
 /* ================================================================== */
 /*  🎹 Suno용 프롬프트 도우미                                           */
@@ -13,7 +19,7 @@ import { buildLyricResult, LYRIC_THEMES, type LyricLang, type LyricDraftResult }
 /*  템포를 얹어 Suno용 Style / Exclude / 가사 구조 템플릿을 즉시 조합    */
 /* ================================================================== */
 
-type MoodId = "heartbreak" | "love" | "hope" | "party" | "dreamy" | "epic";
+type MoodId = LyricMoodId;
 type VocalId = "female" | "male" | "duet" | "power" | "husky" | "clear" | "instrumental";
 type TempoId = "genre" | "slow" | "mid" | "fast";
 
@@ -350,9 +356,23 @@ const MOODS: Option<MoodId>[] = [
   { id: "love", emoji: "💕", label: "설렘 · 사랑", en: "romantic, fluttering, sweet and warm, affectionate melody" },
   { id: "hope", emoji: "🌅", label: "희망 · 응원", en: "hopeful, uplifting, inspiring, encouraging bright feeling" },
   { id: "party", emoji: "🎉", label: "신남 · 파티", en: "upbeat, joyful, festive party energy, feel-good groove" },
-  { id: "dreamy", emoji: "🌙", label: "몽환 · 밤", en: "dreamy, nocturnal, atmospheric, hazy and ethereal mood" },
-  { id: "epic", emoji: "🎬", label: "웅장 · 시네마틱", en: "epic, cinematic, grand and dramatic, orchestral scale" },
+  { id: "dreamy", emoji: "🌫️", label: "몽환 · 아련", en: "dreamy, nocturnal, atmospheric, hazy and ethereal mood" },
+  { id: "epic", emoji: "🔥", label: "웅장 · 비장", en: "epic, cinematic, grand and dramatic, orchestral scale" },
+  { id: "longing", emoji: "🌙", label: "그리움 · 회상", en: "longing, wistful, reminiscent atmosphere, tender aching melody" },
+  { id: "comfort", emoji: "🤍", label: "위로 · 치유", en: "comforting, gentle, healing warmth, soothing tender melody" },
+  { id: "nostalgia", emoji: "📷", label: "추억 · 노스탤지어", en: "nostalgic, bittersweet reminiscence, warm vintage atmosphere, sentimental melody" },
+  { id: "gratitude", emoji: "🙏", label: "감사 · 찬양", en: "grateful, heartfelt thanksgiving, worshipful uplift, warm sincere melody" },
+  { id: "anger", emoji: "⚡", label: "분노 · 통쾌", en: "fiery, defiant, cathartic anger, fierce punchy energy" },
+  { id: "loneliness", emoji: "🥀", label: "고독 · 쓸쓸함", en: "solitary, lonely, wistful empty-night atmosphere, sparse melancholy melody" },
+  { id: "healing", emoji: "🍵", label: "힐링 · 휴식", en: "calming, relaxing, peaceful healing mood, soft acoustic warmth" },
+  { id: "reunion", emoji: "🤝", label: "재회 · 약속", en: "heartfelt reunion, hopeful warm embrace, emotional promise" },
+  { id: "rebellion", emoji: "🤘", label: "반향 · 자유", en: "rebellious, defiant, free-spirited punk attitude, raw energetic edge" },
+  { id: "mystery", emoji: "🕯️", label: "미스터리 · 긴장", en: "mysterious, suspenseful, dark intriguing tension, haunting atmosphere" },
 ];
+
+/** 모바일에서 칩이 너무 길게 늘어지지 않도록 먼저 보여 줄 개수 (나머지는 [더보기]) */
+const MOOD_PREVIEW_COUNT = 8;
+const THEME_PREVIEW_COUNT = 8;
 
 const VOCALS: Option<VocalId>[] = [
   { id: "female", emoji: "👩", label: "여성", en: "female lead vocal, clear emotional delivery" },
@@ -547,7 +567,7 @@ const AUTOSAVE_STORAGE_KEY = "kaim:suno-helper:autosave";
 const KEEP_LYRICS_NOTICE =
   "고친/AI 가사를 유지 중이에요. 예시 가사로 바꾸려면 [↩️ 예시로 되돌리기]를 누르세요.";
 
-type CopyKey = "style" | "exclude" | "structure" | "lyrics" | "lyricstags";
+type CopyKey = "style" | "exclude" | "structure" | "lyrics" | "lyricstags" | "external";
 
 interface LyricsUsage {
   month: string;
@@ -590,6 +610,16 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const [tempo, setTempo] = useState<TempoId>("genre");
   const [cleanMix, setCleanMix] = useState(true);
   const [story, setStory] = useState("");
+  /* 노래 제목 (선택) — 입력하면 /api/lyrics 와 외부 요청문에 그대로 전달된다 */
+  const [songTitle, setSongTitle] = useState("");
+  /* 분위기 16종 · 주제 20종 칩 접기/펼치기 (모바일에서 화면을 너무 많이 차지하지 않게 기본 8개만) */
+  const [moodExpanded, setMoodExpanded] = useState(false);
+  const [themeExpanded, setThemeExpanded] = useState(false);
+  /* 📋 붙여넣기 안내 · 외부 Claude/ChatGPT 요청문 상태 */
+  const [pasteHint, setPasteHint] = useState<string | null>(null);
+  const [externalMsg, setExternalMsg] = useState<string | null>(null);
+  const [externalFallbackOpen, setExternalFallbackOpen] = useState(false);
+  const storyRef = useRef<HTMLTextAreaElement | null>(null);
   const [lang, setLang] = useState<LyricLang>("ko");
   /* vocalId 는 초안을 만든 시점의 보컬을 고정한다 — 보컬 칩은 Style/Exclude 만 바꾸고 가사는 건드리지 않는다 */
   const [draft, setDraft] = useState<{ story: string; seed: number; vocalId: VocalId } | null>(null);
@@ -711,6 +741,46 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     const tempoPart = tempo !== "genre" ? `, ${TEMPO_EN[tempo]}` : "";
     return `${langTag}${head}, ~${result.bpm} BPM, ${v}, ${rest}, ${m}${tempoPart}`;
   }, [genre, mood, vocal, tempo, result.bpm, lang]);
+
+  /* 현재 선택된(또는 표시 중인) 주제 칩 id — 접힌 상태에서도 선택된 칩은 놓치지 않게 보여 준다 */
+  const activeThemeId = useMemo(() => {
+    if (isProtected) {
+      return draft ? (LYRIC_THEMES.find((t) => t.story === draft.story)?.id ?? null) : null;
+    }
+    if (lyricResult?.matchedPreset) return lyricResult.themeId;
+    return draft ? (LYRIC_THEMES.find((t) => t.story === draft.story)?.id ?? null) : null;
+  }, [isProtected, draft, lyricResult]);
+
+  const visibleMoods = useMemo(() => {
+    if (moodExpanded) return MOODS;
+    const head = MOODS.slice(0, MOOD_PREVIEW_COUNT);
+    const sel = MOODS.find((m) => m.id === moodId);
+    return sel && !head.some((m) => m.id === sel.id) ? [...head, sel] : head;
+  }, [moodExpanded, moodId]);
+
+  const visibleThemes = useMemo(() => {
+    if (themeExpanded) return LYRIC_THEMES;
+    const head = LYRIC_THEMES.slice(0, THEME_PREVIEW_COUNT);
+    const sel = activeThemeId ? LYRIC_THEMES.find((t) => t.id === activeThemeId) : null;
+    return sel && !head.some((t) => t.id === sel.id) ? [...head, sel] : head;
+  }, [themeExpanded, activeThemeId]);
+
+  /* 💬 구독 중인 Claude·ChatGPT에 그대로 붙여넣을 Suno 요청문 (서버 AI 한도 미사용) */
+  const externalPromptText = useMemo(
+    () =>
+      buildExternalSunoPrompt({
+        genre: genre.name,
+        mood: `${mood.emoji} ${mood.label}`,
+        vocal: `${vocal.emoji} ${vocal.label}`,
+        tempo: TEMPO_LABEL[tempo],
+        bpm: result.bpm,
+        lang,
+        title: songTitle,
+        story,
+        cleanMix,
+      }),
+    [genre, mood, vocal, tempo, result.bpm, lang, songTitle, story, cleanMix],
+  );
 
   const storyLabel = aiLyrics
     ? `✨ ${aiLyrics.title || (story.trim().length > 40 ? `${story.trim().slice(0, 40)}…` : story.trim())}`
@@ -946,6 +1016,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
           lang,
           cleanMix,
           provider,
+          title: normalizeExternalTitle(songTitle),
         }),
       });
       setUsage(data.usage);
@@ -987,6 +1058,58 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     setCopied(key);
     if (copyTimer.current) clearTimeout(copyTimer.current);
     copyTimer.current = setTimeout(() => setCopied(null), 1800);
+  }
+
+  /* 📋 붙여넣기 — 클립보드의 글을 주제·줄거리 칸에 넣는다 (이미 글이 있으면 아래에 줄을 바꿔 덧붙임).
+     브라우저가 클립보드 읽기를 막으면 직접 붙여넣도록 안내하고 입력칸에 포커스를 준다. */
+  async function handlePasteStory() {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+        const text = (await navigator.clipboard.readText()).trim();
+        if (text) {
+          setStory((prev) => {
+            const p = prev.trim();
+            const next = p ? `${p}\n${text}` : text;
+            return next.slice(0, 2000);
+          });
+          setStoryHint(null);
+          setPasteHint("📋 붙여넣었어요 — 그대로 쓰거나 자유롭게 고쳐도 돼요.");
+          storyRef.current?.focus();
+          return;
+        }
+        setPasteHint("클립보드가 비어 있어요. 아래 칸을 눌러 직접 붙여넣어 주세요 (Ctrl+V · 길게 눌러 붙여넣기).");
+      } else {
+        setPasteHint("이 브라우저는 자동 붙여넣기를 막아 두었어요 — 아래 칸을 눌러 직접 붙여넣어 주세요 (Ctrl+V · 길게 눌러 붙여넣기).");
+      }
+    } catch {
+      setPasteHint("브라우저가 붙여넣기를 막아 두었어요 — 아래 칸을 누른 뒤 직접 붙여넣어 주세요 (Ctrl+V · 길게 눌러 붙여넣기).");
+    }
+    storyRef.current?.focus();
+  }
+
+  /* 🧹 비우기 — 주제·줄거리 입력칸을 초기화한다 (이미 만든 가사·AI 결과는 그대로 둔다) */
+  function handleClearStory() {
+    if (!story.trim()) return;
+    setStory("");
+    setStoryHint(null);
+    setPasteHint(null);
+    storyRef.current?.focus();
+  }
+
+  /* 💬 외부 Claude · ChatGPT용 요청문 복사 — 서버 한도를 쓰지 않는다. 클립보드가 막히면 텍스트를 펼쳐 직접 선택·복사하게 한다. */
+  async function handleCopyExternalPrompt() {
+    const ok = await copyText(externalPromptText);
+    if (ok) {
+      setCopied("external");
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopied(null), 1800);
+      setExternalFallbackOpen(false);
+      setExternalMsg("✅ 복사됐어요 — 구독 중인 Claude·ChatGPT 대화창에 그대로 붙여넣어 주세요. (이 서버의 AI 작사 횟수는 쓰지 않아요)");
+      return;
+    }
+    setCopied(null);
+    setExternalMsg("클립보드 복사가 막혀 있어요 — 아래에 펼쳐 드린 요청문을 눌러 전체 선택한 뒤 직접 복사해 주세요.");
+    setExternalFallbackOpen(true);
   }
 
   /* 🎵 가사 복사(선택: Suno 새 탭 열기) — ① 복사를 먼저 완료(동기 execCommand + Clipboard API)
@@ -1112,9 +1235,9 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
         }
       />
       <p className="mt-1.5 text-[0.78rem] leading-relaxed text-muted">
-        장르를 고르면 히트형 표준 프롬프트(뼈대)가 채워져요. <b className="text-ink">분위기·보컬·템포</b>를 고르고 <b className="text-ink">주제·줄거리</b>를
-        입력하면 스타일 요약과 시적 완편 가사까지 바로 만들어 드려요. 로그인하면 <b className="text-ink">Claude · ChatGPT</b>로 가사뿐만 아니라 곡에 맞는{" "}
-        <b className="text-ink">Suno 스타일 프롬프트</b>도 함께 만들 수 있어요.
+        장르를 고르면 히트형 표준 프롬프트(뼈대)가 채워져요. <b className="text-ink">분위기·감정 16종</b>과 <b className="text-ink">주제·줄거리 예시 20종</b> 중에서 고르거나 직접 쓰고 붙여넣은 뒤{" "}
+        <b className="text-ink">노래 제목(선택)</b>을 적으면 스타일 요약과 시적 완편 가사까지 바로 만들어 드려요. 로그인하면 <b className="text-ink">Claude · ChatGPT</b>로 가사뿐만 아니라 곡에 맞는{" "}
+        <b className="text-ink">Suno 스타일 프롬프트</b>도 함께 만들 수 있고, 구독 중인 Claude·ChatGPT에 붙여넣을 요청문도 1탭으로 복사할 수 있어요.
       </p>
 
       {/* ① 장르 */}
@@ -1148,11 +1271,13 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       {/* ② 분위기/감정 */}
       <div className="mt-3">
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
-          <b className="text-[0.84rem]">2️⃣ 가사에 맞는 분위기 · 감정</b>
+          <b className="text-[0.84rem]">
+            2️⃣ 가사에 맞는 분위기 · 감정 <span className="text-muted">({MOODS.length}종)</span>
+          </b>
           <span className="text-[0.68rem] text-muted">가사의 감정을 하나 골라 주세요</span>
         </div>
         <div className="sph-chips" role="group" aria-label="분위기·감정 선택">
-          {MOODS.map((m) => {
+          {visibleMoods.map((m) => {
             const on = m.id === mood.id;
             return (
               <button
@@ -1168,6 +1293,15 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
             );
           })}
         </div>
+        <button
+          type="button"
+          className="sph-more-btn"
+          data-sph="mood-more"
+          aria-expanded={moodExpanded}
+          onClick={() => setMoodExpanded((v) => !v)}
+        >
+          {moodExpanded ? "접기 ▲" : `더보기 (${MOODS.length}종) ▼`}
+        </button>
       </div>
 
       {/* ③ 보컬 */}
@@ -1235,15 +1369,13 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       <div className="mt-3">
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
           <b className="text-[0.84rem]">
-            6️⃣ 주제 · 줄거리 <span className="text-muted">(예시 7종 · 자유 입력)</span>
+            6️⃣ 주제 · 줄거리 <span className="text-muted">(예시 {LYRIC_THEMES.length}종 · 자유 입력·붙여넣기)</span>
           </b>
-          <span className="text-[0.68rem] text-muted">예시를 누르면 스타일 요약과 완편 가사가 바로 만들어져요</span>
+          <span className="text-[0.68rem] text-muted">예시를 누르면 스타일 요약과 완편 가사가 바로 만들어져요 · 얼마든지 고쳐 써도 돼요</span>
         </div>
         <div className="sph-chips" role="group" aria-label="주제·줄거리 예시">
-          {LYRIC_THEMES.map((t) => {
-            const on = isProtected
-              ? Boolean(draft && draft.story === t.story)
-              : !!lyricResult && lyricResult.matchedPreset && lyricResult.themeId === t.id;
+          {visibleThemes.map((t) => {
+            const on = activeThemeId === t.id;
             return (
               <button
                 key={t.id}
@@ -1258,18 +1390,80 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
             );
           })}
         </div>
+        <button
+          type="button"
+          className="sph-more-btn"
+          data-sph="theme-more"
+          aria-expanded={themeExpanded}
+          onClick={() => setThemeExpanded((v) => !v)}
+        >
+          {themeExpanded ? "접기 ▲" : `더보기 (${LYRIC_THEMES.length}종) ▼`}
+        </button>
+
+        {/* 🎵 노래 제목 (선택) — 넉넉한 크기의 입력칸 */}
+        <div className="sph-title-field" data-sph="song-title-field">
+          <div className="sph-field-head">
+            <label className="sph-field-label" htmlFor="sph-song-title">
+              🎵 노래 제목 <span className="text-muted">(선택)</span>
+            </label>
+            <span className="sph-field-count" data-sph="song-title-count">
+              {songTitle.length} / {EXTERNAL_PROMPT_TITLE_MAX}
+            </span>
+          </div>
+          <textarea
+            id="sph-song-title"
+            className="sph-song-title"
+            data-sph="song-title"
+            value={songTitle}
+            rows={2}
+            maxLength={EXTERNAL_PROMPT_TITLE_MAX}
+            placeholder="예: 비 오는 팽성역, 그 이름의 승리 — 비워두면 AI가 제목을 지어요"
+            aria-label="노래 제목 (선택)"
+            onChange={(e) => {
+              setSongTitle(e.target.value.slice(0, EXTERNAL_PROMPT_TITLE_MAX));
+              if (externalMsg) setExternalMsg(null);
+            }}
+          />
+        </div>
+
+        {/* 🎼 주제 · 줄거리 — 넉넉한 자유 입력·붙여넣기 공간 */}
+        <div className="sph-story-tools">
+          <button type="button" className="sph-tool-btn" data-sph="paste-story" onClick={() => void handlePasteStory()}>
+            📋 붙여넣기
+          </button>
+          <button
+            type="button"
+            className="sph-tool-btn"
+            data-sph="clear-story"
+            disabled={!story.trim()}
+            onClick={handleClearStory}
+          >
+            🧹 비우기
+          </button>
+          <span className="sph-story-count" data-sph="story-count">
+            {story.length} / 2000자
+          </span>
+          {pasteHint ? (
+            <span className="sph-tool-hint" data-sph="paste-hint" role="status">
+              {pasteHint}
+            </span>
+          ) : null}
+        </div>
 
         <div className="sph-story-row mt-2">
           <textarea
+            ref={storyRef}
             className="sph-story"
             data-sph="story-input"
             value={story}
-            rows={2}
-            placeholder="주제·줄거리·키워드를 자유롭게 적어 보세요. 예) 비 오는 밤 이별 / 새벽 바다를 달리는 자유 / 어머니의 손길"
+            rows={6}
+            maxLength={2000}
+            placeholder="예시 버튼을 고르지 않아도 돼요. 본인이 직접 쓰거나 메모장·카톡에서 복사한 제목·주제·줄거리·장면을 여기에 편하게 붙여넣어 주세요 (길어도 괜찮아요)."
             aria-label="주제·줄거리 입력"
             onChange={(e) => {
               setStory(e.target.value);
               if (storyHint) setStoryHint(null);
+              if (pasteHint) setPasteHint(null);
             }}
           />
           <div className="sph-story-actions">
@@ -1378,6 +1572,50 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
             <p className="sph-hint-error" data-sph="ai-error" role="alert">
               {aiError}
             </p>
+          ) : null}
+        </div>
+
+        {/* 💬 외부 Claude · ChatGPT 복사용 요청문 — 서버 AI 한도(횟수)를 쓰지 않는다 */}
+        <div className="sph-ext-panel mt-2" data-sph="ext-panel">
+          <p className="sph-ext-notice">
+            💬 <b>구독 중인 Claude · ChatGPT</b>에 그대로 붙여넣어 받고 싶다면 — 지금 고른 장르·분위기·보컬·템포·언어·제목·주제·줄거리를 정리한{" "}
+            <b>Suno 요청문</b>을 1탭에 복사해요. <span className="sph-ext-free">이 서버의 AI 작사 횟수는 쓰지 않아요</span>
+          </p>
+          <div className="sph-ext-actions">
+            <button
+              type="button"
+              className={`sph-ext-copy ${copied === "external" ? "copied" : ""}`}
+              data-sph="copy-external-prompt"
+              onClick={() => void handleCopyExternalPrompt()}
+            >
+              {copied === "external" ? "✅ 복사됨!" : EXTERNAL_PROMPT_BUTTON_LABEL}
+            </button>
+            <button
+              type="button"
+              className="sph-ext-toggle"
+              data-sph="toggle-external-prompt"
+              aria-expanded={externalFallbackOpen}
+              onClick={() => setExternalFallbackOpen((v) => !v)}
+            >
+              {externalFallbackOpen ? "요청문 접기 ▲" : "👀 요청문 보기"}
+            </button>
+          </div>
+          {externalMsg ? (
+            <p className="sph-ext-msg" data-sph="ext-msg" role="status">
+              {externalMsg}
+            </p>
+          ) : null}
+          {externalFallbackOpen ? (
+            <textarea
+              className="sph-ext-fallback"
+              data-sph="ext-fallback"
+              aria-label="Claude·ChatGPT용 요청문 (전체 선택해 직접 복사)"
+              readOnly
+              value={externalPromptText}
+              rows={10}
+              onFocus={(e) => e.currentTarget.select()}
+              onClick={(e) => e.currentTarget.select()}
+            />
           ) : null}
         </div>
 
