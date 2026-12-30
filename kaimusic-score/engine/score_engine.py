@@ -3,7 +3,7 @@
 추가 산출물: MIDI(.mid), L/R 검산 음원(L=악보 피아노·R=원곡 보컬), 보컬/반주 스템 MP3, 가사+코드 요약 PDF.
 transcribe() 하나만 밖에서 부르면 된다.
 """
-import copy, io, json, os, re, subprocess
+import copy, io, json, os, re, subprocess, time
 from dataclasses import dataclass, field
 import numpy as np, soundfile as sf, librosa, onnxruntime as ort
 
@@ -154,6 +154,53 @@ class Aligner:
     def greedy(self, G):
         a = G.argmax(1); t = "".join(self.inv[k] for k, p in zip(a, np.r_[-1, a[:-1]]) if k and k != p)
         return re.sub(r"<\|.*?\|>", "", t).replace("▁", " ").strip()
+
+
+def _asr_timed_lines(al, G, frame_sec=0.06, gap_split=0.75):
+    """Aligner.song() 의 프레임별 글자 확률 G → 가사 줄 [{start,end,text}] (초).
+    토큰을 시간순으로 읽어 '▁' 로 새 단어를 구분하고, 소리가 끊긴 시간(gap_split 초 이상)마다 줄을 나눈다.
+    글자를 새로 만들지 않고 ASR 토큰을 그대로 읽기만 한다(교정은 뒤 단계에서 별도로)."""
+    if G is None or len(G) == 0: return []
+    a = G.argmax(1); toks = []; prev = -1
+    for t, k in enumerate(a):
+        k = int(k)
+        if not k:
+            prev = 0; continue
+        if k == prev:
+            if toks: toks[-1][2] = round((t + 1) * frame_sec, 2)
+            continue
+        tok = re.sub(r"<\|.*?\|>", "", str(al.inv.get(k, "")))
+        if tok: toks.append([tok, round(t * frame_sec, 2), round((t + 1) * frame_sec, 2)])
+        prev = k
+    lines = []; cur = None
+    for tok, s, e in toks:
+        word_start = tok.startswith("▁"); word = tok.replace("▁", "").strip()
+        if not word: continue
+        if cur is not None and s - cur["end"] > gap_split:
+            lines.append(cur); cur = None
+        if cur is None: cur = dict(start=s, end=e, text="")
+        if word_start and cur["text"] and not cur["text"].endswith(" "): cur["text"] += " "
+        cur["text"] += word; cur["end"] = e
+    if cur is not None: lines.append(cur)
+    for l in lines: l["text"] = re.sub(r"\s+", " ", l["text"]).strip()
+    return [l for l in lines if l["text"]]
+
+
+def lyrics_from_audio(audio_path, progress=lambda s: None):
+    """가사 가져오기 전용 — 곡 전체에서 보컬을 분리해 SenseVoice 로 받아쓰고 줄·시각을 돌려준다.
+    (악보 만들기 전체 파이프라인과 달리 빠진 반주자리·박자·음높이 분석을 건너뛴다)
+    반환: dict(text, lines=[dict(start,end,text)], method='asr', engine='sensevoice', seconds=float). 회원용 오류는 ScoreError."""
+    t0 = time.time()
+    y = load_audio(audio_path)
+    progress("목소리 분리"); vocal44, _inst44 = separate(y)
+    del y
+    v16 = librosa.resample(np.asarray(vocal44, "f4"), orig_sr=44100, target_sr=16000).astype("f4")
+    del vocal44
+    progress("가사 받아쓰기"); al = Aligner(); G = al.song(v16)
+    lines = _asr_timed_lines(al, G)
+    text = "\n".join(l["text"] for l in lines).strip()
+    if not text: raise ScoreError("no_lyrics", "가사를 인식하지 못했습니다. 보컬이 있는 곡인지 확인해 주세요.")
+    return dict(text=text, lines=lines, method="asr", engine="sensevoice", seconds=round(time.time() - t0, 1))
 
 
 def clean_lyrics(t):

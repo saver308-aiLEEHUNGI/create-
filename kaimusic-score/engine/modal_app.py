@@ -2,12 +2,13 @@
 배포:  modal deploy engine/modal_app.py
 필요한 Secret 이름: kaimusic-score  (SCORE_SECRET = 32자 이상 임의 글자, 웹사이트와 같은 값)
 
-함수 3개
+함수 4개
   · submit      — 웹이 새 작업을 접수하는 서명된 엔드포인트(HTTP 200). make_score 를 spawn 하고 바로 응답.
   · make_score  — 음원+가사 → 악보 초안(CPU 4코어·8GiB, 5~6분). 끝나면 callback_url 로 서명해 결과를 알린다.
   · render      — 회원이 사이트에서 고친 score_json 을 MusicXML·PDF 로 다시 그려 R2 에 올리는 동기 엔드포인트(CPU 2코어·4GiB, 수 초).
+  · lyrics_import — 가사 가져오기(전곡 ASR) 비동기 작업: POST {op:'submit',audio_url} → job_id, {op:'result',job_id} → 결과.
 """
-import hashlib, hmac, json, os, tempfile, time, urllib.parse, urllib.request
+import hashlib, hmac, json, os, re, tempfile, time, urllib.parse, urllib.request, uuid
 from pathlib import Path
 import modal
 
@@ -28,6 +29,8 @@ image = (
     .add_local_file(HERE / "score_engine.py", "/root/score_engine.py")
 )
 app = modal.App("kaimusic-score", image=image)
+# 가사 가져오기 작업 상태 저장소(job_id → {pending|ok, result}). kaimusic-score 앱 전용.
+LYRICS_JOBS = modal.Dict.from_name("kaimusic-score-lyrics-jobs", create_if_missing=True)
 try:
     from fastapi import Request                  # 서버 안에서만 필요. PC에는 없어도 배포된다
 except ImportError:
@@ -112,6 +115,52 @@ def make_score(job: dict):
     except Exception as e:
         import traceback; traceback.print_exc(); out.update(error="server")
     _report(job["callback_url"], out)
+
+
+@app.function(cpu=4, memory=8192, timeout=1200, max_containers=2, secrets=[secret])
+def lyrics_import_job(job: dict):
+    """가사 가져오기(전곡) — 음원 받기 → 보컬 분리 → SenseVoice 받아쓰기 → 줄·시각. 결과는 LYRICS_JOBS 에 쓴다."""
+    from score_engine import lyrics_from_audio, ScoreError
+    out = {"ok": False, "job_id": job["job_id"], "pending": False}
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "song"); _download(job["audio_url"], src, MAX_BYTES)
+            t = time.time(); res = lyrics_from_audio(src, progress=print)
+            out.update(ok=True, result={**res, "seconds": round(time.time() - t)})
+    except ScoreError as e: out.update(error=e.code, message=str(e))
+    except Exception:
+        import traceback; traceback.print_exc(); out.update(error="server")
+    try: LYRICS_JOBS.put(job["job_id"], out)
+    except Exception:
+        import traceback; traceback.print_exc()
+
+
+@app.function(secrets=[secret], max_containers=2)
+@modal.fastapi_endpoint(method="POST")
+async def lyrics_import(request: "Request"):
+    """가사 가져오기 엔드포인트 — 서명된 요청만. op='submit' 이면 작업을 띄우고 job_id 를, op='result' 면 진행/결과를 돌려준다."""
+    from fastapi.responses import JSONResponse
+    body = await request.body()
+    if not _signed_ok(request, body, 100_000):
+        return JSONResponse({"ok": False, "error": "auth"}, status_code=401)
+    try: d = json.loads(body)
+    except Exception: return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
+    op = str(d.get("op") or "")
+    if op == "submit":
+        url = str(d.get("audio_url") or "")
+        try: _check_host(url)
+        except Exception: return JSONResponse({"ok": False, "error": "bad_url"}, status_code=400)
+        jid = uuid.uuid4().hex
+        await LYRICS_JOBS.put.aio(jid, {"ok": False, "pending": True, "job_id": jid})
+        await lyrics_import_job.spawn.aio({"job_id": jid, "audio_url": url})
+        return {"ok": True, "pending": True, "job_id": jid}
+    if op == "result":
+        jid = str(d.get("job_id") or "")
+        if not re.match(r"^[0-9a-f]{32}$", jid): return JSONResponse({"ok": False, "error": "bad_job"}, status_code=400)
+        st = await LYRICS_JOBS.get.aio(jid)
+        if not st: return JSONResponse({"ok": False, "error": "not_found"}, status_code=200)
+        return st
+    return JSONResponse({"ok": False, "error": "bad_op"}, status_code=400)
 
 
 @app.function(secrets=[secret], max_containers=2)

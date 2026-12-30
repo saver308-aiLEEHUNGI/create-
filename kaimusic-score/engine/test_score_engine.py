@@ -1019,5 +1019,59 @@ class ReviewFixes20261230Test(unittest.TestCase):
             self.assertFalse(any(k.startswith("satb_") or k.startswith("duet_") for k in files4))
 
 
+class LyricsImportTest(unittest.TestCase):
+    """2026-12-30 — 전체 가사 가져오기(전곡 ASR) 엔진 함수."""
+
+    def test_asr_timed_lines_splits_by_gap_and_word_spaces(self):
+        inv_map = {1: "▁어", 2: "둠", 3: "이", 4: "▁앞", 5: "을", 6: "▁보", 7: "여"}
+        G = np.zeros((40, 8), "f4")
+        for t, k in enumerate([1, 1, 2, 3, 3, 4, 5, 5]): G[t, k] = 1.0       # "어둠이 앞을"
+        for t, k in zip(range(30, 34), [6, 6, 7, 7]): G[t, k] = 1.0           # 1.32초 침묵 뒤 "보여"
+        class FakeAl: inv = inv_map
+        lines = se._asr_timed_lines(FakeAl(), G)
+        self.assertEqual([l["text"] for l in lines], ["어둠이 앞을", "보여"])
+        self.assertAlmostEqual(lines[0]["start"], 0.0, places=2)
+        self.assertAlmostEqual(lines[0]["end"], 8 * 0.06, places=2)
+        self.assertAlmostEqual(lines[1]["start"], 30 * 0.06, places=2)
+        self.assertEqual(se._asr_timed_lines(FakeAl(), np.zeros((0, 8), "f4")), [])
+
+    def test_lyrics_from_audio_with_mocked_models(self):
+        from unittest import mock
+        class FakeAl:
+            inv = {1: "▁가", 2: "나", 3: "▁다"}
+            def song(self, x):
+                G = np.zeros((12, 4), "f4")
+                for t, k in zip(range(4), [1, 2, 2, 3]): G[t, k] = 1.0
+                return G
+        vocal = np.zeros(44100 * 3, "f4")
+        with mock.patch.object(se, "load_audio", return_value=np.zeros((2, 44100 * 3), "f4")), \
+             mock.patch.object(se, "separate", return_value=(vocal, vocal)), \
+             mock.patch.object(se, "Aligner", return_value=FakeAl()):
+            res = se.lyrics_from_audio("x.wav")
+        self.assertEqual(res["method"], "asr")
+        self.assertEqual(res["engine"], "sensevoice")
+        self.assertEqual(res["text"], "가나 다")
+        self.assertEqual(len(res["lines"]), 1)
+        self.assertEqual(res["lines"][0]["start"], 0.0)
+
+    def test_lyrics_from_audio_no_text_raises_score_error(self):
+        from unittest import mock
+        class EmptyAl:
+            inv = {}
+            def song(self, x): return np.zeros((5, 4), "f4")
+        vocal = np.zeros(44100 * 3, "f4")
+        with mock.patch.object(se, "load_audio", return_value=np.zeros((2, 44100 * 3), "f4")), \
+             mock.patch.object(se, "separate", return_value=(vocal, vocal)), \
+             mock.patch.object(se, "Aligner", return_value=EmptyAl()):
+            with self.assertRaises(se.ScoreError) as cm:
+                se.lyrics_from_audio("x.wav")
+        self.assertEqual(cm.exception.code, "no_lyrics")
+
+    def test_modal_app_has_lyrics_import_job_and_endpoint(self):
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "modal_app.py"), encoding="utf8").read()
+        for s in ("def lyrics_import_job", "async def lyrics_import", "LYRICS_JOBS", "op == \"submit\"", "op == \"result\"", "lyrics_from_audio"):
+            self.assertIn(s, src)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

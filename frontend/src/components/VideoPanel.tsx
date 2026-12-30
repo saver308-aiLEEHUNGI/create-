@@ -46,6 +46,7 @@ import {
   type SyncMode,
 } from "@/lib/video/video-lyrics";
 import { VIDEO_COMPLETE_MONTHLY_EXEMPT, VIDEO_COMPLETE_QUOTA_NOTE, YOUTUBE_UNVERIFIED_MAX_SEC, validateVideoDuration } from "@/lib/video/video-limits";
+import { FULL_LYRICS_GATE_REASON, FullLyricsImportBox } from "./FullLyricsImport";
 
 export const VIDEO_NOTICE = {
   title: "3~6분 완곡 가사 영상(180~360초) · 16:9 1920×1080 30fps MP4 · 한·영 2줄 자막 · 배경 80종",
@@ -58,7 +59,7 @@ export const VIDEO_NOTICE = {
       VIDEO_COMPLETE_MONTHLY_EXEMPT ? " — ①②가 셉니다" : ""
     }. 오픈 베타에서도 하루 3곡(③ 포함)·동시 1곡까지만 만들 수 있습니다(관리자 제외).`,
     "실패하거나 30분이 넘으면 횟수는 돌려받습니다. 같은 곡을 같은 설정으로 다시 만들면 24시간 안에는 횟수 차감 없이 기존 결과를 다시 씁니다. 완성 영상은 30일 뒤 자동 삭제됩니다.",
-    "가사가 없어도 괜찮아요 — 음원만 올리면 AI가 듣고 가사를 받아쓰고(틀릴 수 있음), 가사 글자만 붙여 넣으면 노래에 맞춰 자동으로 시간을 맞춥니다(보컬 분리 정렬 → 안 되면 전주·간주를 건너뛰어 에너지 구간에만 배치). .txt · .lrc · .srt 파일을 불러오면 적힌 타임코드를 그대로 씁니다.",
+    "🎤 전체 가사 가져오기는 필수입니다 — 곡을 올린 뒤 바로 실행해 가사 칸을 전곡 가사로 채워야 다음 단계(영상 만들기 버튼)가 열립니다. AI 받아쓰기는 틀릴 수 있으니 가져온 뒤 꼭 고쳐 주세요(서버가 문맥 교정본을 만들고, 교정 여부를 화면에 표시합니다). 가사 글자를 직접 붙여 넣어도 노래에 맞춰 자동으로 시간을 맞춥니다(보컬 분리 정렬 → 안 되면 에너지 구간에만 배치). .txt · .lrc · .srt 파일의 타임코드는 그대로 씁니다.",
     "노래가 나오기 직전에 자막이 먼저 뜨게 ‘선행 표시’(기본 0.5초 먼저)와 현재 줄 아래에 다음 줄을 작고 은은하게 미리 보여 주는 ‘다음 줄 미리보기’(기본 켜짐)를 쓸 수 있습니다.",
     "유튜브 자동 업로드는 내 유튜브 채널에만, 기본 ‘비공개’로 올라갑니다. AI 생성 음악 고지(containsSyntheticMedia)를 함께 보냅니다.",
   ],
@@ -396,8 +397,12 @@ export default function VideoPanel({
   }
 
   async function submit() {
-    setBusy(true);
     setErr("");
+    if (!lyricsGateDone) {
+      setErr("전체 가사 가져오기를 먼저 실행해 주세요 — 가사 칸이 전체 가사로 채워져야 다음 단계로 넘어갈 수 있습니다.");
+      return;
+    }
+    setBusy(true);
     setMsg("");
     const body = {
       songId: trackId,
@@ -514,7 +519,9 @@ export default function VideoPanel({
   // 서버(/api/video)와 같은 함수로 미리 확인한다 — 500MB 를 다 올린 뒤에야 거절되는 일을 막는다
   const lengthCheck = durationSec === null ? null : validateVideoDuration(path, duration);
   const lengthErr = lengthCheck && !lengthCheck.ok ? lengthCheck.code : null;
-  const submitDisabled = busy || running || upBusy || !consent || !srcOk || !coverOk || lengthErr !== null;
+  // 🎤 전체 가사 가져오기(필수) — 가사 칸이 채워져야(가져왔거나 이미 적혀 있으면) 다음 단계 버튼이 열린다.
+  const lyricsGateDone = lyrics.trim().length > 0;
+  const submitDisabled = busy || running || upBusy || !consent || !srcOk || !coverOk || lengthErr !== null || !lyricsGateDone;
 
   return (
     <section className="mt-2 grid min-w-0 gap-2 rounded-[12px] border border-line bg-surface2 p-2.5" data-video-panel data-video-auto={autoOpen ? "1" : undefined}>
@@ -759,10 +766,10 @@ export default function VideoPanel({
       )}
 
       {/* ③ 가사 한·영 */}
-      <div className="grid gap-1.5">
+      <div className="grid gap-1.5" data-video-lyrics-section>
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <span className="text-[0.78rem] font-extrabold">
-            3. 가사 (한·영 2줄 자막) {path === "complete" ? "— 완성본은 비워도 됩니다" : ""}
+            3. 가사 (한·영 2줄 자막) — 전체 가사 가져오기(필수)
           </span>
           <span className="text-[0.68rem] text-muted" data-video-lyric-meta>
             가사 {koLines.length}줄 ·{" "}
@@ -770,13 +777,21 @@ export default function VideoPanel({
             {duration ? ` (총 ${fmtClock(duration)})` : ""} · 영어 병행 {enLines.length}줄
           </span>
         </div>
+        <FullLyricsImportBox
+          trackId={trackId}
+          hasLyrics={lyricsGateDone}
+          onImported={(text) => {
+            setLyrics(text.slice(0, 9000));
+            setLyricsFileMsg("");
+          }}
+        />
         <p className="text-[0.72rem] leading-snug text-muted" data-video-lyrics-help>
-          💡 가사 파일 없어도 괜찮아요 — 음원만 올리거나 글자만 붙여 넣어도 전주·간주를 피해 노래에 맞춰 자동으로 맞춥니다. (.txt · .lrc · .srt 파일
-          불러오기 · UTF-8/EUC-KR 자동 인식)
+          💡 「🎤 전체 가사 가져오기」를 먼저 실행하세요 — 곡 전체를 AI가 듣고 받아쓴 뒤 문맥 교정본을 가사 칸에 채웁니다. 가져온 뒤 틀린
+          글자는 직접 고치세요. (.txt · .lrc · .srt 파일 불러오기 · UTF-8/EUC-KR 자동 인식 · 가사 파일이 있으면 그대로 붙여 넣어도 됩니다)
         </p>
         <div className="grid gap-1.5 sm:grid-cols-2">
           <label className="flex flex-col gap-1 text-[0.74rem] font-semibold">
-            한국어 가사 (한 줄 = 자막 한 줄 · 비워 두면 AI가 받아씀)
+            한국어 가사 (한 줄 = 자막 한 줄 · 전체 가사 가져오기 필수)
             <textarea
               className="field"
               rows={6}
@@ -860,7 +875,7 @@ export default function VideoPanel({
         {syncMode === "even" ? (
           <p className="text-[0.7rem] leading-snug text-muted" data-video-even-note>
             ※ 자동 싱크: 서버가 보컬을 분리해 가사와 노래를 정렬합니다. 정렬이 어려우면 전주·간주를 건너뛰고 소리가 있는 구간에만 가사를
-            배치합니다. 가사를 비워 두면 AI가 듣고 받아씁니다(틀릴 수 있음). 정확히 맞추려면 .lrc·.srt 파일을 불러오거나 ‘줄별 시간 직접 입력’을
+            배치합니다. 가사는 먼저 「🎤 전체 가사 가져오기」(필수)로 채워 주세요. 정확히 맞추려면 .lrc·.srt 파일을 불러오거나 ‘줄별 시간 직접 입력’을
             쓰세요.
           </p>
         ) : null}
@@ -937,7 +952,9 @@ export default function VideoPanel({
           className="btn w-full sm:w-auto"
           onClick={() => void submit()}
           disabled={submitDisabled}
+          aria-disabled={!lyricsGateDone}
           data-video-submit
+          data-video-lyrics-gate={lyricsGateDone ? "open" : "locked"}
         >
           {running
             ? "만드는 중… (보통 1~3분 · 창을 닫아도 계속)"
@@ -949,6 +966,11 @@ export default function VideoPanel({
                   ? "내 영상에 음원·가사 입혀 만들기"
                   : "완곡 영상 만들기"}
         </button>
+        {!lyricsGateDone ? (
+          <p role="note" className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] font-semibold text-gold" data-video-lyrics-gate-reason>
+            🔒 {FULL_LYRICS_GATE_REASON} 위의 「🎤 전체 가사 가져오기」를 먼저 실행해 주세요.
+          </p>
+        ) : null}
         {err ? (
           <p role="alert" className="rounded-[10px] border border-danger bg-danger/10 px-2.5 py-1.5 text-[0.76rem] font-semibold text-danger" data-video-error>
             {err}

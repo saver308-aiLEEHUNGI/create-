@@ -58,9 +58,9 @@ const LIMIT_ROWS: { key: string; label: string; value: string; note: string }[] 
   },
   {
     key: "lyrics",
-    label: "가사",
+    label: "가사 · 전체 가사 가져오기 (필수)",
     value: "최대 120줄 · 한 줄 160자 · 전체 9,000자",
-    note: "한국어 + 영어 병행(선택) 2줄 자막 · .txt/.lrc/.srt 업로드(UTF-8/EUC-KR 자동) · 가사 없이 AI 받아쓰기 · 선행 표시(기본 0.5초) · 다음 줄 미리보기",
+    note: "🎤 전체 가사 가져오기는 필수 — 곡을 올린 뒤 바로 실행해 주세요 · AI 받아쓰기는 틀릴 수 있으니 가져온 뒤 꼭 고쳐 주세요 · 한국어 + 영어 병행(선택) 2줄 자막 · .txt/.lrc/.srt 업로드(UTF-8/EUC-KR 자동) · 선행 표시(기본 0.5초) · 다음 줄 미리보기",
   },
   {
     key: "song_upload",
@@ -121,6 +121,34 @@ export function VideoHubView() {
             </span>
           </div>
         </div>
+      </section>
+
+      {/* ───────── 🎤 전체 가사 가져오기 (필수) — 곡을 올린 뒤 바로 실행하지 않으면 다음 단계가 막힘 ───────── */}
+      <section
+        aria-labelledby="video-full-lyrics-title"
+        data-full-lyrics-required="hub"
+        className="rounded-[14px] border px-3 py-2.5"
+        style={{ borderColor: "var(--gold)", background: "color-mix(in srgb, var(--gold) 10%, transparent)" }}
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="rounded-full px-2 py-0.5 text-[0.62rem] font-black text-white" style={{ background: "var(--gold)" }} data-full-lyrics-badge>
+            필수
+          </span>
+          <h2 id="video-full-lyrics-title" className="text-[0.95rem] font-black tracking-tight">
+            🎤 전체 가사 가져오기
+          </h2>
+        </div>
+        <p className="mt-1 text-[0.8rem] font-extrabold [word-break:keep-all]" style={{ color: "var(--gold)" }} data-full-lyrics-required-note>
+          전체 가사 가져오기는 필수 — 곡을 올린 뒤 바로 실행해 주세요
+        </p>
+        <p className="mt-0.5 text-[0.74rem] font-semibold text-muted [word-break:keep-all]" data-full-lyrics-fix-note>
+          AI 받아쓰기는 틀릴 수 있으니 가져온 뒤 꼭 고쳐 주세요
+        </p>
+        <ul className="mt-1.5 flex flex-col gap-1 pl-4 text-[0.74rem] leading-relaxed text-muted [word-break:keep-all]" style={{ listStyle: "disc" }}>
+          <li>내 방에 곡을 올린 뒤 바로 「🎤 전체 가사 가져오기」를 실행하세요. 가사를 가져오지 않으면 악보 만들기·영상 만들기 같은 다음 단계 버튼이 잠깁니다.</li>
+          <li>실행하면 가사 칸이 전곡(全曲) 가사로 채워지고 다음 단계가 열립니다. 다른 곡으로 바꾸면 그 곡은 다시 가져와야 합니다.</li>
+          <li>가져온 가사는 AI 문맥 교정본입니다(맞춤법·띄어쓰기 교정, 교정 여부 표시). 교정본도 틀릴 수 있으니 꼭 확인하고 고쳐 주세요.</li>
+        </ul>
       </section>
 
       {/* ───────── 1단계: 길이·용도 선택 (카드 2장) ───────── */}

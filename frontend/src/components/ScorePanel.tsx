@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import ScoreEditor from "./ScoreEditor";
+import { FULL_LYRICS_GATE_REASON, FullLyricsImportBox } from "./FullLyricsImport";
 import { SCORE_FILE_LABEL, scoreFetch, type ScoreDetailResponse, type ScoreListResponse, type ScoreQuota } from "@/lib/score/client";
 import type { ScoreEdited } from "@/lib/score/client";
 import {
@@ -147,8 +148,11 @@ export default function ScorePanel({
   const [err, setErr] = useState("");
   const [editor, setEditor] = useState<{ jobId: string; detail: ScoreDetailResponse } | null>(null);
   const [loadingJob, setLoadingJob] = useState<string | null>(null);
+  // 🎤 전체 가사 가져오기(필수) — 곡을 올린 직후 전체 가사를 가져와야(가사 칸이 채워져야) 악보 만들기가 열린다.
+  // 가사 칸에 이미 가사가 있으면 그대로 '확인됨'으로 본다. 다른 곡은 이 칸이 따로 떨어져 있어 다시 잠긴 상태로 시작한다.
+  const lyricsGateDone = lyrics.trim().length > 0;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async () => { 
     const r = await scoreFetch<ScoreListResponse>(`/api/score?track=${encodeURIComponent(trackId)}`);
     if (r.ok && r.data) {
       setQuota(r.data.quota);
@@ -249,6 +253,10 @@ export default function ScorePanel({
 
   async function submit() {
     setErr("");
+    if (!lyricsGateDone) {
+      setErr("전체 가사 가져오기를 먼저 실행해 주세요 — 가사 칸이 전체 가사로 채워져야 악보 만들기를 시작할 수 있습니다.");
+      return;
+    }
     if (bpmStr) {
       const n = Number(bpmStr);
       if (!(n >= 40 && n <= 240)) {
@@ -335,11 +343,25 @@ export default function ScorePanel({
         </div>
       ) : null}
 
-      <div className="flex flex-col gap-1 text-[0.78rem] font-semibold">
+      <div className="flex flex-col gap-1 text-[0.78rem] font-semibold" data-score-lyrics-section>
         <span>
-          가사는 기본으로 넣어 주세요{" "}
-          <span className="font-normal text-muted">(텍스트 붙여 넣기 또는 .txt / .lrc / .srt 파일 · 비워 두면 AI가 듣고 적습니다)</span>
+          ★ 가사 — 전체 가사 가져오기(필수){" "}
+          <span className="font-normal text-muted">(가사를 가져오거나 직접 붙여 넣기 · .txt / .lrc / .srt 파일 · 가사 없이는 다음 단계로 넘어갈 수 없습니다)</span>
         </span>
+        <FullLyricsImportBox
+          trackId={trackId}
+          hasLyrics={lyricsGateDone}
+          onImported={(text, lines) => {
+            setLyrics(text.slice(0, 8000));
+            setLyricsFileMsg("");
+            setLyricsFileErr("");
+            // 가사 줄 시각이 있으면 타임코드로 함께 넘겨 엔진 가사 정렬에 반영한다
+            const timed: TimedLyricLine[] = lines
+              .filter((l) => typeof l.start === "number" && Number.isFinite(l.start))
+              .map((l) => ({ start: l.start as number, end: typeof l.end === "number" ? l.end : (l.start as number) + 0.5, text: l.text }));
+            setTimedLines(timed);
+          }}
+        />
         <div className="flex flex-wrap items-center gap-1.5">
           <label className="btn-sub cursor-pointer px-2.5 py-1 text-[0.72rem]">
             📄 가사 파일 올리기 (.txt · .lrc · .srt)
@@ -530,9 +552,22 @@ export default function ScorePanel({
         <input type="checkbox" className="mt-0.5" checked={ok2} onChange={(e) => setOk2(e.target.checked)} /> 조금 틀릴 수 있는 초안이며, 완성된 뒤 직접 고쳐 저장할 수 있다는 점과 지원하지 않는 곡 안내를 읽었습니다.
       </label>
 
-      <button type="button" className="btn w-full sm:w-auto" onClick={() => void submit()} disabled={busy || running || !ok1 || !ok2 || stem?.status === "uploading"} data-score-submit>
+      <button
+        type="button"
+        className="btn w-full sm:w-auto"
+        onClick={() => void submit()}
+        disabled={busy || running || !ok1 || !ok2 || stem?.status === "uploading" || !lyricsGateDone}
+        aria-disabled={!lyricsGateDone}
+        data-score-submit
+        data-lyrics-gate={lyricsGateDone ? "open" : "locked"}
+      >
         {running ? "악보 만드는 중… (보통 2~6분 걸립니다)" : busy ? "접수 중…" : "악보 만들기"}
       </button>
+      {!lyricsGateDone ? (
+        <p role="note" className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] font-semibold text-gold" data-score-lyrics-gate-reason>
+          🔒 {FULL_LYRICS_GATE_REASON} 위의 「🎤 전체 가사 가져오기」를 누르면 가사 칸이 전체 가사로 채워지고 이 버튼이 열립니다.
+        </p>
+      ) : null}
       {err ? (
         <p role="alert" className="rounded-[10px] border border-danger bg-danger/10 px-2.5 py-1.5 text-[0.76rem] font-semibold text-danger" data-score-error>
           {err}
