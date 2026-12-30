@@ -366,13 +366,15 @@ const MOODS: Option<MoodId>[] = [
   { id: "loneliness", emoji: "🥀", label: "고독 · 쓸쓸함", en: "solitary, lonely, wistful empty-night atmosphere, sparse melancholy melody" },
   { id: "healing", emoji: "🍵", label: "힐링 · 휴식", en: "calming, relaxing, peaceful healing mood, soft acoustic warmth" },
   { id: "reunion", emoji: "🤝", label: "재회 · 약속", en: "heartfelt reunion, hopeful warm embrace, emotional promise" },
-  { id: "rebellion", emoji: "🤘", label: "반향 · 자유", en: "rebellious, defiant, free-spirited punk attitude, raw energetic edge" },
+  { id: "rebellion", emoji: "🤘", label: "반항 · 자유", en: "rebellious, defiant, free-spirited punk attitude, raw energetic edge" },
   { id: "mystery", emoji: "🕯️", label: "미스터리 · 긴장", en: "mysterious, suspenseful, dark intriguing tension, haunting atmosphere" },
 ];
 
 /** 모바일에서 칩이 너무 길게 늘어지지 않도록 먼저 보여 줄 개수 (나머지는 [더보기]) */
 const MOOD_PREVIEW_COUNT = 8;
 const THEME_PREVIEW_COUNT = 8;
+/** 주제·줄거리 최대 글자 수 (서버 스키마 max(2000) 와 동기화) */
+const STORY_MAX = 2000;
 
 const VOCALS: Option<VocalId>[] = [
   { id: "female", emoji: "👩", label: "여성", en: "female lead vocal, clear emotional delivery" },
@@ -617,6 +619,8 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const [themeExpanded, setThemeExpanded] = useState(false);
   /* 📋 붙여넣기 안내 · 외부 Claude/ChatGPT 요청문 상태 */
   const [pasteHint, setPasteHint] = useState<string | null>(null);
+  /* 🧹 비우기 직전 글을 잠시 보관해 [↩️ 되돌리기]할 수 있게 한다 */
+  const [lastClearedStory, setLastClearedStory] = useState<string | null>(null);
   const [externalMsg, setExternalMsg] = useState<string | null>(null);
   const [externalFallbackOpen, setExternalFallbackOpen] = useState(false);
   const storyRef = useRef<HTMLTextAreaElement | null>(null);
@@ -807,10 +811,11 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
 
   /* 장르·분위기·언어 칩 — 고친/AI 가사가 있으면 가사 칸은 유지하고 Style/Exclude 만 갱신한다 */
   function pickGenre(next: GenreDef) {
+    if (aiBusy) return;
     if (isProtected) notifyKeepLyrics();
     setGenreId(next.id);
     setMoodId(next.defaultMood);
-    setVocalId(next.defaultVocal);
+    pickVocal(next.defaultVocal);
     setTempo("genre");
   }
 
@@ -848,6 +853,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       setStoryHint("주제나 줄거리를 먼저 입력하거나 예시 주제를 눌러 주세요.");
       return;
     }
+    if (isProtected && !window.confirm("지금 가사(AI 가사·직접 고친 가사)가 사라집니다. 예시 초안으로 바꿀까요?")) return;
     setStoryHint(null);
     setAiLyrics(null);
     setAiError(null);
@@ -885,6 +891,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   /* 🎹 보컬 칩 선택 — 연주곡으로 바꾸면 보컬 가사·편집·AI 상태를 savedVocalRef 에 임시 보관하고
      연주곡 구조 가이드로 전환한다. 다시 일반 보컬로 돌아오면 보관해 둔 원래 가사와 상태를 복원한다. */
   function pickVocal(nextId: VocalId) {
+    if (aiBusy) return;
     if (nextId === vocalId) return;
     if (nextId === "instrumental") {
       savedVocalRef.current = {
@@ -917,13 +924,12 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       const saved = savedVocalRef.current;
       savedVocalRef.current = null;
       if (saved) {
-        setDraft(saved.draft);
+        setDraft(saved.draft ?? (draft ? { ...draft, vocalId: nextId } : null));
         setAiLyrics(saved.aiLyrics);
         setEditedText(saved.editedText);
         setFrozenLyric(saved.frozenLyric);
         setKeepNotice(saved.keepNotice);
         setNoteTitle(saved.noteTitle);
-        setStory(saved.story);
         setStoryHint(saved.storyHint);
         setSaveMsg(saved.saveMsg);
         setSaveError(saved.saveError);
@@ -1067,13 +1073,18 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
         const text = (await navigator.clipboard.readText()).trim();
         if (text) {
-          setStory((prev) => {
-            const p = prev.trim();
-            const next = p ? `${p}\n${text}` : text;
-            return next.slice(0, 2000);
-          });
+          const p = story.trim();
+          const combined = p ? `${p}\n${text}` : text;
+          const next = combined.slice(0, STORY_MAX);
+          const cut = combined.length - next.length;
+          setStory(next);
+          setLastClearedStory(null);
           setStoryHint(null);
-          setPasteHint("📋 붙여넣었어요 — 그대로 쓰거나 자유롭게 고쳐도 돼요.");
+          setPasteHint(
+            cut > 0
+              ? `📋 붙여넣었어요 — ${STORY_MAX}자까지만 넣고 ${cut}자는 잘렸어요.`
+              : "📋 붙여넣었어요 — 그대로 쓰거나 자유롭게 고쳐도 돼요.",
+          );
           storyRef.current?.focus();
           return;
         }
@@ -1087,12 +1098,21 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     storyRef.current?.focus();
   }
 
-  /* 🧹 비우기 — 주제·줄거리 입력칸을 초기화한다 (이미 만든 가사·AI 결과는 그대로 둔다) */
+  /* 🧹 비우기 — 주제·줄거리 입력칸을 초기화한다 (이미 만든 가사·AI 결과는 그대로 두고, 비운 글은 되돌릴 수 있다) */
   function handleClearStory() {
     if (!story.trim()) return;
+    setLastClearedStory(story);
     setStory("");
     setStoryHint(null);
     setPasteHint(null);
+    storyRef.current?.focus();
+  }
+
+  function handleUndoClearStory() {
+    if (!lastClearedStory) return;
+    setStory(lastClearedStory.slice(0, STORY_MAX));
+    setLastClearedStory(null);
+    setPasteHint("↩️ 비운 글을 되돌렸어요.");
     storyRef.current?.focus();
   }
 
@@ -1141,7 +1161,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       if (!auto) setSaveError("저장할 가사를 먼저 만들어 주세요.");
       return;
     }
-    const finalTitle = (noteTitle.trim() || aiLyrics?.title || `${genre.name} 가사`).slice(0, 120);
+    const finalTitle = (noteTitle.trim() || normalizeExternalTitle(songTitle) || aiLyrics?.title || `${genre.name} 가사`).slice(0, 120);
     const signature = `${finalTitle}|${lyricsText}|${effectiveStylePrompt}|${result.excludePrompt}`;
     /* 연속 중복 저장 방지 — 요청 전에 서명을 먼저 기록해 빠른 연속 클릭에도 1건만 저장 */
     if (lastSavedKeyRef.current === signature) return;
@@ -1441,8 +1461,13 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
             🧹 비우기
           </button>
           <span className="sph-story-count" data-sph="story-count">
-            {story.length} / 2000자
+            {story.length} / {STORY_MAX}자
           </span>
+          {!story.trim() && lastClearedStory ? (
+            <button type="button" className="sph-tool-btn" data-sph="undo-clear-story" onClick={handleUndoClearStory}>
+              ↩️ 비운 글 되돌리기
+            </button>
+          ) : null}
           {pasteHint ? (
             <span className="sph-tool-hint" data-sph="paste-hint" role="status">
               {pasteHint}
@@ -1457,7 +1482,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
             data-sph="story-input"
             value={story}
             rows={6}
-            maxLength={2000}
+            maxLength={STORY_MAX}
             placeholder="예시 버튼을 고르지 않아도 돼요. 본인이 직접 쓰거나 메모장·카톡에서 복사한 제목·주제·줄거리·장면을 여기에 편하게 붙여넣어 주세요 (길어도 괜찮아요)."
             aria-label="주제·줄거리 입력"
             onChange={(e) => {
@@ -1542,6 +1567,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                   );
                   return;
                 }
+                if (isProtected && !window.confirm("지금 가사가 새 AI 가사로 바뀝니다 (AI 작사 1회 사용). 계속할까요?")) return;
                 void generateAiLyrics();
               }}
             >

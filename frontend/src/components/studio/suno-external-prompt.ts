@@ -33,7 +33,8 @@ export function normalizeExternalTitle(raw: string | undefined | null): string {
   return (raw ?? "")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, EXTERNAL_PROMPT_TITLE_MAX);
+    .slice(0, EXTERNAL_PROMPT_TITLE_MAX)
+    .replace(/[\uD800-\uDBFF]$/, "");
 }
 
 export function buildExternalSunoPrompt(input: ExternalSunoPromptInput): string {
@@ -75,13 +76,19 @@ export function buildExternalSunoPrompt(input: ExternalSunoPromptInput): string 
       ? `1. 제목: 내가 정한 제목 「${title}」을 그대로 유지하고, 제목의 핵심 이미지·감정을 가사·후렴 훅·Style Prompt에 자연스럽게 녹여 주세요.`
       : "1. 제목: 가사와 어울리는 기억하기 쉬운 제목을 한 줄(20자 이내)로 지어 주세요.",
     `2. 가사: ${isInstrumental ? "연주곡이므로 가사 대신 구간별 편성·악기·전개 가이드를 써 주세요." : `${langLabel}로 완편 가사를 새로 창작하고, 아래 Suno v6 구간 태그를 그대로 사용해 주세요.`}`,
-    "   [Intro: soft instrumental build] / [Verse 1: intimate close-mic vocal] / [Pre-Chorus: rising tension] / [Chorus: layered harmonies, soaring vocal] / [Verse 2: intimate close-mic vocal, added texture] / [Bridge: stripped down] / [Final Chorus: full intensity] / [Outro: clean ending]",
+    isInstrumental
+      ? "   [Intro] / [Verse 1] / [Pre-Chorus] / [Chorus] / [Verse 2] / [Bridge] / [Final Chorus] / [Outro]"
+      : "   [Intro: soft instrumental build] / [Verse 1: intimate close-mic vocal] / [Pre-Chorus: rising tension] / [Chorus: layered harmonies, soaring vocal] / [Verse 2: intimate close-mic vocal, added texture] / [Bridge: stripped down] / [Final Chorus: full intensity] / [Outro: clean ending]",
     isInstrumental
       ? "3. 보컬: 연주곡이니 노래(가창)는 넣지 마세요."
+      : input.lang === "en"
+      ? "3. 영어 가사는 한 줄 6~10음절, 숨 쉬기 좋은 짧고 자연스러운 문장으로 쓰고 한국어를 섞지 마세요."
       : "3. 한국어 가사는 한 줄 8~12음절, 숨 쉬기 좋은 짧은 문장으로 쓰고 받침이 겹치는 어려운 단어는 피하세요. 숫자·약어는 한글로 풀어 쓰고(예: 2026 → 이천이십육), 억지로 영어를 섞지 마세요.",
-    "4. 후렴(Chorus)은 기억하기 쉬운 한두 줄 훅을 반복해 주세요.",
+    isInstrumental
+      ? "4. 후렴(Chorus) 구간은 기억하기 쉬운 악기 멜로디 훅을 반복하도록 안내해 주세요."
+      : "4. 후렴(Chorus)은 기억하기 쉬운 한두 줄 훅을 반복해 주세요.",
     "5. 기존 노래의 가사·제목·유명 아티스트 이름을 베끼거나 인용하지 마세요. 세상에 하나뿐인 새 가사로 써 주세요.",
-    "6. Style Prompt는 Suno ‘Style of Music’ 칸에 붙여넣는 영문(English) 쉼표 태그 한 줄로 120~400자로 씁니다. 맨 앞에 언어(예: sung in Korean) → 장르 → ~BPM 숫자 → 보컬 성별·질감 → 핵심 악기 3~4개 → 분위기 → 믹싱 질감 순서로 담아 주세요. 한국어·문장형 서술·구간 태그·가사는 넣지 마세요.",
+    `6. Style Prompt는 Suno ‘Style of Music’ 칸에 붙여넣는 영문(English) 쉼표 태그 한 줄로 120~400자로 씁니다. 맨 앞에 ${isInstrumental ? "장르 → ~BPM 숫자 → instrumental, no vocals" : `언어(${input.lang === "en" ? "sung in English" : "sung in Korean"}) → 장르 → ~BPM 숫자 → 보컬 성별·질감`} → 핵심 악기 3~4개 → 분위기 → 믹싱 질감 순서로 담아 주세요. 한국어·문장형 서술·구간 태그·가사는 넣지 마세요.`,
     input.cleanMix
       ? "7. Exclude Styles는 영문 쉼표 태그 한 줄로, 장르에 안 맞는 요소와 muddy mix, clipping, auto-tune, excessive reverb, fade out 등 5~7개를 넣어 주세요."
       : "7. Exclude Styles는 영문 쉼표 태그 한 줄로, 장르에 안 맞는 요소와 off-key vocals, out of tune 등을 넣어 주세요.",
@@ -90,8 +97,8 @@ export function buildExternalSunoPrompt(input: ExternalSunoPromptInput): string 
     "[출력 형식]",
     "1) 🎵 노래 제목:",
     title ? `   ${title}` : "   (지은 제목)",
-    "2) ✍️ 가사 (Suno Lyrics 칸에 그대로 붙여넣기):",
-    "   [Intro: soft instrumental build]",
+    isInstrumental ? "2) 🎹 구간별 연주 가이드:" : "2) ✍️ 가사 (Suno Lyrics 칸에 그대로 붙여넣기):",
+    isInstrumental ? "   [Intro]" : "   [Intro: soft instrumental build]",
     "   ...",
     "3) 🎼 Suno Style Prompt (영문, 쉼표 태그 한 줄, 120~400자):",
     "   ...",

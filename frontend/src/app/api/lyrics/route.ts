@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 /**
- * ✨ AI 맞춤 작사 API (Anthropic Claude claude-haiku-4-5 · OpenAI gpt-4o-mini · Suno v6 최적화)
+ * ✨ AI 맞춤 작사 API (Anthropic Claude claude-haiku-4-5 · OpenAI gpt-6-luna · Suno v6 최적화)
  * 공용 Supabase 테이블: public.aimm_lyrics_runs (AI MIXMASTER 와 공용)
  *
  *  GET  /api/lyrics — 로그인 회원의 이번 달 사용량 { used, limit, unlimited, remaining, month, plan }
@@ -30,7 +30,8 @@ export const maxDuration = 30;
  */
 
 const TABLE = "aimm_lyrics_runs";
-const MODEL_OPENAI = "gpt-4o-mini";
+/** OpenAI gpt-4o-mini 는 2027-01-14 종료 예정(공지 2026-10-14) → 공식 권장 대체 모델 gpt-6-luna 사용 */
+const MODEL_OPENAI = "gpt-6-luna";
 const MODEL_CLAUDE = "claude-haiku-4-5-20251001";
 const ADMIN_EMAIL = "saver308@gmail.com";
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
@@ -196,7 +197,7 @@ function buildUserPrompt(input: {
   cleanMix: boolean;
 }): string {
   const bpmHint = input.bpm ? `~${input.bpm} BPM` : "장르·템포에 맞는 숫자(예: ~88 BPM)";
-  const title = (input.title ?? "").trim();
+  const title = (input.title ?? "").replace(/\s+/g, " ").trim();
   const lines = [
     `장르: ${input.genre || "(자유)"}`,
     `분위기·감정: ${input.moodText || "(자유)"}`,
@@ -225,7 +226,11 @@ function parseModelContent(content: string): { title: string; lyrics: string; st
     text: string,
   ): { title?: unknown; lyrics?: unknown; style_prompt?: unknown; stylePrompt?: unknown } | null => {
     try {
-      const obj = JSON.parse(text);
+      // 문자열 값 안의 생줄바꿈·탭은 이스케이프해서 살린다.
+      const safe = text.replace(/"(?:[^"\\]|\\[\s\S])*"/g, (q) =>
+        q.replace(/\r?\n/g, "\\n").replace(/\t/g, "\\t"),
+      );
+      const obj = JSON.parse(safe);
       return obj && typeof obj === "object"
         ? (obj as { title?: unknown; lyrics?: unknown; style_prompt?: unknown; stylePrompt?: unknown })
         : null;
@@ -242,12 +247,9 @@ function parseModelContent(content: string): { title: string; lyrics: string; st
   let title = typeof obj?.title === "string" ? obj.title.trim() : "";
   let lyrics = typeof obj?.lyrics === "string" ? obj.lyrics.trim() : "";
 
-  // JSON 파싱에 실패했거나 lyrics 가 비어 있으면 본문 전체를 가사로 사용한다.
-  if (!lyrics) {
-    lyrics = cleaned;
-    if (obj?.lyrics) lyrics = String(obj.lyrics).trim();
-  }
-  if (!lyrics) return null;
+  if (!lyrics && Array.isArray(obj?.lyrics)) lyrics = obj.lyrics.map(String).join("\n").trim();
+  // 구간 태그가 없으면(잘림·거절문·원문 JSON) 실패로 처리해 백업 공급자로 넘기고 한도를 돌려준다.
+  if (!/^\[[^\]]+\]/m.test(lyrics)) return null;
 
   title = title.replace(/^["'“”‘’《》「」]+|["'“”‘’《》「」]+$/g, "").trim();
   if (!title) {
@@ -286,7 +288,9 @@ interface ProviderCallResult {
   error?: string;
 }
 
-/** OpenAI Chat Completions (gpt-4o-mini) 호출 */
+/** OpenAI Chat Completions (gpt-6-luna · 2026-12 기준 gpt-4o-mini 권장 대체 모델) 호출
+ *  - gpt-6-luna 는 max_tokens 대신 max_completion_tokens 를 쓰고, temperature 대신 reasoning_effort="none" 로 호출한다.
+ *  - reasoning_effort 가 none 이 아니면 일부 sampling 파라미터가 거절된다. */
 async function callOpenAi(userPrompt: string, timeoutMs: number): Promise<ProviderCallResult> {
   if (!env.openaiApiKey) return { ok: false, error: "OpenAI 키가 설정되지 않았습니다." };
   try {
@@ -299,8 +303,8 @@ async function callOpenAi(userPrompt: string, timeoutMs: number): Promise<Provid
       signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         model: MODEL_OPENAI,
-        temperature: 0.88,
-        max_tokens: 1300,
+        max_completion_tokens: 2000,
+        reasoning_effort: "none",
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
@@ -421,7 +425,7 @@ export async function POST(req: Request) {
       p_genre: body.genre || "",
       p_mood: moodText || "",
       p_lang: body.lang,
-      p_theme: body.story.slice(0, 200),
+      p_theme: Array.from(body.story.replace(/\u0000/g, "")).slice(0, 200).join(""),
     });
     if (claimErr) return serverFail("lyrics_usage_failed", claimErr);
     claimId = claimed ? String(claimed) : null;
@@ -519,7 +523,8 @@ export async function POST(req: Request) {
   }
 
   // 사용자가 제목을 입력했으면 AI가 다른 제목을 돌려줘도 입력한 제목을 그대로 유지한다.
-  const finalTitle = body.title ? body.title : result.title;
+  // (줄바꿈·연속 공백은 한 칸으로 정리해 제목이 여러 줄로 저장되지 않게 한다)
+  const finalTitle = body.title ? body.title.replace(/\s+/g, " ").trim().slice(0, 80) : result.title;
 
   return json({
     ok: true,

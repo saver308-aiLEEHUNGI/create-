@@ -2339,6 +2339,18 @@ function pick<T>(pool: T[], n: number): T {
   return pool[((n % len) + len) % len];
 }
 
+/* 키워드 하나가 줄거리 안에 들어 있는지 판단한다.
+   - 영문 키워드는 단어 경계에서만 맞는다 (예: “train ride”가 rain 주제로 오인되지 않게)
+   - 한글 키워드는 기존처럼 부분 일치 */
+function lyricKeywordHit(lower: string, keyword: string): boolean {
+  const k = keyword.toLowerCase();
+  if (/^[a-z0-9][a-z0-9 .'-]*$/.test(k)) {
+    const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`).test(lower);
+  }
+  return lower.includes(k);
+}
+
 function resolveTheme(story: string, moodId: LyricMoodId): { theme: LyricThemeDef; matched: boolean } {
   const lower = story.toLowerCase();
   let best: LyricThemeDef | null = null;
@@ -2348,14 +2360,19 @@ function resolveTheme(story: string, moodId: LyricMoodId): { theme: LyricThemeDe
   for (const theme of LYRIC_THEMES) {
     let score = 0;
     let hitLen = 0;
+    let hits = 0;
     for (const keyword of theme.keywords) {
       const k = keyword.toLowerCase();
-      if (lower.includes(k)) {
+      if (lyricKeywordHit(lower, k)) {
+        hits += 1;
         score += k.length >= 2 ? 2 : 1;
         if (k.length > hitLen) hitLen = k.length;
       }
     }
-    if (score > bestScore || (score > 0 && score === bestScore && hitLen > bestHitLen)) {
+    /* 짧은 키워드 하나만 우연히 걸린 줄거리(예: 「…사장님의 하루」→ 「하루」)는 준비된 주제로 덮지 않고
+       자유 줄거리로 다뤄 핵심 단어를 시적 구절에 녹인다. — 키워드 2개 이상 또는 3자 이상 키워드 */
+    const accepted = hits >= 2 || hitLen >= 3;
+    if (accepted && (score > bestScore || (score === bestScore && hitLen > bestHitLen))) {
       bestScore = score;
       bestHitLen = hitLen;
       best = theme;

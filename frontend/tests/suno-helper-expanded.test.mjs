@@ -41,6 +41,17 @@ test("분위기·감정 16종 — suno-lyrics(LYRIC_MOOD_IDS) 와 SunoPromptHelp
     assert.ok(new RegExp(`\\n  ${id}: "`).test(lyricsSrc), `MOOD_DEFAULT_THEME ${id} 누락`);
   }
   assert.match(helper, /type MoodId = LyricMoodId;/);
+  // 라벨 정확성 — 클로드 지적 오타(반향 → 반항) 회귀 방지
+  assert.ok(moodsBlock.includes('id: "rebellion", emoji: "🤘", label: "반항 · 자유"'));
+  assert.ok(!moodsBlock.includes("반향"));
+  for (const [id, label] of [
+    ["heartbreak", "애절 · 이별"], ["love", "설렘 · 사랑"], ["hope", "희망 · 응원"], ["party", "신남 · 파티"],
+    ["dreamy", "몽환 · 아련"], ["epic", "웅장 · 비장"], ["longing", "그리움 · 회상"], ["comfort", "위로 · 치유"],
+    ["nostalgia", "추억 · 노스탤지어"], ["gratitude", "감사 · 찬양"], ["anger", "분노 · 통쾌"], ["loneliness", "고독 · 쓸쓸함"],
+    ["healing", "힐링 · 휴식"], ["reunion", "재회 · 약속"], ["rebellion", "반항 · 자유"], ["mystery", "미스터리 · 긴장"],
+  ]) {
+    assert.ok(moodsBlock.includes(`id: "${id}"`) && moodsBlock.includes(`label: "${label}"`), `MOODS ${id} 라벨 ${label} 불일치`);
+  }
   // 16종 전체가 buildLyricResult 에서 예외 없이 빈 줄 없이 조합된다
   for (const id of MOOD_IDS) {
     for (const lang of ["ko", "en"]) {
@@ -138,7 +149,7 @@ test("노래 제목(선택) 입력칸 → /api/lyrics title 전달 계약 (최�
   assert.match(route, /노래 제목\(사용자가 정함 · 그대로 유지\): \$\{title\}/);
   assert.match(route, /노래 제목을 함께 주면 그 제목을 그대로 유지하고/);
   assert.match(route, /title: body\.title,/);
-  assert.match(route, /const finalTitle = body\.title \? body\.title : result\.title;/);
+  assert.match(route, /const finalTitle = body\.title \? body\.title\.replace\(\/\\s\+\/g, " "\)\.trim\(\)\.slice\(0, 80\) : result\.title;/);
   assert.match(route, /title: finalTitle,/);
   // 주제·줄거리 최대 길이도 2000자로 넉넉하게
   assert.match(route, /\.max\(2000, "주제·줄거리는 2000자 이하로 입력해 주세요\."\)/);
@@ -247,4 +258,80 @@ test("자유 입력·복붙 공간 — 넉넉한 제목·주제/줄거리 칸 + 
   assert.match(helper, /rows=\{6\}[\s\S]{0,300}data-sph="story-input"|data-sph="story-input"[\s\S]{0,300}rows=\{6\}/);
   assert.ok(helper.indexOf('data-sph="song-title"') < helper.indexOf('data-sph="story-input"'));
   assert.ok(helper.indexOf('data-sph="paste-story"') < helper.indexOf('data-sph="story-input"'));
+});
+
+test("클로드 1차 검증 반영 — GPT 모델 gpt-6-luna + max_completion_tokens/reasoning_effort·깨진 AI 답변 실패 처리·한도 반환·주제 매칭 오탐 방지", () => {
+  // 필수 1: gpt-4o-mini 는 2027-01-14 종료 예정 → 공식 대체 모델 gpt-6-luna, 호출 파라미터도 이 모델 규격으로
+  assert.match(route, /const MODEL_OPENAI = "gpt-6-luna";/);
+  assert.ok(!route.includes('"gpt-4o-mini"'));
+  assert.match(route, /2027-01-14 종료 예정/);
+  assert.match(route, /max_completion_tokens: 2000,/);
+  assert.match(route, /reasoning_effort: "none",/);
+  const openAiCall = route.slice(route.indexOf("async function callOpenAi"), route.indexOf("async function callClaude"));
+  assert.ok(!/\bmax_tokens:/.test(openAiCall), "gpt-6-luna 는 max_tokens 대신 max_completion_tokens 사용");
+  assert.ok(!/\btemperature:/.test(openAiCall), "gpt-6-luna 는 temperature 대신 reasoning_effort='none'");
+  assert.match(openAiCall, /response_format: \{ type: "json_object" \}/);
+
+  // 필수 2: 깨진 답변(구간 태그 없음·거절문·중간 잘림)은 실패로 처리해 다른 공급자로 백업하고 한도를 돌려준다
+  const parseBlock = route.slice(route.indexOf("function parseModelContent"), route.indexOf("interface ProviderCallResult"));
+  assert.match(parseBlock, /if \(!\/\^\\\[\[\^\\\]\]\+\\\]\/m\.test\(lyrics\)\) return null;/);
+  assert.ok(!parseBlock.includes("lyrics = cleaned;"), "원문 통째로 가사로 쓰던 옛 폴백 제거");
+  assert.match(parseBlock, /replace\(\/\\r\?\\n\/g, "\\\\n"\)/, "문자열 안 생줄바꿈 이스케이프");
+  assert.match(route, /\.delete\(\)\s*\n\s*\.eq\("id", claimId\)/, "실패 시 선점한 한도 슬롯 삭제 유지");
+
+  // 이모지가 200번째 글자에 걸려도 서러게이트 쌍이 잘리지 않는다 (p_theme)
+  assert.ok(route.includes('p_theme: Array.from(body.story.replace(/\\u0000/g, "")).slice(0, 200).join(""),'));
+
+  // 필수 3: 연주곡 모드를 거쳐도 AI 가사·편집 가사·연주곡 중 새로 쓴 줄거리가 사라지지 않는다
+  assert.match(helper, /function pickGenre\(next: GenreDef\) \{\s*\n\s*if \(aiBusy\) return;/);
+  assert.match(helper, /setMoodId\(next\.defaultMood\);\s*\n\s*pickVocal\(next\.defaultVocal\);/);
+  assert.match(helper, /function pickVocal\(nextId: VocalId\) \{\s*\n\s*if \(aiBusy\) return;/);
+  assert.match(helper, /setDraft\(saved\.draft \?\? \(draft \? \{ \.\.\.draft, vocalId: nextId \} : null\)\);/);
+  assert.ok(!/setStory\(saved\.story\)/.test(helper), "연주곡 중 새로 쓴 줄거리를 덮어쓰지 않는다");
+
+  // 필수 4: 확인 없이 가사를 덮어쓰는 버튼 2곳에 확인 추가
+  assert.match(helper, /if \(isProtected && !window\.confirm\("지금 가사\(AI 가사·직접 고친 가사\)가 사라집니다\. 예시 초안으로 바꿀까요\?"\)\) return;/);
+  assert.match(helper, /if \(isProtected && !window\.confirm\("지금 가사가 새 AI 가사로 바뀝니다 \(AI 작사 1회 사용\)\. 계속할까요\?"\)\) return;/);
+
+  // 주제 매칭 오탐 방지 — 짧은 키워드 1개만 걸린 자유 줄거리는 준비된 주제로 덮지 않는다 (영문은 단어 경계 비교)
+  const oneWord = buildLyricResult({ story: "중고차 매장 사장님의 하루", lang: "ko", genre: makeGenre(), mood: makeMood("heartbreak"), vocalId: "female", seed: 0 });
+  assert.equal(oneWord.matchedPreset, false, "「하루」 하나로 '지친 하루의 위로'가 되면 안 된다");
+  assert.ok(oneWord.customKeywords.length >= 1);
+  const train = buildLyricResult({ story: "train ride home", lang: "en", genre: makeGenre(), mood: makeMood("love"), vocalId: "female", seed: 0 });
+  assert.notEqual(train.themeId, "rain", "train 안의 rain 이 '비 오는 밤 이별'로 오인되면 안 된다");
+  assert.equal(train.matchedPreset, false);
+  // 실제 예시 줄거리는 여전히 자기 주제로 매칭된다
+  assert.equal(buildLyricResult({ story: "새벽 드라이브", lang: "ko", genre: makeGenre(), mood: makeMood("dreamy"), vocalId: "female", seed: 0 }).themeId, "drive");
+  assert.equal(buildLyricResult({ story: "비 오는 밤 이별", lang: "ko", genre: makeGenre(), mood: makeMood("heartbreak"), vocalId: "female", seed: 0 }).themeId, "rain");
+});
+
+test("클로드 검증 부가 반영 — 외부 요청문 연주곡·영어 모순 제거, 제목 이모지 안전, 저장 제목·붙여넣기 잘림 안내·비우기 되돌리기", () => {
+  // 연주곡 요청문 — '가창 금지' 와 close-mic vocal·sung in Korean 이 섞이지 않는다
+  const inst = buildExternalSunoPrompt({
+    genre: "로파이 · 칠합", mood: "🌫️ 몽환 · 아련", vocal: "🎹 연주곡", tempo: "장르 권장", bpm: 82,
+    lang: "ko", title: "", story: "빗소리와 로파이", cleanMix: true,
+  });
+  assert.ok(inst.includes("2) 🎹 구간별 연주 가이드:"));
+  assert.ok(inst.includes("instrumental, no vocals"));
+  assert.ok(!inst.includes("close-mic vocal"), "연주곡인데 보컬 지시가 남으면 안 된다");
+  assert.ok(!inst.includes("sung in Korean"), "연주곡인데 언어 지시가 남으면 안 된다");
+  // 영어 가사는 영어 음절 규칙으로 안내
+  const en = buildExternalSunoPrompt({
+    genre: "어쿠스틱 · 포크", mood: "🌅 희망 · 응원", vocal: "👨 남성", tempo: "느리게", bpm: 72,
+    lang: "en", title: "Morning Light", story: "a new morning", cleanMix: true,
+  });
+  assert.ok(en.includes("영어 가사는 한 줄 6~10음절"));
+  assert.ok(en.includes("sung in English"));
+  // 제목 80자 자를 때 이모지(서러게이트) 반쪽이 남지 않는다
+  const t = normalizeExternalTitle("가".repeat(79) + "😀");
+  assert.equal(t.length <= 80, true);
+  assert.ok(!/[\uD800-\uDBFF]$/.test(t), "서러게이트 반쪽이 끝에 남으면 안 된다");
+  // 저장 제목 — 노래 제목 칸을 비워 두지 않았으면 그 제목을 저장
+  assert.match(helper, /const finalTitle = \(noteTitle\.trim\(\) \|\| normalizeExternalTitle\(songTitle\) \|\| aiLyrics\?\.title \|\| `\$\{genre\.name\} 가사`\)\.slice\(0, 120\);/);
+  // 붙여넣기 2000자 잘림 안내 + 비우기 되돌리기
+  assert.match(helper, /const STORY_MAX = 2000;/);
+  assert.match(helper, /`📋 붙여넣었어요 — \$\{STORY_MAX\}자까지만 넣고 \$\{cut\}자는 잘렸어요\.`/);
+  assert.match(helper, /data-sph="undo-clear-story"/);
+  assert.match(helper, /↩️ 비운 글 되돌리기/);
+  assert.match(helper, /setLastClearedStory\(story\);/);
 });
