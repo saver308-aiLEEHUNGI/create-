@@ -17,7 +17,7 @@
 export const SUNO_WEB_URL = "https://suno.com/me";
 export const SUNO_WEB_LABEL = "↗ 수노 웹 열기 (선택 · 웹 로그인 사용자용)";
 export const SUNO_WEB_NOTE =
-  "전화번호 로그인이나 다른 방법으로 가입하신 분은 웹 대신 수노 앱(보관함)에서 가사를 복사해 위 칸에 붙여넣어 주세요.";
+  "전화번호 로그인이나 다른 방법으로 가입하신 분은 웹 대신 수노 앱(보관함)에서 가사를 복사해 가사 칸에 붙여넣어 주세요.";
 
 export const FULL_LYRICS_REQUIRED_NOTE =
   "전체 가사 가져오기는 필수 — 가사를 붙여넣거나 파일(.txt · .lrc · .srt)로 올려 주세요";
@@ -31,7 +31,7 @@ export const FULL_LYRICS_GATE_REASON = "전체 가사를 먼저 넣어야 다음
 export const FULL_LYRICS_STEPS: string[] = [
   "가사 붙여넣기 또는 파일로 올리기 (수노 앱 · 메모장 · 어디서 복사한 가사든 OK)",
   "2줄 이상(공백 제외 20자 이상) 들어가면 바로 확인됨",
-  "② 다음 단계에서 이 가사로 싱크를 맞추거나 악보를 만듭니다",
+  "확인되면 다음 단계에서 이 가사로 싱크를 맞추거나 악보를 만듭니다",
 ];
 
 export const FULL_LYRICS_PASTE_LABEL = "📋 복사한 가사 붙여넣기";
@@ -45,6 +45,6 @@ export const FULL_LYRICS_AI_HINT =
 export const FULL_LYRICS_CONFIRMED_PREFIX = "✅ 전체 가사 확인됨";
 export const FULL_LYRICS_CLIP_OK = "📋 복사한 가사를 붙여넣었습니다";
 export const FULL_LYRICS_CLIP_EMPTY =
-  "클립보드에 복사된 글이 없습니다. 가사를 복사한 뒤 다시 눌러 주세요(수노 앱에서는 가사를 길게 눌러 복사).";
+  "클립보드에 복사된 글이 없습니다. 가사를 복사한 뒤 다시 눌러 주세요.";
 export const FULL_LYRICS_CLIP_BLOCKED =
   "브라우저가 클립보드 읽기를 막았습니다(휴대폰은 길게 눌러 「붙여넣기」). 아래 가사 칸을 눌러 직접 붙여넣어 주세요.";

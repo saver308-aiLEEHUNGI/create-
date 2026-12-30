@@ -265,12 +265,12 @@ export function FullLyricsImportBox({
           {FULL_LYRICS_PASTE_LABEL}
         </button>
         {onLyricsFile ? (
-          <label className="btn-sub cursor-pointer px-2.5 py-1 text-[0.72rem]">
+          <label className="btn-sub relative cursor-pointer px-2.5 py-1 text-[0.72rem] focus-within:ring-2 focus-within:ring-[color:var(--primary)]">
             {FULL_LYRICS_FILE_LABEL}
             <input
               type="file"
               accept=".txt,.lrc,.srt,text/plain,application/x-subrip"
-              className="hidden"
+              className="sr-only"
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 e.target.value = "";

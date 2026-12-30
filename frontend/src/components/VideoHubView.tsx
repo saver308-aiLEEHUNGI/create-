@@ -161,8 +161,12 @@ export function VideoHubView() {
           ))}
         </ol>
         <div className="mt-2 flex flex-wrap items-center gap-1.5" data-full-lyrics-main-actions>
-          <span className="rounded-md border px-2 py-1 text-[0.7rem] font-semibold" style={{ borderColor: "var(--primary)" }}>{FULL_LYRICS_PASTE_LABEL}</span>
-          <span className="rounded-md border border-line bg-surface px-2 py-1 text-[0.7rem] font-semibold text-muted">{FULL_LYRICS_FILE_LABEL}</span>
+          <Link href="/room?video=1" className="btn px-2.5 py-1 text-[0.74rem]">
+            내 방에서 가사 넣기 →
+          </Link>
+          <span className="text-[0.7rem] font-semibold text-muted [word-break:keep-all]">
+            내 방 ① 자리에서 {FULL_LYRICS_PASTE_LABEL} · {FULL_LYRICS_FILE_LABEL}
+          </span>
         </div>
         <div className="mt-2 grid gap-0.5 border-t border-line pt-1.5" data-full-lyrics-suno-optional>
           <a href={SUNO_WEB_URL} target="_blank" rel="noopener noreferrer" className="justify-self-start text-[0.7rem] font-semibold text-muted underline underline-offset-2" data-full-lyrics-suno-link>

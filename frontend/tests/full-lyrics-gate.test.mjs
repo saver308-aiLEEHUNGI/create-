@@ -42,7 +42,7 @@ test("문구 — 「필수」 배지와 가사 붙여넣기·파일 기본 안�
   assert.equal(SUNO_WEB_LABEL, "↗ 수노 웹 열기 (선택 · 웹 로그인 사용자용)");
   assert.equal(
     SUNO_WEB_NOTE,
-    "전화번호 로그인이나 다른 방법으로 가입하신 분은 웹 대신 수노 앱(보관함)에서 가사를 복사해 위 칸에 붙여넣어 주세요.",
+    "전화번호 로그인이나 다른 방법으로 가입하신 분은 웹 대신 수노 앱(보관함)에서 가사를 복사해 가사 칸에 붙여넣어 주세요.",
   );
   assert.equal(FULL_LYRICS_REQUIRED_NOTE, "전체 가사 가져오기는 필수 — 가사를 붙여넣거나 파일(.txt · .lrc · .srt)로 올려 주세요");
   assert.ok(lyricsCopy.includes("AI 받아쓰기는 원본 가사가 없을 때만"));
@@ -53,10 +53,13 @@ test("문구 — 「필수」 배지와 가사 붙여넣기·파일 기본 안�
   // ① 단계 안내 — 중립 문구, 그리고 <ol> 번호와 겹치도록 문장 안에 "1)" 를 또 쓰지 않는다("1. 1)" 겹침 수정)
   assert.equal(FULL_LYRICS_STEPS.length, 3);
   for (const s of FULL_LYRICS_STEPS) assert.ok(!/^\s*\d+\)/.test(s), "단계 문장이 번호로 시작하면 <ol> 번호와 겹친다: " + s);
+  for (const s of FULL_LYRICS_STEPS) assert.ok(!s.includes("②"), "<ol> 이 1. 2. 3. 번호를 붙이므로 단계 문장에 ② 를 또 쓰지 않는다(3. ② 겹침 방지): " + s);
   assert.match(FULL_LYRICS_STEPS[0], /^가사 붙여넣기 또는 파일로 올리기/);
   assert.ok(FULL_LYRICS_STEPS[0].includes("수노 앱"));
   assert.ok(FULL_LYRICS_STEPS[0].includes("어디서 복사한 가사든 OK"));
-  assert.ok(FULL_LYRICS_STEPS[2].includes("② 다음 단계에서 이 가사로 싱크를 맞추거나 악보를 만듭니다"));
+  assert.equal(FULL_LYRICS_STEPS[2], "확인되면 다음 단계에서 이 가사로 싱크를 맞추거나 악보를 만듭니다");
+  // 수노 앱에서 '길게 눌러 복사'는 확인되지 않은 방법이라 안내에 넣지 않는다(클로드 권장 3)
+  assert.ok(!lyricsCopy.includes("길게 눌러 복사"));
   // 상자·허브 모두 번호는 <ol> 이 붙인다(decimal) — 문장에 번호를 직접 적지 않는다
   assert.match(gateBox, /<ol[^>]*style=\{\{ listStyle: "decimal" \}\}[^>]*data-full-lyrics-steps>[\s\S]*?FULL_LYRICS_STEPS\.map/);
   assert.match(videoHub, /<ol[^>]*style=\{\{ listStyle: "decimal" \}\}[^>]*data-full-lyrics-steps>[\s\S]*?FULL_LYRICS_STEPS\.map/);
@@ -107,13 +110,18 @@ test("새 흐름 — 기본은 복사한 가사 붙여넣기·가사 파일·가
   assert.ok(rSuno > rTextarea, "수노 웹 링크는 가사 칸(주 영역)보다 아래쪽");
   // 붙여넣기 버튼이 주 버튼(.btn)이고 파일 버튼은 보조(.btn-sub)
   assert.match(gateBox, /className="btn px-2\.5 py-1 text-\[0\.74rem\]"[\s\S]{0,160}?data-full-lyrics-paste/);
-  // 허브도 같은 순서 — 붙여넣기·파일이 먼저, 수노 웹 링크는 그 아래 보조
+  // 허브도 같은 순서 — 눌리지 않는 가짜 버튼 대신 실제 이동 버튼(내 방에서 가사 넣기 → /room?video=1)을 두고,
+  // 붙여넣기·파일 안내 → 그 아래 수노 웹 링크 보조
   const hMain = videoHub.indexOf("data-full-lyrics-main-actions");
+  assert.ok(hMain > 0, "허브 주 영역(data-full-lyrics-main-actions)이 있다");
   const hRest = videoHub.slice(hMain);
+  const hLink = hRest.indexOf('<Link href="/room?video=1" className="btn ');
   const hPaste = hRest.indexOf("FULL_LYRICS_PASTE_LABEL");
   const hFile = hRest.indexOf("FULL_LYRICS_FILE_LABEL");
   const hSuno = hRest.indexOf("data-full-lyrics-suno-link");
-  assert.ok(hMain > 0 && hPaste > 0 && hPaste < hFile && hFile < hSuno, "허브: 붙여넣기·파일 안내가 수노 링크보다 위");
+  assert.ok(hLink > 0 && hLink < hPaste && hPaste < hFile && hFile < hSuno, "허브: 실제 이동 버튼 → 붙여넣기·파일 안내 → 수노 링크 순서");
+  assert.ok(hRest.includes("내 방에서 가사 넣기"), "허브 주 영역은 실제로 눌리는 이동 버튼이다");
+  assert.ok(!/<span[^>]*>\{FULL_LYRICS_PASTE_LABEL\}<\/span>/.test(videoHub), "허브에 눌리지 않는 가짜 붙여넣기 버튼 표시가 남으면 안 된다");
   // 📋 복사한 가사 붙여넣기 — navigator.clipboard.readText(), 실패하면 안내 + 가사 칸 포커스
   assert.match(gateBox, /navigator\.clipboard\.readText\(\)/);
   assert.match(gateBox, /FULL_LYRICS_CLIP_BLOCKED/);
@@ -127,6 +135,9 @@ test("새 흐름 — 기본은 복사한 가사 붙여넣기·가사 파일·가
   assert.match(gateBox, /accept="\.txt,\.lrc,\.srt,text\/plain/);
   assert.match(gateBox, /FULL_LYRICS_FILE_LABEL/);
   assert.match(gateBox, /data-full-lyrics-paste-input/);
+  // 파일 버튼은 키보드로도 고를 수 있다 — input 은 sr-only(포커스 가능) + label 에 focus-within 표시(클로드 권장 4)
+  assert.match(gateBox, /<label className="btn-sub relative cursor-pointer[^"]*focus-within:ring-2[^"]*">\s*\{FULL_LYRICS_FILE_LABEL\}\s*<input[\s\S]{0,240}?className="sr-only"/);
+  assert.ok(!gateBox.includes('className="hidden"'), "파일 input 이 hidden 이면 키보드로 포커스할 수 없다");
   // 연주곡 / 가사 없음 작은 출구
   assert.match(gateBox, /data-full-lyrics-no-vocal/);
   assert.ok(gateBox.includes("FULL_LYRICS_NO_VOCAL_LABEL"));
