@@ -14,7 +14,6 @@ import { SCORE_FILE_LABEL, scoreFetch, type ScoreDetailResponse, type ScoreListR
 import type { ScoreEdited } from "@/lib/score/client";
 import {
   KEY_OPTIONS,
-  LYRICS_FILE_ACCEPT,
   LYRICS_FILE_MAX_BYTES,
   STYLE_MODES,
   STYLE_MODE_LABEL,
@@ -50,7 +49,7 @@ function uploadToPutUrl(url: string, file: File, contentType: string, onProgress
 export const SCORE_NOTICE = {
   title: "AI가 만드는 악보 초안입니다 · 전 회원 무료 (한 달에 5곡)",
   lines: [
-    "🎤 전체 가사 가져오기는 필수입니다 — 곡을 올린 뒤 바로 실행해 주세요. 가사를 가져오지 않으면 악보 만들기 버튼이 잠깁니다. AI 받아쓰기는 틀릴 수 있으니 가져온 뒤 꼭 고쳐 주세요.",
+    "🎤 ① 전체 가사 가져오기는 필수입니다 — 「↗ 수노 라이브러리 열기 (가사 복사)」에서 업로드한 곡의 원본 가사를 복사해 가사 칸에 붙여넣으면(또는 .txt/.lrc/.srt 파일) 2줄·20자 이상부터 AI 받아쓰기 없이 바로 확인되고 악보 만들기 버튼이 열립니다. 원본 가사가 없을 때만 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요(오타 주의 · 1~3분).",
     "음 높이, 박자, 가사 위치, 코드가 조금 틀릴 수 있습니다. 결과 파일: 멜로디·2부(S+A)·혼성 4부 PDF/MusicXML · 가사+코드 요약 PDF · MIDI(.mid) · 🎧 L/R 검산 음원 · 보컬/반주 스템 MP3(2부·4부는 파트별 연습 MP3 포함).",
     "🎧 L/R 검산 음원은 왼쪽 귀(L)=악보 피아노, 오른쪽 귀(R)=원곡 보컬입니다. 이어폰으로 들으면 틀린 마디를 귀로 바로 잡을 수 있습니다.",
     "완성된 악보는 이 화면에서 직접 고치고 저장할 수 있습니다(원클릭 조옮김 · 실시간 검산 재생 · 수정·저장은 횟수 차감 없음, 저장은 1시간 20번·하루 40번까지).",
@@ -193,10 +192,7 @@ export default function ScorePanel({
   }, [open, running, load]);
 
   /* ---------------------------------------------- 가사 파일(.txt/.lrc/.srt) */
-  async function onLyricsFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0];
-    e.target.value = "";
-    if (!f) return;
+  async function onLyricsFileChange(f: File) {
     setLyricsFileErr("");
     setLyricsFileMsg("");
     const kind = lyricsFileKind(f.name);
@@ -217,6 +213,7 @@ export default function ScorePanel({
       }
       setLyrics(res.text.slice(0, 8000));
       setTimedLines(res.timed);
+      setLyricsImportState("idle"); // 파일로 넣은 가사 = 직접 넣은 가사(manual) 기준으로 판정
       setLyricsFileMsg(
         `${f.name} 읽음 · ${res.encoding === "euc-kr" ? "CP949(EUC-KR)" : "UTF-8"}${res.timed.length ? ` · 타임코드 ${res.timed.length}줄 인식(엔진 가사 정렬에 반영)` : " · 타임코드 없음"}`,
       );
@@ -259,7 +256,7 @@ export default function ScorePanel({
   async function submit() {
     setErr("");
     if (!lyricsGateDone) {
-      setErr("전체 가사 가져오기를 먼저 실행해 주세요 — 가사 칸이 전체 가사로 채워져야 악보 만들기를 시작할 수 있습니다.");
+      setErr("전체 가사를 먼저 넣어 주세요 — 수노 라이브러리에서 복사한 가사를 가사 칸에 붙여넣거나(2줄·20자 이상) 가사 파일을 불러오면 악보 만들기가 열립니다.");
       return;
     }
     if (bpmStr) {
@@ -350,14 +347,30 @@ export default function ScorePanel({
 
       <div className="flex flex-col gap-1 text-[0.78rem] font-semibold" data-score-lyrics-section>
         <span>
-          ★ 가사 — 전체 가사 가져오기(필수){" "}
-          <span className="font-normal text-muted">(가사를 가져오거나 직접 붙여 넣기 · .txt / .lrc / .srt 파일 · 가사 없이는 다음 단계로 넘어갈 수 없습니다)</span>
+          ★ 가사 — ① 전체 가사 가져오기(필수) → ② 그 가사로 악보 만들기{" "}
+          <span className="font-normal text-muted">(수노 라이브러리에서 원본 가사 복사 → 붙여넣기 · .txt / .lrc / .srt 파일 · 가사 없이는 다음 단계로 넘어갈 수 없습니다)</span>
         </span>
         <FullLyricsImportBox
           trackId={trackId}
           lyrics={lyrics}
           state={lyricsImportState}
+          maxLength={8000}
+          textareaDataAttr="data-score-lyrics"
+          fileDataAttr="data-score-lyrics-file"
+          fileMsgDataAttr="data-score-lyrics-file-info"
+          fileErrDataAttr="data-score-lyrics-file-err"
+          fileMsg={lyricsFileMsg}
+          fileErr={lyricsFileErr}
+          placeholder="수노 라이브러리에서 복사한 가사를 여기에 붙여넣으세요 (또는 .txt · .lrc · .srt 파일 불러오기)"
+          onLyricsChange={(v) => {
+            setLyrics(v);
+            if (lyricsImportState === "no_vocal") setLyricsImportState("idle");
+            // 가져온 가사를 직접 고치면 옛 타임코드(가져온 시각)는 더 이상 맞지 않으므로 버린다
+            setTimedLines((prev) => (prev.length && prev.map((l) => l.text).join("").replace(/\s+/g, "") !== v.replace(/\s+/g, "") ? [] : prev));
+          }}
+          onLyricsFile={(f) => void onLyricsFileChange(f)}
           onNoVocal={() => setLyricsImportState("no_vocal")}
+          onNoVocalCancel={() => setLyricsImportState("idle")}
           onImported={(text, lines) => {
             setLyrics(text.slice(0, 8000));
             setLyricsFileMsg("");
@@ -369,26 +382,11 @@ export default function ScorePanel({
               .map((l) => ({ start: l.start as number, end: typeof l.end === "number" ? l.end : (l.start as number) + 0.5, text: l.text }));
             setTimedLines(timed);
           }}
-        />
-        <div className="flex flex-wrap items-center gap-1.5">
-          <label className="btn-sub cursor-pointer px-2.5 py-1 text-[0.72rem]">
-            📄 가사 파일 올리기 (.txt · .lrc · .srt)
-            <input type="file" accept={LYRICS_FILE_ACCEPT} className="hidden" onChange={(e) => void onLyricsFileChange(e)} data-score-lyrics-file />
-          </label>
-          {lyricsFileMsg ? (
-            <span className="text-[0.68rem] font-semibold text-good" data-score-lyrics-file-info>
-              {lyricsFileMsg}
-            </span>
-          ) : null}
-          {lyricsFileErr ? (
-            <span className="text-[0.68rem] font-semibold text-danger" role="alert" data-score-lyrics-file-err>
-              {lyricsFileErr}
-            </span>
-          ) : null}
+        >
           {timedLines.length ? (
             <button
               type="button"
-              className="btn-sub px-2 py-0.5 text-[0.66rem]"
+              className="btn-sub justify-self-start px-2 py-0.5 text-[0.66rem]"
               onClick={() => {
                 setTimedLines([]);
                 setLyricsFileMsg("");
@@ -397,21 +395,7 @@ export default function ScorePanel({
               타임코드 빼기
             </button>
           ) : null}
-        </div>
-        <textarea
-          className="field"
-          value={lyrics}
-          onChange={(e) => {
-            const v = e.target.value;
-            setLyrics(v);
-            // 가져온 가사를 직접 고치면 옛 타임코드(가져온 시각)는 더 이상 맞지 않으므로 버린다
-            setTimedLines((prev) => (prev.length && prev.map((l) => l.text).join("").replace(/\s+/g, "") !== v.replace(/\s+/g, "") ? [] : prev));
-          }}
-          rows={6}
-          maxLength={8000}
-          placeholder="전체 가사 가져오기를 누르거나, 가사를 붙여 넣거나 위에서 .txt/.lrc/.srt 파일을 올려 주세요"
-          data-score-lyrics
-        />
+        </FullLyricsImportBox>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -586,7 +570,7 @@ export default function ScorePanel({
       </button>
       {!lyricsGateDone ? (
         <p role="note" className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] font-semibold text-gold" data-score-lyrics-gate-reason>
-          🔒 {FULL_LYRICS_GATE_REASON} 위의 「🎤 전체 가사 가져오기」를 누르면 가사 칸이 전체 가사로 채워지고 이 버튼이 열립니다. (직접 넣은 가사도 2줄·20자 이상이면 확인됨으로 열립니다)
+          🔒 {FULL_LYRICS_GATE_REASON} 위 ①의 「↗ 수노 라이브러리 열기 (가사 복사)」에서 가사를 복사해 가사 칸에 붙여넣으면 이 버튼이 열립니다. (2줄 이상 · 공백 제외 20자 이상이면 확인됨)
         </p>
       ) : null}
       {err ? (

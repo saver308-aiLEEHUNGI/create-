@@ -16,6 +16,15 @@ import {
   VIDEO_COMPLETE_MONTHLY_EXEMPT,
   VIDEO_COMPLETE_QUOTA_NOTE,
 } from "@/lib/video/video-limits";
+import {
+  FULL_LYRICS_AI_BUTTON,
+  FULL_LYRICS_FIX_NOTE,
+  FULL_LYRICS_PASTE_LABEL,
+  FULL_LYRICS_REQUIRED_NOTE,
+  FULL_LYRICS_STEPS,
+  SUNO_LIBRARY_LABEL,
+  SUNO_LIBRARY_URL,
+} from "@/lib/score/lyrics-flow-copy";
 
 const LIMIT_ROWS: { key: string; label: string; value: string; note: string }[] = [
   {
@@ -58,9 +67,9 @@ const LIMIT_ROWS: { key: string; label: string; value: string; note: string }[] 
   },
   {
     key: "lyrics",
-    label: "가사 · 전체 가사 가져오기 (필수)",
+    label: "가사 · ① 전체 가사 가져오기 (필수) → ② 싱크 맞추기",
     value: "최대 120줄 · 한 줄 160자 · 전체 9,000자",
-    note: "🎤 전체 가사 가져오기는 필수 — 곡을 올린 뒤 바로 실행해 주세요 · AI 받아쓰기는 틀릴 수 있으니 가져온 뒤 꼭 고쳐 주세요 · 한국어 + 영어 병행(선택) 2줄 자막 · .txt/.lrc/.srt 업로드(UTF-8/EUC-KR 자동) · 선행 표시(기본 0.5초) · 다음 줄 미리보기",
+    note: "🎤 전체 가사 가져오기는 필수 — 수노 라이브러리에서 원본 가사를 복사해 붙여넣어 주세요 · 2줄·20자 이상이면 AI 받아쓰기 없이 바로 확인됨 · AI 받아쓰기는 원본 가사가 없을 때만 보조 버튼(오타 주의 · 1~3분) · 한국어 + 영어 병행(선택) 2줄 자막 · .txt/.lrc/.srt 업로드(UTF-8/EUC-KR 자동) · 선행 표시(기본 0.5초) · 다음 줄 미리보기",
   },
   {
     key: "song_upload",
@@ -123,7 +132,7 @@ export function VideoHubView() {
         </div>
       </section>
 
-      {/* ───────── 🎤 전체 가사 가져오기 (필수) — 곡을 올린 뒤 바로 실행하지 않으면 다음 단계가 막힘 ───────── */}
+      {/* ───────── 🎤 ① 전체 가사 가져오기 (필수) — 수노에서 원본 가사를 복사해 붙여넣기(또는 파일) ───────── */}
       <section
         aria-labelledby="video-full-lyrics-title"
         data-full-lyrics-required="hub"
@@ -135,19 +144,31 @@ export function VideoHubView() {
             필수
           </span>
           <h2 id="video-full-lyrics-title" className="text-[0.95rem] font-black tracking-tight">
-            🎤 전체 가사 가져오기
+            🎤 ① 전체 가사 가져오기
           </h2>
         </div>
         <p className="mt-1 text-[0.8rem] font-extrabold [word-break:keep-all]" style={{ color: "var(--gold)" }} data-full-lyrics-required-note>
-          전체 가사 가져오기는 필수 — 곡을 올린 뒤 바로 실행해 주세요
+          {FULL_LYRICS_REQUIRED_NOTE}
         </p>
         <p className="mt-0.5 text-[0.74rem] font-semibold text-muted [word-break:keep-all]" data-full-lyrics-fix-note>
-          AI 받아쓰기는 틀릴 수 있으니 가져온 뒤 꼭 고쳐 주세요
+          {FULL_LYRICS_FIX_NOTE}
         </p>
+        <ol className="mt-1.5 flex flex-col gap-1 pl-4 text-[0.74rem] leading-relaxed text-muted [word-break:keep-all]" style={{ listStyle: "decimal" }} data-full-lyrics-steps>
+          {FULL_LYRICS_STEPS.map((s) => (
+            <li key={s}>{s}</li>
+          ))}
+        </ol>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <a href={SUNO_LIBRARY_URL} target="_blank" rel="noopener noreferrer" className="btn px-2.5 py-1 text-[0.74rem]" data-full-lyrics-suno-link>
+            {SUNO_LIBRARY_LABEL}
+          </a>
+          <span className="rounded-md border border-line bg-surface px-2 py-1 text-[0.7rem] font-semibold text-muted">{FULL_LYRICS_PASTE_LABEL}</span>
+        </div>
         <ul className="mt-1.5 flex flex-col gap-1 pl-4 text-[0.74rem] leading-relaxed text-muted [word-break:keep-all]" style={{ listStyle: "disc" }}>
-          <li>내 방에 곡을 올린 뒤 바로 「🎤 전체 가사 가져오기」를 실행하세요. 가사를 가져오지 않으면 악보 만들기·영상 만들기 같은 다음 단계 버튼이 잠깁니다.</li>
-          <li>실행하면 가사 칸이 전곡(全曲) 가사로 채워지고 다음 단계가 열립니다. 다른 곡으로 바꾸면 그 곡은 다시 가져와야 합니다.</li>
-          <li>가져온 가사는 AI가 받아쓴 글자를 문맥 교정한 것입니다 — 교정에 성공하면 교정본, 실패하면 받아쓰기 원본 그대로이며 어느 것인지 화면에 표시됩니다. 교정본도 틀릴 수 있으니 꼭 확인하고 고쳐 주세요.</li>
+          <li>내 방에서 곡 카드의 「악보 만들기」 또는 「완곡 영상 만들기」를 열면 맨 위 ① 자리에 이 순서가 그대로 있습니다. 가사를 넣지 않으면 악보 만들기·영상 만들기 버튼이 잠깁니다.</li>
+          <li>수노 라이브러리에서 복사한 원본 가사를 붙여넣으면 수정 없이 그대로 확인됩니다. 다른 곡으로 바꾸면 그 곡은 다시 가사를 넣어야 합니다.</li>
+          <li>② 그 다음 — 붙여넣은 원본 가사는 그대로 두고 · 영상은 「🎯 이 가사로 싱크 맞추기 (노래에 맞춤)」으로 타이밍만 노래에 맞추고 · 악보는 그 가사로 악보를 만듭니다.</li>
+          <li>AI 받아쓰기는 원본 가사가 아예 없을 때만 쓰는 작은 보조 버튼입니다: {FULL_LYRICS_AI_BUTTON}. AI가 받아쓴 글자는 틀릴 수 있습니다(교정에 성공하면 교정본, 실패하면 받아쓰기 원본 그대로).</li>
         </ul>
       </section>
 
@@ -217,8 +238,8 @@ export function VideoHubView() {
             <b className="text-[0.84rem]">① 앱에서 자동 생성</b>
             <p className="mt-1 text-[0.76rem] leading-relaxed text-muted [word-break:keep-all]">
               마스터링 음원(WAV) + 배경 80종(자연·계절 … 미니멀·종이 8개 카테고리 × 10종)·커버 배경 + 한·영 2줄 자막을 서버가 한 번에
-              만듭니다. 가사 파일·타임코드가 없어도 노래에 맞춰 자동으로 맞춥니다(보컬 분리 정렬 → 전주·간주를 건너뛰는 에너지 배분 → 가사가
-              아예 없으면 AI 받아쓰기). 곡 길이 <b className="text-ink">3~6분({VIDEO_AUTO_MIN_SEC}~{VIDEO_AUTO_MAX_SEC}초)</b>.
+              만듭니다. 붙여넣은 원본 가사를 그대로 두고 「🎯 이 가사로 싱크 맞추기」로 타이밍만 노래에 맞춥니다(보컬 분리 정렬 → 전주·간주를 건너뛰는 에너지
+              배분). 가사 파일·타임코드가 있으면 그 시각을 그대로 씁니다. 곡 길이 <b className="text-ink">3~6분({VIDEO_AUTO_MIN_SEC}~{VIDEO_AUTO_MAX_SEC}초)</b>.
             </p>
           </div>
           <div className="step-box min-w-0" data-video-method="bg_video">

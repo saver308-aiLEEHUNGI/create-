@@ -1,42 +1,103 @@
 "use client";
 /**
  * 🎤 전체 가사 가져오기(필수) — 악보 생성기(ScorePanel) · 완곡 영상(VideoPanel) 공용 상자.
- * · 「필수」 배지 + "전체 가사 가져오기는 필수 — 곡을 올린 뒤 바로 실행해 주세요" 안내를 항상 보여 준다.
- * · 실행하면 전곡(全曲) AI 받아쓰기 + 문맥 교정본이 가사 칸을 채운다(부모의 lyrics 가 채워지면 다음 단계 버튼이 열린다).
- * · 상태 구분(클로드 필수 3): imported(AI 가져옴) / manual(직접 넣은 가사 2줄·20자 이상) / no_vocal(보컬 없는 곡) / none(잠김).
- *   한 글자만 쳐서는 열리지 않는다. 보컬 없는 곡·6분 초과 곡에서도 막히지 않는다.
- * · 가져오는 동안 가사 칸이 바뀌었으면 덮어쓰지 않는다.
+ *
+ * 사용자가 정한 순서(2026-12-30):
+ *   1) 곡(음원)을 올린다.
+ *   2) ① 이 상자 — 「↗ 수노 라이브러리 열기 (가사 복사)」(https://suno.com/me, 새 창)로 수노 라이브러리에서
+ *      업로드한 곡의 원본 가사를 복사 → 아래 가사 칸에 붙여넣기(「📋 복사한 가사 붙여넣기」 또는 직접 붙여넣기)
+ *      또는 .txt/.lrc/.srt 파일 불러오기. 2줄 이상 · 공백 제외 20자 이상이면 **AI 받아쓰기 없이 즉시**
+ *      「✅ 전체 가사 확인됨」이 되고 부모의 다음 단계 버튼(악보 만들기/영상 만들기)이 열린다.
+ *   3) ② 그 다음 — 붙여넣은 원본 가사를 그대로 보존한 채 싱크(타이밍)만 맞추거나 그 가사로 악보를 만든다.
+ *
+ * ⚠️ AI 받아쓰기(전곡 ASR + 문맥 교정)는 **원본 가사가 아예 없을 때만** 누르는 작은 보조 버튼(상자 맨 아래, 점선 테두리)으로만 있다.
+ *    기본 클릭·자동 실행 경로가 없고, 어떤 버튼도 자동으로 runFullLyricsImport 를 부르지 않는다.
+ *
+ * 상태 구분(클로드 필수 3 유지): imported(AI 가져옴) / manual(직접 넣은 가사 2줄·20자 이상) / no_vocal(보컬 없는 곡) / none(잠김).
+ *   한 글자만 쳐서는 열리지 않는다. 보컬 없는 곡·완성본 MP4에서도 막히지 않는다.
+ * 가져오는 동안 가사 칸이 바뀌었으면 덮어쓰지 않는다(덮어쓰기 보호).
  */
 import { useRef, useState } from "react";
-import { FULL_LYRICS_ERRORS, fullLyricsErrorText, runFullLyricsImport, type FullLyricsLine, type FullLyricsProof } from "@/lib/score/lyrics-import";
+import { fullLyricsErrorText, FULL_LYRICS_ERRORS, runFullLyricsImport, type FullLyricsLine, type FullLyricsProof } from "@/lib/score/lyrics-import";
 import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gate";
+import {
+  FULL_LYRICS_AI_BUTTON,
+  FULL_LYRICS_AI_HINT,
+  FULL_LYRICS_CLIP_BLOCKED,
+  FULL_LYRICS_CLIP_EMPTY,
+  FULL_LYRICS_CLIP_OK,
+  FULL_LYRICS_CONFIRMED_PREFIX,
+  FULL_LYRICS_FILE_LABEL,
+  FULL_LYRICS_FIX_NOTE,
+  FULL_LYRICS_NO_VOCAL_LABEL,
+  FULL_LYRICS_PASTE_LABEL,
+  FULL_LYRICS_REQUIRED_NOTE,
+  FULL_LYRICS_STEPS,
+  SUNO_LIBRARY_LABEL,
+  SUNO_LIBRARY_URL,
+} from "@/lib/score/lyrics-flow-copy";
 
-export const FULL_LYRICS_REQUIRED_NOTE = "전체 가사 가져오기는 필수 — 곡을 올린 뒤 바로 실행해 주세요";
-export const FULL_LYRICS_FIX_NOTE = "AI 받아쓰기는 틀릴 수 있으니 가져온 뒤 꼭 고쳐 주세요";
-export const FULL_LYRICS_GATE_REASON = "전체 가사 가져오기를 먼저 실행해야 다음 단계로 넘어갈 수 있습니다.";
+export {
+  FULL_LYRICS_FIX_NOTE,
+  FULL_LYRICS_GATE_REASON,
+  FULL_LYRICS_REQUIRED_NOTE,
+} from "@/lib/score/lyrics-flow-copy";
 
 export function FullLyricsImportBox({
   trackId,
   lyrics,
   state,
   exempt = false,
+  onLyricsChange,
+  onLyricsFile,
+  fileMsg = "",
+  fileErr = "",
+  maxLength = 8000,
+  placeholder = "수노 라이브러리에서 복사한 가사를 여기에 붙여넣으세요 (또는 .txt · .lrc · .srt 파일 불러오기)",
+  textareaDataAttr = "data-full-lyrics-paste-input",
+  fileDataAttr = "data-full-lyrics-file-input",
+  fileMsgDataAttr = "",
+  fileErrDataAttr = "",
   onImported,
   onNoVocal,
+  onNoVocalCancel,
+  children,
 }: {
   trackId: string;
   /** 지금 가사 칸에 들어 있는 글 */
   lyrics: string;
-  /** 부모가 들고 있는 가져오기 결과 상태(가져왔음/보컬 없음/없음) */
+  /** 부모가 들고 있는 상태(AI 가져옴=done · 보컬 없음=no_vocal · 없음=idle) */
   state: LyricsImportState;
   /** 이 경로는 가사 없이도 진행된다(완성본 MP4 등록) */
   exempt?: boolean;
+  /** 가사 칸 글을 바꾼다 (붙여넣기·클립보드·직접 입력 — AI 받아쓰기 아님) */
+  onLyricsChange: (text: string) => void;
+  /** .txt/.lrc/.srt 파일을 부모가 읽어 가사 칸에 반영한다(없으면 파일 버튼을 숨긴다) */
+  onLyricsFile?: (file: File) => void | Promise<void>;
+  /** 부모가 읽은 가사 파일 결과 안내 */
+  fileMsg?: string;
+  fileErr?: string;
+  maxLength?: number;
+  placeholder?: string;
+  /** 부모 화면의 기존 선택자(data-score-lyrics / data-video-lyrics)를 그대로 붙인다 */
+  textareaDataAttr?: string;
+  fileDataAttr?: string;
+  /** 기존 파일 결과 안내 선택자(data-score-lyrics-file-info / data-video-lyrics-file-msg)를 그대로 붙인다 */
+  fileMsgDataAttr?: string;
+  fileErrDataAttr?: string;
+  /** AI 받아쓰기(원본 가사가 없을 때만) 완료 — 부모가 가사 칸을 채우고 '가져옴' 상태로 */
   onImported: (text: string, lines: FullLyricsLine[], proof: FullLyricsProof | null) => void;
   onNoVocal: () => void;
+  /** 연주곡 선택을 되돌릴 때(선택) */
+  onNoVocalCancel?: () => void;
+  children?: React.ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [err, setErr] = useState("");
   const [info, setInfo] = useState("");
+  const [clipMsg, setClipMsg] = useState("");
+  const taRef = useRef<HTMLTextAreaElement | null>(null);
   const lyricsAtStart = useRef("");
   const lyricsLatest = useRef(lyrics);
   lyricsLatest.current = lyrics; // 비동기 완료 시점의 최신 가사 칸 내용
@@ -44,22 +105,56 @@ export function FullLyricsImportBox({
   const gate = lyricsGateStatus(lyrics, state);
   const done = gate.done;
   const uiState = busy ? "running" : gate.reason === "none" ? (exempt ? "exempt" : "pending") : gate.reason;
+  const taExtra = textareaDataAttr ? ({ [textareaDataAttr]: "" } as Record<string, string>) : {};
+  const fileExtra = fileDataAttr ? ({ [fileDataAttr]: "" } as Record<string, string>) : {};
+  const fileMsgExtra = fileMsgDataAttr ? ({ [fileMsgDataAttr]: "" } as Record<string, string>) : {};
+  const fileErrExtra = fileErrDataAttr ? ({ [fileErrDataAttr]: "" } as Record<string, string>) : {};
 
-  const run = async () => {
+  /* ───────── ① 붙여넣기 — 클립보드에서 바로 넣기(실패하면 안내 + 가사 칸 포커스) ───────── */
+  const pasteFromClipboard = async () => {
+    setClipMsg("");
+    setErr("");
+    setInfo("");
+    try {
+      if (typeof navigator === "undefined" || !navigator.clipboard || typeof navigator.clipboard.readText !== "function") {
+        throw new Error("clipboard_unavailable");
+      }
+      const text = await navigator.clipboard.readText();
+      if (!text || !text.trim()) {
+        setClipMsg(FULL_LYRICS_CLIP_EMPTY);
+        taRef.current?.focus();
+        return;
+      }
+      onLyricsChange(text.slice(0, maxLength));
+      const n = text.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
+      setClipMsg(`${FULL_LYRICS_CLIP_OK} (${n}줄). 내용이 맞는지 확인해 주세요.`);
+      taRef.current?.focus();
+    } catch {
+      setClipMsg(FULL_LYRICS_CLIP_BLOCKED);
+      taRef.current?.focus();
+    }
+  };
+
+  /* ───────── 작은 보조 버튼 — 원본 가사가 아예 없을 때만 AI 받아쓰기 ───────── */
+  const runAiFallback = async () => {
     if (busy) return;
-    if (lyrics.trim() && !window.confirm("가사 칸에 이미 가사가 있습니다. 전체 가사 가져오기로 다시 채우면 지금 가사가 바뀝니다. 계속할까요?")) return;
+    const ask = lyrics.trim()
+      ? "가사 칸에 이미 가사가 있습니다. AI 받아쓰기로 다시 채우면 지금 가사가 바뀝니다. 원본 가사를 붙여넣는 것이 가장 정확합니다. 계속할까요?"
+      : "원본 가사가 없을 때만 쓰세요. AI 받아쓰기는 오타가 날 수 있고 보통 1~3분 걸립니다. 시작할까요?";
+    if (!window.confirm(ask)) return;
     lyricsAtStart.current = lyrics;
     setBusy(true);
     setErr("");
     setInfo("");
-    setStatus("AI가 곡 전체를 듣고 가사를 가져오는 중… (보통 1~3분)");
+    setClipMsg("");
+    setStatus("AI가 곡 전체를 듣고 가사를 받아쓰는 중… (보통 1~3분)");
     try {
       const r = await runFullLyricsImport(trackId, { onStatus: setStatus });
       if (r.ok && !r.pending && typeof r.text === "string" && r.text.trim()) {
-        // 가져오는 1~3분 사이에 사용자가 가사를 직접 고쳐 넣었으면 덮어쓰지 않는다
+        // 받아쓰는 1~3분 사이에 사용자가 가사를 직접 고쳐 넣었으면 덮어쓰지 않는다
         if (lyricsLatest.current.trim() && lyricsLatest.current !== lyricsAtStart.current) {
           setStatus("");
-          setInfo("가져오는 동안 가사 칸이 바뀌어 덮어쓰지 않았습니다. 받아쓴 결과로 바꾸려면 「🎤 다시 가져오기」를 눌러 주세요.");
+          setInfo("가져오는 동안 가사 칸이 바뀌어 덮어쓰지 않았습니다. 받아쓴 결과로 바꾸려면 「🤖 AI로 받아쓰기」를 다시 눌러 주세요.");
           return;
         }
         const lines = r.lines && r.lines.length ? r.lines : r.text.split(/\r?\n/).map((text) => ({ text }));
@@ -76,7 +171,7 @@ export function FullLyricsImportBox({
       } else if (r.code === "no_vocal" || r.code === "no_lyrics") {
         setStatus("");
         onNoVocal();
-        setInfo("보컬이 없는 곡(연주곡)으로 확인됐습니다 — 가사를 가져오지 않고도 다음 단계로 넘어갈 수 있습니다.");
+        setInfo("보컬이 없는 곡(연주곡)으로 확인됐습니다 — 가사를 넣지 않고도 다음 단계로 넘어갈 수 있습니다.");
       } else {
         setStatus("");
         setErr(fullLyricsErrorText(r.code, r.message) || FULL_LYRICS_ERRORS.server);
@@ -89,22 +184,36 @@ export function FullLyricsImportBox({
     }
   };
 
-  // 가져오는 사이 다른 가사가 들어와 있으면 덮어쓰지 않았다고 알린다(부모 onImported 는 호출 시점의 가사를 비교해 막는다)
+  const chooseNoVocal = () => {
+    if (state === "no_vocal") {
+      onNoVocalCancel?.();
+      return;
+    }
+    if (lyrics.trim() && !window.confirm("연주곡(가사 없음)으로 진행하면 가사 칸의 글은 쓰지 않습니다. 계속할까요?")) return;
+    setErr("");
+    setClipMsg("");
+    if (lyrics.trim()) onLyricsChange("");
+    onNoVocal();
+    setInfo("보컬이 없는 곡(연주곡)으로 선택했습니다 — 가사 없이 다음 단계로 넘어갈 수 있습니다.");
+  };
+
   const statusText = busy
-    ? status || "AI가 곡 전체를 듣고 가사를 가져오는 중…"
+    ? status || "AI가 곡 전체를 듣고 가사를 받아쓰는 중… (보통 1~3분)"
     : gate.reason === "imported"
-      ? "✅ 가져옴/확인됨 — AI가 가져온 전체 가사가 있습니다. 이제 다음 단계로 넘어갈 수 있습니다."
+      ? `${FULL_LYRICS_CONFIRMED_PREFIX} (${gate.lineCount}줄 · AI 받아쓰기) — AI가 받아쓴 글자이니 틀린 곳이 없는지 꼭 확인해 주세요. 이제 다음 단계로 넘어갈 수 있습니다.`
       : gate.reason === "no_vocal"
-        ? "✅ 보컬이 없는 곡으로 확인됨 — 가사 없이 다음 단계로 넘어갈 수 있습니다."
+        ? "✅ 보컬이 없는 곡(연주곡)으로 확인됨 — 가사 없이 다음 단계로 넘어갈 수 있습니다."
         : gate.reason === "manual"
-          ? "✅ 확인됨 — 직접 넣은 가사(전체 가사)가 있습니다. 이제 다음 단계로 넘어갈 수 있습니다."
+          ? `${FULL_LYRICS_CONFIRMED_PREFIX} (${gate.lineCount}줄) — AI 받아쓰기 없이 바로 확인됐습니다. 이제 다음 단계에서 이 원본 가사로 싱크를 맞추거나 악보를 만듭니다.`
           : exempt
             ? "✔ 완성본 MP4 등록은 가사를 가져오지 않아도 진행됩니다."
-            : "아직 가져오기 전입니다 — 가사를 가져와야 다음 단계 버튼이 열립니다. (직접 넣은 가사도 2줄·20자 이상이면 확인됨으로 열립니다)";
+            : gate.lineCount > 0
+              ? `가사가 아직 확인되지 않았습니다 — 2줄 이상 · 공백 제외 20자 이상 넣어 주세요 (지금 ${gate.lineCount}줄 · ${gate.chars}자).`
+              : "아직 가사를 넣지 않았습니다 — ① 수노 라이브러리에서 가사를 복사해 위 칸에 붙여넣으세요.";
 
   return (
     <div
-      className="grid gap-1 rounded-[10px] border px-2.5 py-2"
+      className="grid min-w-0 gap-1.5 rounded-[10px] border px-2.5 py-2"
       style={{ borderColor: done ? "var(--good, #16a34a)" : "var(--gold)", background: "color-mix(in srgb, var(--gold) 8%, transparent)" }}
       data-full-lyrics-box
       data-full-lyrics-state={uiState}
@@ -115,29 +224,135 @@ export function FullLyricsImportBox({
           필수
         </span>
         <b className="text-[0.78rem] font-extrabold">🎤 전체 가사 가져오기</b>
-        <button type="button" className="btn-sub ml-auto px-2.5 py-1 text-[0.72rem]" onClick={() => void run()} disabled={busy} data-full-lyrics-import>
-          {busy ? "가져오는 중…" : gate.reason === "imported" ? "🎤 다시 가져오기" : "🎤 전체 가사 가져오기"}
-        </button>
+        <span className="text-[0.66rem] font-bold text-muted">① 원본 가사 복사 → 붙여넣기</span>
       </div>
-      <p className="text-[0.72rem] font-extrabold" style={{ color: "var(--gold)" }} data-full-lyrics-required-note>
+      <p className="text-[0.72rem] font-extrabold [word-break:keep-all]" style={{ color: "var(--gold)" }} data-full-lyrics-required-note>
         {FULL_LYRICS_REQUIRED_NOTE}
       </p>
-      <p className="text-[0.68rem] text-muted" data-full-lyrics-fix-note>
+      <p className="text-[0.68rem] leading-snug text-muted [word-break:keep-all]" data-full-lyrics-fix-note>
         {FULL_LYRICS_FIX_NOTE}
       </p>
-      <p className="text-[0.72rem] font-semibold" role="status" data-full-lyrics-status={uiState}>
+      <ol className="grid gap-0.5 pl-4 text-[0.68rem] leading-snug text-muted [word-break:keep-all]" style={{ listStyle: "decimal" }} data-full-lyrics-steps>
+        {FULL_LYRICS_STEPS.map((s) => (
+          <li key={s}>{s}</li>
+        ))}
+      </ol>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <a
+          href={SUNO_LIBRARY_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="btn px-2.5 py-1 text-[0.74rem]"
+          data-full-lyrics-suno-link
+        >
+          {SUNO_LIBRARY_LABEL}
+        </a>
+        <button
+          type="button"
+          className="btn-sub px-2.5 py-1 text-[0.72rem]"
+          onClick={() => void pasteFromClipboard()}
+          disabled={busy}
+          data-full-lyrics-paste
+        >
+          {FULL_LYRICS_PASTE_LABEL}
+        </button>
+        {onLyricsFile ? (
+          <label className="btn-sub cursor-pointer px-2.5 py-1 text-[0.72rem]">
+            {FULL_LYRICS_FILE_LABEL}
+            <input
+              type="file"
+              accept=".txt,.lrc,.srt,text/plain,application/x-subrip"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) void onLyricsFile(f);
+              }}
+              {...fileExtra}
+            />
+          </label>
+        ) : null}
+      </div>
+      {clipMsg ? (
+        <p role="status" className="text-[0.68rem] font-semibold text-muted [word-break:keep-all]" data-full-lyrics-paste-msg>
+          {clipMsg}
+        </p>
+      ) : null}
+
+      <textarea
+        ref={taRef}
+        className="field"
+        value={lyrics}
+        onChange={(e) => {
+          setClipMsg("");
+          onLyricsChange(e.target.value);
+        }}
+        rows={5}
+        maxLength={maxLength}
+        placeholder={placeholder}
+        data-full-lyrics-paste-input
+        {...taExtra}
+      />
+      {fileMsg ? (
+        <p className="text-[0.68rem] font-semibold text-good [word-break:keep-all]" data-full-lyrics-file-msg {...fileMsgExtra}>
+          {fileMsg}
+        </p>
+      ) : null}
+      {fileErr ? (
+        <p role="alert" className="text-[0.68rem] font-semibold text-danger [word-break:keep-all]" data-full-lyrics-file-err {...fileErrExtra}>
+          ⚠️ {fileErr}
+        </p>
+      ) : null}
+
+      <p className="text-[0.72rem] font-semibold [word-break:keep-all]" role="status" data-full-lyrics-status={uiState}>
         {statusText}
       </p>
       {info ? (
-        <p className="text-[0.68rem] font-semibold text-good" data-full-lyrics-info>
+        <p className="text-[0.68rem] font-semibold text-good [word-break:keep-all]" data-full-lyrics-info>
           {info}
         </p>
       ) : null}
       {err ? (
-        <p role="alert" className="text-[0.7rem] font-semibold text-danger" data-full-lyrics-error>
+        <p role="alert" className="text-[0.7rem] font-semibold text-danger [word-break:keep-all]" data-full-lyrics-error>
           ⚠️ {err}
         </p>
       ) : null}
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          className="rounded-md border border-line bg-transparent px-2 py-0.5 text-[0.66rem] font-semibold text-muted"
+          onClick={chooseNoVocal}
+          disabled={busy}
+          data-full-lyrics-no-vocal
+        >
+          {state === "no_vocal" ? "✓ " : ""}
+          {FULL_LYRICS_NO_VOCAL_LABEL}
+        </button>
+        {state === "no_vocal" && onNoVocalCancel ? (
+          <button type="button" className="btn-sub px-2 py-0.5 text-[0.66rem]" onClick={onNoVocalCancel} data-full-lyrics-no-vocal-cancel>
+            가사로 진행하기
+          </button>
+        ) : null}
+        <span className="text-[0.64rem] text-muted">노래에 보컬이 없는 연주곡일 때만</span>
+      </div>
+
+      {/* ⚠️ 보조 — 원본 가사가 아예 없을 때만. 기본 클릭·자동 실행 경로가 없다. */}
+      <div className="mt-0.5 grid gap-1 border-t border-dashed border-line pt-1.5" data-full-lyrics-ai-fallback>
+        <p className="text-[0.66rem] leading-snug text-muted [word-break:keep-all]">{FULL_LYRICS_AI_HINT}</p>
+        <button
+          type="button"
+          className="justify-self-start rounded-md border border-dashed border-line bg-transparent px-2 py-1 text-[0.66rem] font-semibold text-muted [word-break:keep-all]"
+          onClick={() => void runAiFallback()}
+          disabled={busy}
+          data-full-lyrics-ai-import
+        >
+          {busy ? "🤖 AI가 받아쓰는 중… (보통 1~3분)" : FULL_LYRICS_AI_BUTTON}
+        </button>
+      </div>
+
+      {children}
     </div>
   );
 }

@@ -17,26 +17,91 @@ const scorePanel = read("../src/components/ScorePanel.tsx");
 const videoPanel = read("../src/components/VideoPanel.tsx");
 const videoHub = read("../src/components/VideoHubView.tsx");
 const gateBox = read("../src/components/FullLyricsImport.tsx");
+const lyricsCopy = read("../src/lib/score/lyrics-flow-copy.ts");
 const importLib = read("../src/lib/score/lyrics-import.ts");
 const apiRoute = read("../src/app/api/score/lyrics/route.ts");
 const scoreServer = read("../src/lib/score/score-server.ts");
 const modalApp = read("../../kaimusic-score/engine/modal_app.py");
 
-test("문구 — 「필수」 배지와 필수 안내·고쳐 주세요 안내가 그대로 들어 있다", () => {
-  assert.ok(gateBox.includes("전체 가사 가져오기는 필수 — 곡을 올린 뒤 바로 실행해 주세요"));
-  assert.ok(gateBox.includes("AI 받아쓰기는 틀릴 수 있으니 가져온 뒤 꼭 고쳐 주세요"));
+test("문구 — 「필수」 배지와 수노 복사→붙여넣기 안내가 상자와 세 화면(악보·완곡 영상·/video 허브)에 일관되게 들어 있다", () => {
+  // 공용 문구(한 곳에 모은 순수 모듈) — 2026-12-30 사용자 지시: 전체 가사 가져오기 = 수노 라이브러리에서 원본 가사 복사 → 붙여넣기
+  assert.ok(lyricsCopy.includes('export const SUNO_LIBRARY_URL = "https://suno.com/me";'));
+  assert.ok(lyricsCopy.includes("전체 가사 가져오기는 필수 — 수노 라이브러리에서 원본 가사를 복사해 붙여넣어 주세요"));
+  assert.ok(lyricsCopy.includes("AI 받아쓰기는 원본 가사가 없을 때만"));
+  assert.ok(lyricsCopy.includes("↗ 수노 라이브러리 열기 (가사 복사)"));
+  assert.ok(lyricsCopy.includes("📋 복사한 가사 붙여넣기"));
+  assert.ok(lyricsCopy.includes("🤖 원본 가사가 없을 때만: AI로 받아쓰기 (오타 주의 · 1~3분)"));
+  assert.ok(lyricsCopy.includes("연주곡 / 가사 없음"));
+  // 상자는 공용 문구를 그대로 쓴다(문구를 따로 베껴 쓰지 않는다)
+  assert.match(gateBox, /from "@\/lib\/score\/lyrics-flow-copy"/);
+  for (const k of ["FULL_LYRICS_REQUIRED_NOTE", "FULL_LYRICS_FIX_NOTE", "FULL_LYRICS_STEPS", "SUNO_LIBRARY_URL", "SUNO_LIBRARY_LABEL", "FULL_LYRICS_PASTE_LABEL", "FULL_LYRICS_AI_BUTTON"]) {
+    assert.ok(gateBox.includes(k), k);
+  }
   assert.match(gateBox, />\s*필수\s*</);
   assert.match(gateBox, /data-full-lyrics-badge/);
   assert.match(gateBox, /data-full-lyrics-required-note/);
   assert.match(gateBox, /data-full-lyrics-fix-note/);
-  // 두 화면(악보 생성기·완곡 영상)에 같은 상자를 쓰고, /video 허브에도 필수 안내를 적시한다
+  // 두 화면(악보 생성기·완곡 영상)에 같은 상자를 쓰고, /video 허브도 같은 문구 모듈을 쓴다
   assert.match(scorePanel, /FullLyricsImportBox/);
   assert.match(videoPanel, /FullLyricsImportBox/);
-  for (const s of ["전체 가사 가져오기는 필수 — 곡을 올린 뒤 바로 실행해 주세요", "AI 받아쓰기는 틀릴 수 있으니 가져온 뒤 꼭 고쳐 주세요", "필수"]) assert.ok(videoHub.includes(s), s);
+  assert.match(videoHub, /from "@\/lib\/score\/lyrics-flow-copy"/);
+  for (const k of ["FULL_LYRICS_REQUIRED_NOTE", "FULL_LYRICS_FIX_NOTE", "FULL_LYRICS_STEPS", "SUNO_LIBRARY_URL", "SUNO_LIBRARY_LABEL", "FULL_LYRICS_AI_BUTTON"]) {
+    assert.ok(videoHub.includes(k), "hub " + k);
+  }
   assert.match(videoHub, /data-full-lyrics-required="hub"/);
   assert.match(videoHub, /data-full-lyrics-badge/);
-  // 허브 문구: 교정이 성공하면 교정본·실패하면 원본이라고 조건형으로 적는다(단정 금지)
+  assert.match(videoHub, /data-full-lyrics-suno-link/);
+  // 허브 문구: 교정이 성공하면 교정본·실패하면 받아쓰기 원본 그대로라고 조건형으로 적는다(단정 금지)
   assert.ok(videoHub.includes("교정에 성공하면 교정본, 실패하면 받아쓰기 원본 그대로"));
+});
+
+test("새 흐름 — ① 수노 라이브러리 링크·복사한 가사 붙여넣기·가사 파일·연주곡 출구, AI 받아쓰기는 원본 없을 때만 보조 버튼", () => {
+  // ① 수노 라이브러리 열기 — 새 창, https://suno.com/me, noopener noreferrer
+  assert.match(gateBox, /href=\{SUNO_LIBRARY_URL\}[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
+  assert.match(gateBox, /data-full-lyrics-suno-link/);
+  // 📋 복사한 가사 붙여넣기 — navigator.clipboard.readText(), 실패하면 안내 + 가사 칸 포커스
+  assert.match(gateBox, /navigator\.clipboard\.readText\(\)/);
+  assert.match(gateBox, /FULL_LYRICS_CLIP_BLOCKED/);
+  assert.match(gateBox, /taRef\.current\?\.focus\(\)/);
+  assert.match(gateBox, /onLyricsChange\(text\.slice\(0, maxLength\)\)/);
+  assert.match(gateBox, /data-full-lyrics-paste/);
+  assert.match(gateBox, /data-full-lyrics-paste-msg/);
+  // 가사 붙여넣기 칸(textarea)과 .txt/.lrc/.srt 파일 버튼이 상자 안에 있다
+  assert.match(gateBox, /<textarea[\s\S]*?onChange=\{\(e\) => \{[\s\S]*?onLyricsChange\(e\.target\.value\)/);
+  assert.match(gateBox, /accept="\.txt,\.lrc,\.srt,text\/plain/);
+  assert.match(gateBox, /FULL_LYRICS_FILE_LABEL/);
+  assert.match(gateBox, /data-full-lyrics-paste-input/);
+  // 연주곡 / 가사 없음 작은 출구
+  assert.match(gateBox, /data-full-lyrics-no-vocal/);
+  assert.ok(gateBox.includes("FULL_LYRICS_NO_VOCAL_LABEL"));
+  // 2줄 이상·20자 이상이면 AI 받아쓰기 없이 즉시 '전체 가사 확인됨'(manual) — 상태 문구
+  assert.ok(gateBox.includes("✅ 전체 가사 확인됨"));
+  assert.ok(gateBox.includes("AI 받아쓰기 없이 바로 확인됐습니다"));
+  assert.match(gateBox, /const gate = lyricsGateStatus\(lyrics, state\);/);
+  // ⚠️ AI 받아쓰기는 상자 맨 아래 점선 테두리의 작은 보조 버튼 하나뿐 — 기본 클릭·자동 실행 경로가 없다
+  assert.match(gateBox, /data-full-lyrics-ai-fallback/);
+  assert.match(gateBox, /data-full-lyrics-ai-import/);
+  assert.ok(gateBox.includes("FULL_LYRICS_AI_BUTTON"));
+  assert.ok(!gateBox.includes("data-full-lyrics-import"), "옛 큰 버튼(data-full-lyrics-import)이 남아 있으면 안 된다");
+  assert.equal((gateBox.match(/runFullLyricsImport\(/g) || []).length, 1, "runFullLyricsImport 호출은 보조 버튼 핸들러 한 곳뿐");
+  assert.equal((gateBox.match(/runAiFallback/g) || []).length, 2, "runAiFallback 은 정의 + 보조 버튼 onClick 에서만");
+  assert.ok(gateBox.includes('onClick={() => void runAiFallback()}'));
+  assert.ok(!gateBox.includes("useEffect"), "자동 실행(useEffect)이 없어야 한다");
+  assert.match(gateBox, /border-t border-dashed[^\n]*data-full-lyrics-ai-fallback/);
+  assert.match(gateBox, /rounded-md border border-dashed[\s\S]*?data-full-lyrics-ai-import/);
+  // 두 부모 화면 모두 붙여넣기·파일 버튼을 상자에 연결한다
+  assert.match(scorePanel, /textareaDataAttr="data-score-lyrics"/);
+  assert.match(scorePanel, /fileDataAttr="data-score-lyrics-file"/);
+  assert.match(scorePanel, /onLyricsChange=\{\(v\) => \{[\s\S]*?setLyrics\(v\);/);
+  assert.match(scorePanel, /onLyricsFile=\{\(f\) => void onLyricsFileChange\(f\)\}/);
+  assert.match(videoPanel, /textareaDataAttr="data-video-lyrics"/);
+  assert.match(videoPanel, /fileDataAttr="data-video-lrc-file"/);
+  assert.match(videoPanel, /onLyricsChange=\{\(v\) => \{[\s\S]*?setLyrics\(v\);/);
+  assert.match(videoPanel, /onLyricsFile=\{\(f\) => void loadLyricsFile\(f\)\}/);
+  // ② 그 다음 싱크 — 붙여넣은 원본 가사를 그대로 보존한 채 타이밍만 맞춘다
+  assert.ok(videoPanel.includes("🎯 이 가사로 싱크 맞추기 (노래에 맞춤)"));
+  assert.ok(videoPanel.includes("붙여넣은 원본 가사는 그대로 보존하고 타이밍(싱크)만 노래에 맞춥니다"));
+  assert.match(videoPanel, /data-video-even/);
 });
 
 test("가사 게이트 판정 — 한 글자로는 열리지 않고, 직접 넣은 가사는 2줄·20자 이상부터 '확인됨'", () => {
@@ -93,9 +158,9 @@ test("순서 게이트 — 가사가 채워지기 전에는 악보 만들기·�
   // 가져오는 동안 가사 칸이 바뀐 경우 덮어쓰지 않는다
   assert.ok(gateBox.includes("가져오는 동안 가사 칸이 바뀌어 덮어쓰지 않았습니다"));
   // 상자 상태 문구 구분(가져옴/직접/보컬없음/잠김)
-  assert.ok(gateBox.includes("✅ 가져옴/확인됨"));
-  assert.ok(gateBox.includes("✅ 확인됨 — 직접 넣은 가사"));
-  assert.ok(gateBox.includes("✅ 보컬이 없는 곡으로 확인됨"));
+  assert.ok(gateBox.includes("✅ 전체 가사 확인됨"));
+  assert.ok(gateBox.includes("AI 받아쓰기 없이 바로 확인됐습니다"));
+  assert.ok(gateBox.includes("✅ 보컬이 없는 곡(연주곡)으로 확인됨"));
   assert.ok(gateBox.includes("완성본 MP4 등록은 가사를 가져오지 않아도 진행됩니다"));
   // 곡마다 다른 trackId 로 상자를 그린다
   assert.match(scorePanel, /<FullLyricsImportBox\s+trackId=\{trackId\}/);
