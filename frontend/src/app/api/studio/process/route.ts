@@ -58,7 +58,7 @@ export async function POST(req: Request) {
     }
   }
 
-  const trackTitle = request.title?.trim() || `${request.genre} 마스터링`;
+  let trackTitle = request.title?.trim() || `${request.genre} 마스터링`;
 
   // 3) 재처리 한도 (곡당 실버 2회·골드 3회, 일반 1회) — songId 가 있는 곡 단위 요청
   if (request.songId && !session.demo && isR2Configured() && isEngineConfigured()) {
@@ -104,10 +104,35 @@ export async function POST(req: Request) {
     const adminUnlimited = session.user.role === "admin" || Boolean(session.user.admin);
     const planNow = planOf(session.user.plan);
 
+    // (0) 한 번 올린 곡(songId) 그대로 믹싱 — inputs 없이 songId만 오면 내 방 곡의 wav_key를 master 입력으로 쓴다.
+    //     곡 소유(user_id)와 업로드 완료(status ≠ draft)를 확인하므로 남의 음원은 쓸 수 없다. 업로드 횟수는 다시 차감하지 않는다.
+    let reusedSongKey: string | null = null;
+    if (
+      request.songId &&
+      !request.inputs.master &&
+      !request.inputs.vocal &&
+      !request.inputs.instrumental &&
+      (request.mode === "simple" || request.mode === "master_pro")
+    ) {
+      const { data: songRow, error: songErr } = await db
+        .from("songs")
+        .select("id,title,wav_key,user_id,status")
+        .eq("id", request.songId)
+        .eq("user_id", session.user.id)
+        .neq("status", "draft")
+        .maybeSingle();
+      if (songErr) return serverFail("song_query_failed", songErr);
+      if (!songRow?.wav_key) return fail(404, "song_not_found", "내가 올린 곡만 믹싱에 다시 쓸 수 있습니다.");
+      reusedSongKey = String(songRow.wav_key);
+      inputs.push({ kind: "master", key: reusedSongKey });
+      if (songRow.title) trackTitle = String(songRow.title).slice(0, 120);
+    }
+
     // (필수) 본인 스튜디오 폴더(studio/{userId}/)의 파일만 서명한다 — 남의 음원 경로를 받아가지 못하게 막는다.
+    //        (단, 위에서 소유를 확인한 내 방 곡의 wav_key 는 예외)
     const ownPrefix = `studio/${session.user.id}/`;
     const signKeys = [...inputs.map((i) => i.key), request.reference?.key].filter(Boolean) as string[];
-    if (signKeys.some((k) => !k.startsWith(ownPrefix) || k.includes("..") || k.includes("\\"))) {
+    if (signKeys.some((k) => k !== reusedSongKey && (!k.startsWith(ownPrefix) || k.includes("..") || k.includes("\\")))) {
       return fail(403, "not_your_file", "본인이 올린 파일만 처리할 수 있습니다.");
     }
 

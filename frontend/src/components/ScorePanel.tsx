@@ -11,6 +11,7 @@ import ScoreEditor from "./ScoreEditor";
 import { QuotaBar } from "./QuotaBar";
 import { FULL_LYRICS_GATE_REASON, FullLyricsImportBox } from "./FullLyricsImport";
 import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gate";
+import { loadSongLyrics, saveSongLyrics } from "@/lib/lyrics-memory";
 import { SCORE_FILE_LABEL, scoreFetch, type ScoreDetailResponse, type ScoreListResponse, type ScoreQuota } from "@/lib/score/client";
 import type { ScoreEdited } from "@/lib/score/client";
 import {
@@ -153,6 +154,17 @@ export default function ScorePanel({
   // 상태 구분: imported(AI 가져옴) · manual(직접 넣은 가사 2줄·20자 이상) · no_vocal(보컬 없는 곡) · none(잠김).
   // 다른 곡은 이 칸이 따로 떨어져 있어 다시 잠긴 상태로 시작한다.
   const [lyricsImportState, setLyricsImportState] = useState<LyricsImportState>("idle");
+  /* 🎤 가사 1회 입력 재사용 — 영상(/room)에서 넣은 가사도 같은 곡이면 그대로 불러온다 */
+  useEffect(() => {
+    const saved = loadSongLyrics(trackId);
+    if (saved) {
+      setLyrics(saved.lyrics);
+      setLyricsImportState(saved.state);
+    }
+  }, [trackId]);
+  useEffect(() => {
+    if (lyrics.trim() || lyricsImportState === "no_vocal") saveSongLyrics(trackId, lyrics, lyricsImportState);
+  }, [trackId, lyrics, lyricsImportState]);
   const lyricsGate = lyricsGateStatus(lyrics, lyricsImportState);
   const lyricsGateDone = lyricsGate.done;
 

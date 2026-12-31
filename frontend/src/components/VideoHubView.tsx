@@ -11,6 +11,9 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
 import { QuotaBar } from "@/components/QuotaBar";
+import { SongHub, WorkflowSteps } from "@/components/SongHub";
+import { apiFetch } from "@/lib/client-api";
+import type { Song } from "@/lib/types";
 import { SHORTFORM_MV_URL } from "@/lib/linked-apps";
 import {
   SHORTFORM_FREE_SEC,
@@ -112,6 +115,31 @@ interface PublicLimitsVideo {
 export function VideoHubView() {
   const { user, openLogin } = useSession();
   const [limits, setLimits] = useState<PublicLimitsVideo["video"] | null>(null);
+  const [songs, setSongs] = useState<Song[]>([]);
+  const [selectedSongId, setSelectedSongId] = useState("");
+  const selectedSong = songs.find((s) => s.id === selectedSongId) ?? null;
+
+  /* 로그인: 한 번 올린 내 방 곡을 골라 같은 곡으로 악보·믹싱·영상으로 이어 간다 */
+  useEffect(() => {
+    if (!user) {
+      setSongs([]);
+      setSelectedSongId("");
+      return;
+    }
+    let alive = true;
+    apiFetch<{ songs: { song: Song }[] }>("/api/songs")
+      .then((res) => {
+        if (!alive) return;
+        const list = (res.songs ?? []).map((x) => x.song).filter((s) => s.status !== "draft");
+        setSongs(list);
+        const fromUrl = new URLSearchParams(window.location.search).get("songId") || "";
+        if (fromUrl && list.some((s) => s.id === fromUrl)) setSelectedSongId(fromUrl);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [user]);
   useEffect(() => {
     let alive = true;
     fetch("/api/limits", { cache: "no-store" })
@@ -141,6 +169,29 @@ export function VideoHubView() {
         </div>
         <QuotaBar kind="video" />
       </header>
+
+      {/* ───────── 한 번 올리면 세 가지 + 1→2→3 흐름 ───────── */}
+      <WorkflowSteps />
+      {user && songs.length > 0 ? (
+        <div className="flex items-center gap-2" data-video-song-pick>
+          <span className="shrink-0 text-[0.7rem] font-bold text-muted">내 방 곡</span>
+          <select
+            className="field min-w-0 flex-1 text-[0.78rem]"
+            value={selectedSongId}
+            onChange={(e) => setSelectedSongId(e.target.value)}
+            aria-label="한 번 올린 내 방 곡 고르기"
+            data-video-song-select
+          >
+            <option value="">— 곡을 고르세요 —</option>
+            {songs.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+      <SongHub songId={selectedSongId || undefined} title={selectedSong?.title} active="video" compact />
 
       {/* ───────── 카드 2장: 길이·용도 선택 ───────── */}
       <section className="grid min-w-0 gap-2.5 sm:grid-cols-2" aria-label="영상 종류 선택" data-video-step="1">
@@ -173,7 +224,11 @@ export function VideoHubView() {
           <MiniFlow steps={["음원", "가사 붙여넣기", "배경·완성"]} />
           <div className="mt-auto pt-1">
             {user ? (
-              <Link href="/room?video=1" className="btn w-full" data-video-cta="longform">
+              <Link
+                href={selectedSongId ? `/room?video=1&songId=${encodeURIComponent(selectedSongId)}#video-deeplink` : "/room?video=1"}
+                className="btn w-full"
+                data-video-cta="longform"
+              >
                 🎬 바로 만들기
               </Link>
             ) : (
@@ -230,7 +285,7 @@ export function VideoHubView() {
           </div>
           <ul className="flex flex-col gap-1 pl-4 text-[0.7rem] leading-relaxed text-muted [word-break:keep-all]" style={{ listStyle: "disc" }}>
             <li>내 방에서 곡 카드의 「악보 만들기」 또는 「완곡 영상 만들기」를 열면 맨 위 ① 자리에 이 순서가 그대로 있습니다. 가사를 넣지 않으면 악보 만들기·영상 만들기 버튼이 잠깁니다.</li>
-            <li>붙여넣거나 파일(.txt · .lrc · .srt)로 올린 가사는 수정 없이 그대로 확인됩니다(수노 앱 · 메모장 · 어디서 복사한 가사든 OK). 다른 곡으로 바꾸면 그 곡은 다시 가사를 넣어야 합니다.</li>
+            <li>붙여넣거나 파일(.txt · .lrc · .srt)로 올린 가사는 수정 없이 그대로 확인됩니다(수노 앱 · 메모장 · 어디서 복사한 가사든 OK). 가사는 곡마다 기억돼서 같은 곡으로 악보↔영상을 오가면 자동으로 채워지고, 가사가 없는 다른 곡은 다시 넣어야 합니다.</li>
             <li>② 그 다음 — 붙여넣은 원본 가사는 그대로 두고 · 영상은 「🎯 이 가사로 싱크 맞추기 (노래에 맞춤)」 모드(기본 켜짐)로 「영상 만들기」를 누르면 서버가 타이밍만 노래에 맞춥니다(싱크 분석은 영상 만들기를 누른 뒤 서버에서 합니다) · 악보는 그 가사로 악보를 만듭니다.</li>
             <li>AI 받아쓰기는 원본 가사가 아예 없을 때만 쓰는 작은 보조 버튼입니다: {FULL_LYRICS_AI_BUTTON}. AI가 받아쓴 글자는 틀릴 수 있습니다(교정에 성공하면 교정본, 실패하면 받아쓰기 원본 그대로).</li>
           </ul>

@@ -12,6 +12,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
 import { QuotaBar } from "@/components/QuotaBar";
+import { SongHub, WorkflowSteps } from "@/components/SongHub";
+import { loadSongLyrics, saveSongLyrics } from "@/lib/lyrics-memory";
 import ScoreEditor from "@/components/ScoreEditor";
 import { FullLyricsImportBox } from "@/components/FullLyricsImport";
 import { ScoreNotice, scoreErrMsg } from "@/components/ScorePanel";
@@ -89,6 +91,8 @@ export function ScoreStudioView() {
   const [editor, setEditor] = useState<{ jobId: string; detail: ScoreDetailResponse } | null>(null);
   const [loadingJob, setLoadingJob] = useState<string | null>(null);
   const editorDirty = useRef(false);
+  const lyricsSongRef = useRef<string>("");
+  const initialSongRef = useRef(false);
 
   const lyricsGate = lyricsGateStatus(lyrics, lyricsImportState);
   const lyricsGateDone = lyricsGate.done;
@@ -150,6 +154,37 @@ export function ScoreStudioView() {
     return () => clearInterval(t);
   }, [user, activeTrack, running, loadTrack]);
 
+  /* 🎤 가사 1회 입력 재사용 — 곡을 바꾸면 그 곡의 저장 가사를 불러오고(없으면 빈 칸), 입력한 가사는 그 곡에 저장한다 */
+  useEffect(() => {
+    if (!songId || !songs.some((s) => s.id === songId)) return;
+    if (lyricsSongRef.current === songId) return;
+    lyricsSongRef.current = songId;
+    const saved = loadSongLyrics(songId);
+    if (saved) {
+      setLyrics(saved.lyrics);
+      setLyricsImportState(saved.state);
+    } else {
+      setLyrics("");
+      setLyricsImportState("idle");
+      setTimedLines([]);
+      setLyricsFileMsg("");
+      setLyricsFileErr("");
+    }
+  }, [songId, songs]);
+  useEffect(() => {
+    if (!lyricsSongRef.current) return;
+    if (lyrics.trim() || lyricsImportState === "no_vocal") saveSongLyrics(lyricsSongRef.current, lyrics, lyricsImportState);
+  }, [lyrics, lyricsImportState]);
+
+  /* /score?songId=… — 한 번 올린 내 방 곡을 골라 바로 이어서 악보를 만든다(재업로드 0회) */
+  useEffect(() => {
+    if (initialSongRef.current || !user || songs.length === 0) return;
+    const sid = new URLSearchParams(window.location.search).get("songId") || "";
+    initialSongRef.current = true;
+    if (sid && songs.some((s) => s.id === sid)) pickSong(sid);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, songs]);
+
   function pickSong(id: string) {
     setSongId(id);
     setErr("");
@@ -178,6 +213,13 @@ export function ScoreStudioView() {
       setActiveTrack(null);
       setJobs([]);
       setRunning(false);
+      /* 새 파일 = 다른 곡 — 앞 곡의 가사가 섞이지 않게 비운다 */
+      lyricsSongRef.current = "";
+      setLyrics("");
+      setLyricsImportState("idle");
+      setTimedLines([]);
+      setLyricsFileMsg("");
+      setLyricsFileErr("");
       if (!titleTouched || !title.trim()) setTitle(f.name.replace(/\.[^.]+$/, ""));
     }
   }
@@ -328,6 +370,9 @@ export function ScoreStudioView() {
         });
         trackId = init.songId;
         trackTitle = finalTitle;
+        /* 방금 넣은 가사를 새 곡 번호에 저장 — 영상으로 넘어가도 다시 붙여넣지 않는다 */
+        saveSongLyrics(init.songId, lyrics, lyricsImportState);
+        lyricsSongRef.current = init.songId;
         setSongs((prev) => [done.song, ...prev.filter((s) => s.id !== done.song.id)]);
         setSongId(init.songId);
         setFile(null);
@@ -388,6 +433,15 @@ export function ScoreStudioView() {
           value={quota ? { left: quota.left, limit: quota.limit, used: quota.used, label: quota.label, resetsAt: quota.resets_at } : undefined}
         />
       </header>
+
+      {/* ───────── 한 번 올리면 세 가지 + 1→2→3 흐름 ───────── */}
+      <WorkflowSteps />
+      <SongHub
+        songId={songId || activeTrack?.id || undefined}
+        title={selectedSong?.title ?? activeTrack?.title}
+        active="score"
+        compact
+      />
 
       {/* ───────── ① 음원 올리기 ───────── */}
       <section className="card p-3 sm:p-4" data-score-step="1">
@@ -689,6 +743,24 @@ export function ScoreStudioView() {
           </div>
           {running ? (
             <p className="mt-2 text-[0.7rem] text-muted">이 화면을 켜 두면 결과가 저절로 나타나요. 수정·저장은 횟수 차감 없음.</p>
+          ) : null}
+          {!running && jobs.some((j) => j.status === "done") ? (
+            <div className="mt-2 grid grid-cols-2 gap-1.5" data-score-next>
+              <Link
+                href={`/studio?songId=${encodeURIComponent(activeTrack.id)}`}
+                className="btn-sub justify-center px-2 py-2 text-[0.74rem]"
+                data-score-next-studio
+              >
+                🎛️ 믹싱으로
+              </Link>
+              <Link
+                href={`/room?video=1&songId=${encodeURIComponent(activeTrack.id)}#video-deeplink`}
+                className="btn-sub justify-center px-2 py-2 text-[0.74rem]"
+                data-score-next-video
+              >
+                🎬 영상 만들기
+              </Link>
+            </div>
           ) : null}
         </section>
       ) : null}

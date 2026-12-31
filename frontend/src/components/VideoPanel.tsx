@@ -48,6 +48,7 @@ import {
 import { VIDEO_COMPLETE_MONTHLY_EXEMPT, VIDEO_COMPLETE_QUOTA_NOTE, YOUTUBE_UNVERIFIED_MAX_SEC, validateVideoDuration } from "@/lib/video/video-limits";
 import { FULL_LYRICS_GATE_REASON, FullLyricsImportBox } from "./FullLyricsImport";
 import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gate";
+import { loadSongLyrics, saveSongLyrics } from "@/lib/lyrics-memory";
 
 export const VIDEO_NOTICE = {
   title: "3~6분 완곡 가사 영상(180~360초) · 16:9 1920×1080 30fps MP4 · 한·영 2줄 자막 · 배경 80종",
@@ -182,6 +183,18 @@ export default function VideoPanel({
   const [font, setFont] = useState<string>("pretendard");
   const [lyrics, setLyrics] = useState("");
   const [lyricsImportState, setLyricsImportState] = useState<LyricsImportState>("idle");
+
+  /* 🎤 가사 1회 입력 재사용 — 같은 곡이면 /score(악보)에서 넣은 가사를 불러오고, 여기서 넣은 가사도 저장한다 */
+  useEffect(() => {
+    const saved = loadSongLyrics(trackId);
+    if (saved) {
+      setLyrics(saved.lyrics);
+      setLyricsImportState(saved.state);
+    }
+  }, [trackId]);
+  useEffect(() => {
+    if (lyrics.trim() || lyricsImportState === "no_vocal") saveSongLyrics(trackId, lyrics, lyricsImportState);
+  }, [trackId, lyrics, lyricsImportState]);
   const [lyricsEn, setLyricsEn] = useState("");
   const [syncMode, setSyncMode] = useState<SyncMode>("even");
   const [times, setTimes] = useState<number[]>([]);
@@ -1057,6 +1070,15 @@ export default function VideoPanel({
                     {selectedJobId === j.id ? "✅ 유튜브 업로드 대상" : "📺 이 영상 유튜브에 올리기"}
                   </button>
                 </div>
+              ) : null}
+              {j.status === "done" ? (
+                <Link
+                  href={`/score?songId=${encodeURIComponent(trackId)}`}
+                  className="btn mt-1.5 w-full justify-center py-2 text-[0.76rem]"
+                  data-video-next-score
+                >
+                  다음: 🎼 악보 만들고 수정하기 →
+                </Link>
               ) : null}
               {(j.youtube_uploads ?? []).length > 0 ? (
                 <ul className="mt-1.5 grid gap-1">

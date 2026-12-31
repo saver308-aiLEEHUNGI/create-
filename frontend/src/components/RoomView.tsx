@@ -7,6 +7,7 @@ import { Alert, Card, Empty, Meter, SectionTitle, Spinner, Tag } from "@/compone
 import { LinkedAppLinks } from "@/components/LinkedAppLinks";
 import ScorePanel from "@/components/ScorePanel";
 import VideoPanel from "@/components/VideoPanel";
+import { SongHub } from "@/components/SongHub";
 import { apiFetch, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { planOf } from "@/lib/plans";
 import { validateVideoDuration } from "@/lib/video/video-limits";
@@ -1461,6 +1462,9 @@ export function RoomView() {
                 🎛️ 재처리
               </Link>
             </div>
+
+            {/* 🎵 한 번 올리면 세 가지 — 같은 곡으로 믹싱 · 악보 · 영상 (재업로드 0회) */}
+            <SongHub songId={song.id} title={song.title} className="mt-2" compact />
 
             {!data.demo ? (
               <div id={song.id === scoreSongId ? "score-deeplink" : undefined} className="scroll-mt-[118px]">

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
 import { QuotaBar, type QuotaValue } from "@/components/QuotaBar";
+import { SongHub, WorkflowSteps } from "@/components/SongHub";
 import { Alert, Card, Meter, SliderRow, Tag } from "@/components/ui";
 import { FilePick, MasterPanel, QuickPanel, type QuickMutes } from "./ProPanels";
 import { DropZone, ProcessingSteps, StepBar, StepHead, type StudioStep } from "./StudioParts";
@@ -32,7 +33,7 @@ import {
   type StemParam,
   type StudioRequest,
 } from "@/lib/studio-params";
-import { GENRES, type OutputMode, type StudioJob, type StudioMode } from "@/lib/types";
+import { GENRES, type OutputMode, type Song, type StudioJob, type StudioMode } from "@/lib/types";
 
 type ProTier = "quick" | "master";
 
@@ -85,6 +86,8 @@ export function StudioView() {
   const [keyShift, setKeyShift] = useState(0);
 
   const [simpleFile, setSimpleFile] = useState<File | null>(null);
+  /* 🎵 /studio?songId=… — 한 번 올린 내 방 곡을 그대로(master 입력으로) 쓴다. 재업로드 0회 */
+  const [hubSong, setHubSong] = useState<{ id: string; title: string } | null>(null);
   const [vocalFile, setVocalFile] = useState<File | null>(null);
   const [instFile, setInstFile] = useState<File | null>(null);
   const [masterFile, setMasterFile] = useState<File | null>(null);
@@ -155,6 +158,32 @@ export function StudioView() {
       alive = false;
     };
   }, [user, quotaRefresh]);
+
+  /* ?songId=… 로 들어오면 내 방 곡을 불러와 그 곡 그대로 믹싱한다(업로드 다시 안 함) */
+  useEffect(() => {
+    if (!user) {
+      setHubSong(null);
+      return;
+    }
+    let alive = true;
+    const sid = new URLSearchParams(window.location.search).get("songId") || "";
+    if (!sid) return;
+    apiFetch<{ songs: { song: Song }[] }>("/api/songs")
+      .then((res) => {
+        if (!alive) return;
+        const s = (res.songs ?? [])
+          .map((x) => x.song)
+          .find((x) => x.id === sid && x.status !== "draft");
+        if (s) {
+          setHubSong({ id: s.id, title: s.title });
+          if (s.genre) setGenre(s.genre);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [user]);
 
   /* 작업이 끝나면(실패하면 횟수가 돌아온다) 게이지를 다시 읽는다 */
   const jobStatus = job?.status;
@@ -284,6 +313,7 @@ export function StudioView() {
   /** 곡 제목 — 올린 파일명(확장자 제거). 스튜디오 작업·사운드 디렉팅 이력의 곡명으로 기록된다. */
   function sourceTitle(): string {
     const f = mode === "simple" ? simpleFile : mode === "quick_pro" ? vocalFile ?? instFile : masterFile;
+    if (!f && mode === "simple" && hubSong) return hubSong.title.slice(0, 120);
     const base = f ? f.name.replace(/\.[^.]+$/, "") : "";
     return (base || `${genre} 마스터링`).slice(0, 120);
   }
@@ -386,7 +416,7 @@ export function StudioView() {
     }
 
     const need: string[] = [];
-    if (mode === "simple" && !simpleFile) need.push("곡 파일");
+    if (mode === "simple" && !simpleFile && !hubSong) need.push("곡 파일");
     if (mode === "quick_pro" && !vocalFile) need.push("보컬 스템");
     if (mode === "quick_pro" && !instFile) need.push("반주 스템");
     if (mode === "master_pro" && !masterFile) need.push("통짜 마스터");
@@ -413,7 +443,11 @@ export function StudioView() {
       if (mode === "master_pro" && masterFile) keys.master = await uploadFile(masterFile);
       if (refFile && matchStrength > 0) keys.reference = await uploadFile(refFile);
 
-      const payload = buildRequest(keys);
+      const payload = {
+        ...buildRequest(keys),
+        /* 한 번 올린 내 방 곡 그대로 — 입력 파일 없이 songId만 보내면 서버가 내 곡 wav_key를 쓴다 */
+        ...(mode === "simple" && hubSong && !simpleFile ? { songId: hubSong.id } : {}),
+      };
       const res = await apiFetch<{ jobId: string; status: StudioJob["status"]; demo: boolean; message?: string }>(
         "/api/studio/process",
         { method: "POST", body: JSON.stringify(payload) },
@@ -421,7 +455,7 @@ export function StudioView() {
 
       setJob({
         id: res.jobId,
-        songId: null,
+        songId: mode === "simple" && hubSong && !simpleFile ? hubSong.id : null,
         mode,
         status: res.status,
         progress: 0,
@@ -454,7 +488,7 @@ export function StudioView() {
 
   const disabled = busy || (!!user && !entitlement.allowed);
   const quotaBlocked = Boolean(user && quota && !quota.unlimited && (quota.left ?? 0) <= 0);
-  const hasSource = mode === "simple" ? !!simpleFile : mode === "quick_pro" ? !!(vocalFile && instFile) : !!masterFile;
+  const hasSource = mode === "simple" ? !!(simpleFile || hubSong) : mode === "quick_pro" ? !!(vocalFile && instFile) : !!masterFile;
   const currentStep: StudioStep = job ? 3 : hasSource ? 2 : 1;
   const betaActive = isFreeBetaActive();
   // 🎛️ 지금 설정으로 기록될 사운드 디렉팅(인간 기여) 미리보기 — 서버와 같은 함수 사용
@@ -569,6 +603,10 @@ export function StudioView() {
         </div>
       </Card>
 
+      {/* ============ 🎵 한 번 올리면 세 가지 + 1→2→3 흐름 ============ */}
+      <WorkflowSteps />
+      <SongHub songId={hubSong?.id} title={hubSong?.title} active="studio" compact />
+
       {/* ============ 🎹 Suno용 프롬프트 도우미 (접이식 패널) ============ */}
       {promptOpen ? (
         <SunoPromptHelper onGoStep1={() => step1Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" })} />
@@ -602,6 +640,18 @@ export function StudioView() {
 
         {tab === "simple" ? (
           <div className="mt-3 flex flex-col gap-2.5">
+            {hubSong && !simpleFile ? (
+              <div className="rounded-2xl border-2 border-primary bg-primary-soft px-3 py-2.5" data-studio-song-reuse={hubSong.id}>
+                <b className="text-[0.84rem]">🎵 {hubSong.title}</b>
+                <p className="mt-0.5 text-[0.7rem] font-semibold leading-snug text-muted">
+                  내 방에 이미 올린 곡을 그대로 씁니다 — 다시 올리지 않아요 (업로드 횟수 0회 추가)
+                </p>
+                <button type="button" className="btn-sub mt-1.5 px-2 py-1 text-[0.68rem]" onClick={() => setHubSong(null)} data-studio-song-change>
+                  다른 파일 올리기
+                </button>
+              </div>
+            ) : null}
+            {hubSong && !simpleFile ? null : (
             <DropZone
               file={simpleFile}
               disabled={disabled}
@@ -611,6 +661,7 @@ export function StudioView() {
               compact
               onPick={(f) => {
                 resetForNewSong();
+                setHubSong(null);
                 setSimpleFile(f);
               }}
               onReject={(m) => {
@@ -618,6 +669,7 @@ export function StudioView() {
                 setFileError(m);
               }}
             />
+            )}
             {fileError ? <Alert tone="warn">{fileError}</Alert> : null}
             <details className="text-[0.68rem] text-muted">
               <summary className="cursor-pointer font-bold">ℹ️ 파일 규격 보기 — WAV 16/24-bit · 44.1/48kHz 권장 · 150MB 이하</summary>
@@ -1079,7 +1131,7 @@ export function StudioView() {
 
               {/* 큰 저장 버튼 */}
               {job.resultUrl ? (
-                <a className="dl-big mt-3" href={job.resultUrl} download={`K-AI_MUSIC_${job.id.slice(0, 8)}.wav`}>
+                <a className="dl-big mt-3" href={job.resultUrl} download={`K-AI_MUSIC_${job.id.slice(0, 8)}.wav`} data-studio-save>
                   💾 완성된 WAV 저장
                   {job.resultBytes ? (
                     <span className="text-[0.76rem] font-bold opacity-70">({(job.resultBytes / 1024 / 1024).toFixed(1)}MB)</span>
@@ -1090,6 +1142,29 @@ export function StudioView() {
                   💾 완성된 WAV 저장 (체험 모드에서는 파일 없음)
                 </button>
               )}
+
+              {/* 다음 단계 — 같은 곡·같은 가사로 영상 → 악보 (재업로드 0회) */}
+              <div className="mt-2 grid gap-1.5" data-studio-next>
+                <Link
+                  href={job.songId ? `/room?video=1&songId=${encodeURIComponent(job.songId)}#video-deeplink` : "/video"}
+                  className="btn btn-lg btn-block justify-center"
+                  data-studio-next-video
+                >
+                  다음: 🎬 쇼츠·롱폼 영상 만들기 →
+                </Link>
+                <Link
+                  href={job.songId ? `/score?songId=${encodeURIComponent(job.songId)}` : "/score"}
+                  className="btn-sub w-full justify-center px-2 py-1.5 text-[0.74rem]"
+                  data-studio-next-score
+                >
+                  🎼 악보 바로 만들기
+                </Link>
+                {!job.songId ? (
+                  <p className="text-center text-[0.66rem] leading-snug text-muted">
+                    내 방에 올린 곡(또는 /score에서 한 번 올린 곡)으로 시작하면 영상·악보로 다시 올리지 않고 바로 이어져요.
+                  </p>
+                ) : null}
+              </div>
 
               {/* 상세 측정값 */}
               <details className="adv mt-3">

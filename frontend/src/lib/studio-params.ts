@@ -245,7 +245,8 @@ export const studioRequestSchema = z
     durationSec: z.number().positive().max(900).optional(),
   })
   .superRefine((val, ctx) => {
-    if (val.mode === "simple" && !val.inputs.master) {
+    // songId 가 있으면 한 번 올린 내 방 곡(wav_key)을 그대로 쓴다 — 재업로드 없음
+    if (val.mode === "simple" && !val.inputs.master && !val.songId) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["inputs", "master"], message: "원클릭 모드는 완성 WAV 1개가 필요합니다." });
     }
     if (val.mode === "quick_pro" && (!val.inputs.vocal || !val.inputs.instrumental)) {
@@ -255,7 +256,7 @@ export const studioRequestSchema = z
         message: "빠른 전문가 믹싱은 보컬·반주 2스템 WAV가 모두 필요합니다.",
       });
     }
-    if (val.mode === "master_pro" && !val.inputs.master && !val.inputs.vocal) {
+    if (val.mode === "master_pro" && !val.inputs.master && !val.inputs.vocal && !val.songId) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["inputs"],
