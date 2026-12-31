@@ -7,7 +7,7 @@
  * 기본값(score 5 · video 1)을 돌려주고 source:"fallback" 으로 정직하게 표시한다.
  */
 import { NextResponse } from "next/server";
-import { FREE_BETA, isFreeBetaActive, planOf } from "@/lib/plans";
+import { FREE_BETA, isFreeBetaActive, planOf, studioMonthlyLimit } from "@/lib/plans";
 import { isSupabaseConfigured } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
 
@@ -82,7 +82,7 @@ export async function GET() {
     studio: {
       plan: "free",
       label: freePlan.label,
-      freeMonthlyUploads: freePlan.monthlyUploads,
+      freeMonthlyUploads: studioMonthlyLimit(freePlan),
     },
     source,
   });

@@ -156,6 +156,12 @@ export function StudioView() {
     };
   }, [user, quotaRefresh]);
 
+  /* 작업이 끝나면(실패하면 횟수가 돌아온다) 게이지를 다시 읽는다 */
+  const jobStatus = job?.status;
+  useEffect(() => {
+    if (jobStatus === "succeeded" || jobStatus === "failed") setQuotaRefresh((v) => v + 1);
+  }, [jobStatus]);
+
   /* ?sph=1 또는 #suno-prompt-helper 로 들어오면 Suno용 프롬프트 도우미를 바로 열어 준다 */
   function openPromptHelper() {
     setPromptOpen(true);

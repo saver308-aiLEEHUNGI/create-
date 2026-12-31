@@ -6,7 +6,7 @@
  */
 import { resolveSession } from "@/lib/auth";
 import { fail, json, serverFail } from "@/lib/http";
-import { planOf } from "@/lib/plans";
+import { planOf, studioMonthlyLimit } from "@/lib/plans";
 import { getServiceClient } from "@/lib/supabase";
 
 export const runtime = "nodejs";
@@ -37,20 +37,24 @@ export async function GET(req: Request) {
   }
 
   if (session.demo) {
-    return json({ plan: plan.tier, label: plan.label, limit: plan.monthlyUploads, used: 0, left: plan.monthlyUploads, unlimited: false, resets_at: resetsAt, demo: true });
+    const demoLimit = studioMonthlyLimit(plan);
+    return json({ plan: plan.tier, label: plan.label, limit: demoLimit, used: 0, left: demoLimit, unlimited: false, resets_at: resetsAt, demo: true });
   }
 
   try {
     const db = getServiceClient();
-    const { count, error } = await db
+    // 맛보기(베타 종료 후 무료)는 실행 라우트와 똑같이 실패한 작업까지 센다.
+    const base = db
       .from("studio_jobs")
       .select("id", { count: "exact", head: true })
       .eq("user_id", session.user.id)
-      .gte("created_at", kstMonthStartIso())
-      .in("status", ["dispatched", "running", "succeeded"]);
+      .gte("created_at", kstMonthStartIso());
+    const { count, error } = await (plan.simpleStudio === "trial"
+      ? base.eq("mode", "simple")
+      : base.in("status", ["dispatched", "running", "succeeded"]));
     if (error) return serverFail("studio_quota_failed", error);
     const used = count ?? 0;
-    const limit = plan.monthlyUploads;
+    const limit = studioMonthlyLimit(plan);
     return json({
       plan: plan.tier,
       label: plan.label,

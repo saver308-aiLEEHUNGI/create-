@@ -122,6 +122,14 @@ export function planOf(tier: string | null | undefined, at: Date = new Date()): 
   return plan;
 }
 
+/** 스튜디오를 이번 달 실제로 몇 번 돌릴 수 있는지 — 화면 게이지와 안내가 서버 차단 기준과 같게 쓴다 */
+export function studioMonthlyLimit(plan: PlanInfo): number {
+  if (plan.simpleStudio === "none") return 0;
+  // 베타 종료 후 무료 회원은 간편 마스터링 맛보기 1회뿐이다 (/api/studio/process countTrialUsage)
+  if (plan.simpleStudio === "trial") return 1;
+  return plan.monthlyUploads;
+}
+
 export interface StudioEntitlement {
   allowed: boolean;
   /** 일반회원의 전문가용 탭처럼 화면은 열리지만 실행/저장은 막는 상태 */

@@ -7,6 +7,7 @@ import { computeChartScore, ratioOrNull } from "@/lib/scoring";
 import { DEMO_MY_SONGS } from "@/lib/demo-data";
 import { applyDemoStage, readDemoStages, serializeDemoStages, DEMO_STAGE_COOKIE } from "@/lib/demo-state";
 import { runFirstPassAnalysis } from "@/lib/song-service";
+import { isScoreOnlySong } from "@/lib/score-only";
 import { runBlindAutoAssignment, runExpertAutoAssignment } from "@/lib/review-assignment-server";
 import type { Song, SongStage } from "@/lib/types";
 
@@ -34,6 +35,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const { data: row, error } = await db.from("songs").select("*").eq("id", id).eq("user_id", session.user.id).maybeSingle();
     if (error) return serverFail("song_query_failed", error);
     if (!row) return fail(404, "song_not_found", "곡을 찾을 수 없습니다.");
+
+    if (await isScoreOnlySong(db, row.rights_declaration_id)) {
+      return fail(409, "score_only_song", "악보용으로만 올린 곡이라 심사에 접수되지 않았어요. 심사를 받으려면 내 방의 [심사 업로드]에서 권리 서약을 작성해 올려 주세요.");
+    }
 
     let song = mapSongRow(row as Record<string, unknown>);
 

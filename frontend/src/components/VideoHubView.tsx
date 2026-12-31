@@ -271,7 +271,7 @@ export function VideoHubView() {
             <div className="step-box min-w-0" data-video-save="youtube">
               <b className="text-[0.82rem]">📺 본인 유튜브 채널 업로드 (준비 중)</b>
               <p className="mt-1 text-[0.72rem] leading-relaxed text-muted [word-break:keep-all]">
-                기본 <b className="text-ink">비공개</b> · AI 음악 고지 포함 · 내 유튜브 채널에만 올라갑니다. 지금은 MP4 저장까지 쓸 수 있습니다.
+                기본 <b className="text-ink">비공개</b> · AI 음악 고지 포함 · 내 유튜브 채널에만 올라갑니다. 지금은 MP4 저장까지 쓸 수 있고, 무료 요금제에는 유튜브 업로드가 포함되지 않습니다.
               </p>
             </div>
           </div>

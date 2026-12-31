@@ -12,6 +12,7 @@ import { GENRES, type Song } from "@/lib/types";
 import { DEMO_MY_SONGS } from "@/lib/demo-data";
 import { DEMO_UPLOAD_COOKIE, readDemoUploads, serializeDemoUploads } from "@/lib/demo-state";
 import { enforceSurveyGate } from "@/lib/survey-gate";
+import { SCORE_ONLY_POLICY, isScoreOnlySong } from "@/lib/score-only";
 import { collectSoundDirectingFromJob, originalUploadContribution, type SoundDirecting } from "@/lib/sound-directing";
 
 export const runtime = "nodejs";
@@ -83,6 +84,8 @@ const initSchema = z
     .refine((u) => /^(https?:\/\/)?(www\.)?(youtube\.com|youtu\.be)\//i.test(u), "유튜브 주소만 입력할 수 있습니다.")
     .optional(),
   rights: rightsSchema,
+  /** score = 악보만 만들기 위한 업로드(심사 접수 안 함) */
+  purpose: z.enum(["review", "score"]).optional().default("review"),
   })
   .refine((v) => Boolean(v.studioJobId) || (Boolean(v.filename) && Boolean(v.fileSizeBytes)), {
     message: "WAV 파일 정보 또는 스튜디오 작업 ID가 필요합니다.",
@@ -140,7 +143,7 @@ export async function POST(req: Request) {
         no_infringement: body.rights.noInfringement,
         no_trust_contract: body.rights.noTrustContract,
         penalty_agreed_at: new Date().toISOString(),
-        policy_version: "2026-12-14",
+        policy_version: body.purpose === "score" && !body.studioJobId ? SCORE_ONLY_POLICY : "2026-12-14",
       })
       .select("id")
       .single();
@@ -351,6 +354,8 @@ export async function PUT(req: Request) {
     if (!row) return fail(404, "song_not_found", "곡을 찾을 수 없습니다.");
     if (row.status !== "draft") return fail(409, "already_completed", "이미 업로드가 완료된 곡입니다.");
 
+    const scoreOnly = await isScoreOnlySong(db, row.rights_declaration_id);
+
     const uploadKey = String(row.wav_key);
     const declaredSize = Number(row.file_size_bytes ?? 0);
     // 저장소의 실제 오브젝트 크기를 확인한다 — presigned PUT 만료(15분) 전에 파일을 바꿔치기해도
@@ -441,6 +446,13 @@ export async function PUT(req: Request) {
       overallRank: null,
       overallTotal: null,
     };
+
+    // 악보 전용 업로드는 여기서 끝낸다 — 1차 AI 청음·블라인드 배정을 시작하지 않는다.
+    if (scoreOnly) {
+      const { error: keepError } = await db.from("songs").update({ status: "uploaded" }).eq("id", songId);
+      if (keepError) return serverFail("song_update_failed", keepError);
+      return json({ song: { ...song, status: "uploaded" as const }, analysis: null, scoreOnly: true, demo: false });
+    }
 
     const analysis = await runFirstPassAnalysis(song);
     if (!analysis.ok) {

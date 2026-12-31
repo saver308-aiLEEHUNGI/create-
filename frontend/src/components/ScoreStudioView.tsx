@@ -128,7 +128,16 @@ export function ScoreStudioView() {
         if (alive) setSongs([]);
       }
       const q = await scoreFetch<ScoreListResponse>("/api/score");
-      if (alive && q.ok && q.data) setQuota(q.data.quota);
+      if (alive && q.ok && q.data) {
+        setQuota(q.data.quota);
+        // 만드는 중에 화면을 나갔다 와도 진행 상황을 이어서 보여 준다
+        const cur = q.data.jobs?.find((j) => j.status === "queued");
+        if (cur) {
+          setActiveTrack({ id: cur.track_key, title: cur.title });
+          setJobs(q.data.jobs.filter((j) => j.track_key === cur.track_key));
+          setRunning(true);
+        }
+      }
     })();
     return () => {
       alive = false;
@@ -259,10 +268,25 @@ export function ScoreStudioView() {
       let trackId = songId;
       let trackTitle = selectedSong?.title ?? title.trim();
 
-      /* ① 새 음원 → 기존 /api/songs/upload 경로로 곡 등록(권리 서약·월 한도·WAV 검증 그대로) */
+      /* ① 새 음원 → /api/songs/upload 로 곡 등록(악보 전용 · 심사 접수 안 함 · 월 한도·WAV 검증 그대로) */
       if (file) {
+        // 곡을 올리기 전에 악보를 만들 수 있는지 먼저 확인한다 — 안 되는데 올리면 업로드 횟수만 줄어든다.
+        setBusyMsg("이번 달 한도 확인 중…");
+        const pre = await scoreFetch<ScoreListResponse>("/api/score");
+        const blocked = !pre.ok || !pre.data ? "server" : pre.data.running ? "already_running" : pre.data.quota.left <= 0 ? "no_quota" : "";
+        if (pre.data?.quota) setQuota(pre.data.quota);
+        if (blocked) {
+          setErrCode(blocked);
+          setErr(scoreErrMsg(blocked, pre.data?.quota ?? quota));
+          return;
+        }
         setBusyMsg("음원 준비 중…");
         const wav = await ensureWavFile(file);
+        if (wav.size > 120 * 1024 * 1024) {
+          setErrCode("too_big");
+          setErr(scoreErrMsg("too_big", quota));
+          return;
+        }
         const finalTitle = (title.trim() || wav.name.replace(/\.[^.]+$/, "") || "내 곡").slice(0, 120);
         setBusyMsg("음원 올리는 중…");
         const init = await apiFetch<{
@@ -278,6 +302,8 @@ export function ScoreStudioView() {
             genre,
             filename: wav.name,
             fileSizeBytes: wav.size,
+            // 악보 전용 — 서버가 심사에 접수하지 않고, 아래에서 묻지 않은 항목은 "답변 안 함" 기록으로 구분한다
+            purpose: "score",
             rights: {
               paidAiPlan: false,
               contributionScope: "prompt_only",
@@ -546,6 +572,11 @@ export function ScoreStudioView() {
           <input type="checkbox" className="mt-0.5" checked={consent} onChange={(e) => setConsent(e.target.checked)} data-score-consent />
           <span>내가 권리를 가진 곡이며, 4개 신탁단체 미신탁 · 타인 저작물 도용 없음에 동의합니다 (허위 시 책임 · 초안이라 조금 틀릴 수 있음)</span>
         </label>
+        {file ? (
+          <p className="mt-1 text-[0.68rem] leading-snug text-muted" data-score-upload-note>
+            새 음원은 내 방에 저장되고 이번 달 업로드 1곡으로도 계산돼요. 심사·차트에는 올라가지 않아요.
+          </p>
+        ) : null}
 
         {user ? (
           <>
