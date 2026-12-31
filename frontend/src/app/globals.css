@@ -411,6 +411,48 @@ input[type="checkbox"] {
   accent-color: var(--primary);
 }
 
+/* ---------- 블라인드 채점 1~10 정사각형 점수 버튼 (ScoreBoxPicker) ----------
+   배치는 Tailwind grid-cols-5 / sm:grid-cols-10 이 맡고, 여기는 색·테두리 상태만 정한다.
+   미선택: surface 바탕 + 선명한 테두리 + 또렷한 숫자 / 선택: primary 채움 + surface 대비 글자. */
+.score-box {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border-radius: 12px;
+  border: 1.5px solid color-mix(in srgb, var(--text) 26%, transparent);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.1s ease,
+    box-shadow 0.12s ease;
+}
+.score-box:hover:not(.is-selected) {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.score-box:active {
+  transform: scale(0.95);
+}
+.score-box:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.score-box.is-selected {
+  background: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 70%, #000);
+  color: var(--surface);
+  box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--primary) 85%, transparent);
+}
+
 /* ==================================================================
    로고 · 내비게이션
    ================================================================== */

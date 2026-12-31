@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
 import { Alert, Card, Kpi, Meter, SectionTitle, Spinner, Tag } from "@/components/ui";
+import { ScoreBoxPicker } from "@/components/ScoreBoxPicker";
 import { apiFetch, errorMessage } from "@/lib/client-api";
 import { BLIND_DUE_HOURS, formatRemaining, isDueExpired } from "@/lib/review-assignment";
 import { BLIND_CRITERIA } from "@/lib/types";
@@ -261,22 +262,22 @@ export function BlindView() {
           <div className="mt-2 flex flex-col gap-2.5">
             {BLIND_CRITERIA.map((c) => (
               <div key={c.key}>
-                <div className="flex items-baseline justify-between">
-                  <span className="text-[0.8rem] font-bold">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="min-w-0 text-[0.8rem] font-bold">
                     {c.label} <small className="font-medium text-muted">({c.hint})</small>
                   </span>
-                  <b className="font-mono text-[0.8rem]">{scores[c.key] ?? 5} / 10</b>
+                  <b className="shrink-0 whitespace-nowrap font-mono text-[0.8rem]" data-score-display={`example-${c.key}`}>
+                    {scores[c.key] ?? 5} / 10
+                  </b>
                 </div>
-                <input
-                  type="range"
-                  min={1}
-                  max={10}
-                  step={1}
-                  value={scores[c.key] ?? 5}
-                  className="mt-1 w-full"
-                  onChange={(e) => setScores((prev) => ({ ...prev, [c.key]: Number(e.target.value) }))}
-                  aria-label={`${c.label} 예시 점수`}
-                />
+                <div className="mt-1">
+                  <ScoreBoxPicker
+                    criterionKey={`example-${c.key}`}
+                    label={`${c.label} 예시`}
+                    value={scores[c.key] ?? 5}
+                    onChange={(v) => setScores((prev) => ({ ...prev, [c.key]: v }))}
+                  />
+                </div>
               </div>
             ))}
             <div className="grid gap-1.5 sm:grid-cols-2">
@@ -415,25 +416,21 @@ export function BlindView() {
         <div className="mt-2 flex flex-col gap-2.5">
           {data.criteria.map((c) => (
             <div key={c.key}>
-              <div className="flex items-baseline justify-between">
-                <span className="text-[0.8rem] font-bold">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="min-w-0 text-[0.8rem] font-bold">
                   {c.label} <small className="font-medium text-muted">({c.hint})</small>
                 </span>
-                <b className="font-mono text-[0.8rem]">{scores[c.key] ?? "-"} / 10</b>
+                <b className="shrink-0 whitespace-nowrap font-mono text-[0.8rem]" data-score-display={`live-${c.key}`}>
+                  {scores[c.key] ?? "-"} / 10
+                </b>
               </div>
-              <input
-                type="range"
-                min={1}
-                max={10}
-                step={1}
-                value={scores[c.key] ?? 5}
-                className="mt-1 w-full"
-                onChange={(e) => setScores((prev) => ({ ...prev, [c.key]: Number(e.target.value) }))}
-              />
-              <div className="flex justify-between text-[0.62rem] text-muted">
-                <span>1 별로</span>
-                <span>5 보통</span>
-                <span>10 최고</span>
+              <div className="mt-1">
+                <ScoreBoxPicker
+                  criterionKey={`live-${c.key}`}
+                  label={c.label}
+                  value={scores[c.key]}
+                  onChange={(v) => setScores((prev) => ({ ...prev, [c.key]: v }))}
+                />
               </div>
             </div>
           ))}

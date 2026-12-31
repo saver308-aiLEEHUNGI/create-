@@ -1,9 +1,18 @@
 "use client";
 
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 
-export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={`card ${className}`}>{children}</div>;
+/** 카드 — data-* 같은 나머지 div 속성은 그대로 전달한다(예: data-blind-example-criteria 테스트 훅). */
+export function Card({
+  children,
+  className = "",
+  ...rest
+}: { children: ReactNode; className?: string } & HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div {...rest} className={`card ${className}`}>
+      {children}
+    </div>
+  );
 }
 
 export function SectionTitle({ title, right }: { title: ReactNode; right?: ReactNode }) {
