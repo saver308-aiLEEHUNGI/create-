@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import ScoreEditor from "./ScoreEditor";
+import { QuotaBar } from "./QuotaBar";
 import { FULL_LYRICS_GATE_REASON, FullLyricsImportBox } from "./FullLyricsImport";
 import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gate";
 import { SCORE_FILE_LABEL, scoreFetch, type ScoreDetailResponse, type ScoreListResponse, type ScoreQuota } from "@/lib/score/client";
@@ -85,31 +86,30 @@ const ERR: Record<string, string> = {
   server: "악보 서버에 문제가 생겼습니다. 횟수는 차감되지 않았습니다.",
 };
 
-function errMsg(code: string | null | undefined, quota: ScoreQuota | null): string {
-  if (code === "no_quota") return `이번 달 무료 악보 ${quota?.limit ?? 5}곡을 모두 사용했습니다. 다음 달 1일에 다시 채워집니다.`;
+export function scoreErrMsg(code: string | null | undefined, quota: ScoreQuota | null): string {
+  if (code === "no_quota") return `이번 달 악보 ${quota?.limit ?? 5}곡을 모두 사용했습니다. 다음 달 1일에 다시 채워집니다.`;
   return ERR[code ?? ""] ?? "잠시 문제가 생겼습니다. 횟수는 차감되지 않았습니다.";
 }
 
 export function ScoreNotice() {
   return (
-    <aside
-      role="note"
-      className="rounded-[12px] border px-3 py-2.5 text-[0.78rem] leading-relaxed"
-      style={{ borderColor: "var(--gold)", background: "color-mix(in srgb, var(--gold) 12%, transparent)" }}
-    >
-      <strong>{SCORE_NOTICE.title}</strong>
-      <ul className="mt-1 list-disc space-y-0.5 pl-5">
-        {SCORE_NOTICE.lines.map((l) => (
-          <li key={l}>{l}</li>
-        ))}
-      </ul>
-      <p className="mt-1.5">
-        <strong>{SCORE_NOTICE.unsupportedTitle}:</strong> {SCORE_NOTICE.unsupported.join(" / ")}
-        <br />
-        {SCORE_NOTICE.unsupportedNote}
-      </p>
-      <p className="mt-1.5 text-[0.68rem] text-muted">{SCORE_NOTICE.credit}</p>
-    </aside>
+    <details className="rounded-[12px] border border-line bg-surface px-3 py-2 text-[0.74rem] leading-relaxed" data-score-notice>
+      <summary className="cursor-pointer text-[0.72rem] font-bold text-muted">ℹ️ 안내 · 한도 · 미지원 곡 · 출처</summary>
+      <div className="mt-1.5 grid gap-1">
+        <strong>{SCORE_NOTICE.title}</strong>
+        <ul className="list-disc space-y-0.5 pl-5 text-muted">
+          {SCORE_NOTICE.lines.map((l) => (
+            <li key={l}>{l}</li>
+          ))}
+        </ul>
+        <p>
+          <strong>{SCORE_NOTICE.unsupportedTitle}:</strong> {SCORE_NOTICE.unsupported.join(" / ")}
+          <br />
+          {SCORE_NOTICE.unsupportedNote}
+        </p>
+        <p className="text-[0.66rem] text-muted">{SCORE_NOTICE.credit}</p>
+      </div>
+    </details>
   );
 }
 
@@ -290,7 +290,7 @@ export default function ScorePanel({
         ...(stem?.status === "done" ? { vocalStemKey: stem.key } : {}),
       }),
     });
-    if (!r.ok) setErr(errMsg(r.data?.code, quota));
+    if (!r.ok) setErr(scoreErrMsg(r.data?.code, quota));
     await load();
     setBusy(false);
   }
@@ -300,7 +300,7 @@ export default function ScorePanel({
     setLoadingJob(jobId);
     setErr("");
     const r = await scoreFetch<ScoreDetailResponse>(`/api/score/${jobId}`);
-    if (!r.ok || !r.data) setErr(errMsg(r.data ? "server" : "server", quota));
+    if (!r.ok || !r.data) setErr(scoreErrMsg(r.data ? "server" : "server", quota));
     else setEditor({ jobId, detail: r.data });
     setLoadingJob(null);
   }
@@ -333,16 +333,54 @@ export default function ScorePanel({
       </div>
       <ScoreNotice />
 
-      {quota ? (
-        <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.76rem]">
-          <span>
-            이번 달 무료 악보 <b>{quota.limit}곡</b> 중 <b>{quota.used}곡</b> 사용 · 남은 <b className={quota.left > 0 ? "text-primary" : "text-danger"}>{quota.left}곡</b>
-            {quota.resets_at
-              ? ` · ${new Date(quota.resets_at).toLocaleDateString("ko-KR", { month: "long", day: "numeric", timeZone: "Asia/Seoul" })} 0시에 다시 채워집니다`
-              : ""}
-          </span>
-          <span className="text-[0.68rem] text-muted">수정·저장은 횟수 차감 없음</span>
+      {/* 편성 선택 — 1부(멜로디)는 항상 기본 포함, 2부(S+A)·4부(SATB)는 토글 */}
+      <div className="grid gap-1" role="group" aria-label="악보 편성 선택" data-score-arrangement>
+        <span className="text-[0.78rem] font-semibold">
+          편성 선택 <span className="font-normal text-muted">(1부 멜로디는 항상 포함 · 여러 개 함께 고를 수 있습니다)</span>
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            aria-pressed="true"
+            className="rounded-full border border-primary bg-primary px-3.5 py-1.5 text-[0.8rem] font-extrabold text-white"
+            data-score-part="solo"
+          >
+            1부 멜로디 <span className="text-[0.62rem] font-bold opacity-90">기본 포함</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={duet}
+            className={`rounded-full border px-3.5 py-1.5 text-[0.8rem] font-extrabold ${duet ? "border-primary bg-primary text-white" : "border-line bg-surface2 text-muted"}`}
+            onClick={() => setDuet((v) => !v)}
+            data-score-part="duet"
+          >
+            2부 (S+A) <span className="text-[0.62rem] font-bold opacity-90">소프라노+알토</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={satb}
+            className={`rounded-full border px-3.5 py-1.5 text-[0.8rem] font-extrabold ${satb ? "border-primary bg-primary text-white" : "border-line bg-surface2 text-muted"}`}
+            onClick={() => setSatb((v) => !v)}
+            data-score-part="satb"
+          >
+            4부 (SATB) <span className="text-[0.62rem] font-bold opacity-90">혼성 합창단</span>
+          </button>
         </div>
+        <span className="text-[0.66rem] leading-relaxed text-muted" data-score-arrangement-desc>
+          지금 편성: <b>1부 멜로디</b>
+          {duet ? " + 2부 (S+A)" : ""}
+          {satb ? " + 4부 (SATB)" : ""} · 2부는 여성 중창·작은 교회·듀엣용, 4부는 혼성 합창단용
+        </span>
+      </div>
+      {duet || satb ? (
+        <p role="note" className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] leading-relaxed text-muted" data-score-arrangement-note>
+          {SCORE_NOTICE.arrangement}
+        </p>
+      ) : null}
+
+
+      {quota ? (
+        <QuotaBar kind="score" value={{ left: quota.left, limit: quota.limit, used: quota.used, label: quota.label, resetsAt: quota.resets_at }} />
       ) : null}
 
       <div className="flex flex-col gap-1 text-[0.78rem] font-semibold" data-score-lyrics-section>
@@ -416,51 +454,6 @@ export default function ScorePanel({
           </select>
         </label>
       </div>
-
-      {/* 편성 선택 — 1부(멜로디)는 항상 기본 포함, 2부(S+A)·4부(SATB)는 토글 */}
-      <div className="grid gap-1" role="group" aria-label="악보 편성 선택" data-score-arrangement>
-        <span className="text-[0.78rem] font-semibold">
-          편성 선택 <span className="font-normal text-muted">(1부 멜로디는 항상 포함 · 여러 개 함께 고를 수 있습니다)</span>
-        </span>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            aria-pressed="true"
-            className="rounded-full border border-primary bg-primary px-3 py-1 text-[0.76rem] font-extrabold text-white"
-            data-score-part="solo"
-          >
-            1부 멜로디 <span className="text-[0.62rem] font-bold opacity-90">기본 포함</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={duet}
-            className={`rounded-full border px-3 py-1 text-[0.76rem] font-extrabold ${duet ? "border-primary bg-primary text-white" : "border-line bg-surface2 text-muted"}`}
-            onClick={() => setDuet((v) => !v)}
-            data-score-part="duet"
-          >
-            2부 (S+A) <span className="text-[0.62rem] font-bold opacity-90">소프라노+알토</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={satb}
-            className={`rounded-full border px-3 py-1 text-[0.76rem] font-extrabold ${satb ? "border-primary bg-primary text-white" : "border-line bg-surface2 text-muted"}`}
-            onClick={() => setSatb((v) => !v)}
-            data-score-part="satb"
-          >
-            4부 (SATB) <span className="text-[0.62rem] font-bold opacity-90">혼성 합창단</span>
-          </button>
-        </div>
-        <span className="text-[0.66rem] leading-relaxed text-muted" data-score-arrangement-desc>
-          지금 편성: <b>1부 멜로디</b>
-          {duet ? " + 2부 (S+A)" : ""}
-          {satb ? " + 4부 (SATB)" : ""} · 2부는 여성 중창·작은 교회·듀엣용, 4부는 혼성 합창단용
-        </span>
-      </div>
-      {duet || satb ? (
-        <p role="note" className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] leading-relaxed text-muted" data-score-arrangement-note>
-          {SCORE_NOTICE.arrangement}
-        </p>
-      ) : null}
 
       {/* 선택 입력 — 더 정확하게 만들기 */}
       <details className="rounded-[10px] border border-line bg-surface px-2.5 py-2" data-score-more>
@@ -598,7 +591,7 @@ export default function ScorePanel({
                   {new Date(j.created_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Seoul" })}
                 </span>
                 {j.status === "queued" ? <span className="font-bold text-primary">만드는 중…</span> : null}
-                {j.status === "failed" ? <span className="font-bold text-danger">{errMsg(j.error_code, quota)}</span> : null}
+                {j.status === "failed" ? <span className="font-bold text-danger">{scoreErrMsg(j.error_code, quota)}</span> : null}
                 {j.status === "done" ? (
                   <span className="font-bold text-good">
                     완성{j.charged ? "" : " (재생성 · 횟수 차감 없음)"}

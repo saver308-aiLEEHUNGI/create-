@@ -5,6 +5,7 @@ import { useSession } from "@/components/SessionProvider";
 import { Alert, Card, Kpi, Meter, SectionTitle, Spinner, Tag } from "@/components/ui";
 import { apiFetch, errorMessage } from "@/lib/client-api";
 import { BLIND_DUE_HOURS, formatRemaining, isDueExpired } from "@/lib/review-assignment";
+import { BLIND_CRITERIA } from "@/lib/types";
 
 interface TrackInfo {
   songId: string;
@@ -209,16 +210,101 @@ export function BlindView() {
 
   if (!user) {
     return (
-      <Card>
-        <SectionTitle title="🎧 블라인드 평가단" />
-        <p className="mt-2 text-[0.82rem] leading-relaxed text-muted">
-          블라인드 평가는 곡의 창작자를 공개하지 않고 최소 90초 청취 후 4항목을 채점합니다. 참여하면 곡당 100P(7일 검증 후
-          확정, 월 최대 3,000P)가 적립됩니다.
-        </p>
-        <button type="button" className="btn mt-2" onClick={openLogin}>
-          로그인하고 참여하기
-        </button>
-      </Card>
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-3" data-blind-public>
+        <Card>
+          <SectionTitle title="🎧 블라인드 평가단" right="곡당 +100P" />
+          <p className="mt-1.5 text-[0.8rem] leading-relaxed text-muted">
+            창작자를 모른 채 90초 듣고 4항목을 채점해요. 로그인하면 실제 배정 곡이 이 화면에 열립니다.
+          </p>
+          <button
+            type="button"
+            className="btn mt-2 w-full sm:w-auto"
+            onClick={() => openLogin("로그인하고 블라인드 평가에 참여해 보세요")}
+            data-blind-login
+          >
+            🔑 로그인하고 참여하기
+          </button>
+        </Card>
+
+        {/* 예시 미리보기 — 실제 화면 구조를 그대로 보여 주고, 조작(청취·제출)은 로그인 안내 */}
+        <Card data-blind-example>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[0.92rem] font-black">별이 내리는 밤</span>
+                <Tag tone="off">예시</Tag>
+              </div>
+              <div className="mt-0.5 text-[0.72rem] text-muted">발라드 · 창작자 비공개 · 3분 42초</div>
+            </div>
+            <Tag tone="sel">#예시곡</Tag>
+          </div>
+          <div className="mt-2 rounded-[10px] border border-line bg-surface2 p-2 text-[0.74rem] leading-relaxed text-muted">
+            🎵 로그인하면 실제 배정 곡의 플레이어가 여기에 열립니다.
+          </div>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mono text-[0.8rem] font-bold">청취 0:00 / 최소 90초</span>
+            <button
+              type="button"
+              className="btn-sub"
+              onClick={() => openLogin("로그인하고 90초 청취 인증을 시작해 보세요")}
+            >
+              ▶ 90초 청취 인증 시작
+            </button>
+          </div>
+          <div className="mt-1">
+            <Meter value={0} />
+          </div>
+        </Card>
+
+        <Card data-blind-example-criteria>
+          <SectionTitle title="4항목 채점" right="각 1~10점 · 예시" />
+          <div className="mt-2 flex flex-col gap-2.5">
+            {BLIND_CRITERIA.map((c) => (
+              <div key={c.key}>
+                <div className="flex items-baseline justify-between">
+                  <span className="text-[0.8rem] font-bold">
+                    {c.label} <small className="font-medium text-muted">({c.hint})</small>
+                  </span>
+                  <b className="font-mono text-[0.8rem]">{scores[c.key] ?? 5} / 10</b>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={10}
+                  step={1}
+                  value={scores[c.key] ?? 5}
+                  className="mt-1 w-full"
+                  onChange={(e) => setScores((prev) => ({ ...prev, [c.key]: Number(e.target.value) }))}
+                  aria-label={`${c.label} 예시 점수`}
+                />
+              </div>
+            ))}
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              <input className="field" placeholder="장점 한 줄 (예: 멜로디·음색 좋음)" value={goodNote} onChange={(e) => setGoodNote(e.target.value)} maxLength={200} />
+              <input className="field" placeholder="개선점 (예: 후반부 보컬 작음)" value={fixNote} onChange={(e) => setFixNote(e.target.value)} maxLength={200} />
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn mt-3 w-full"
+            onClick={() => openLogin("로그인하면 채점을 제출하고 곡당 100P를 받을 수 있어요")}
+            data-blind-example-submit
+          >
+            90초 청취 + 4항목 채점 후 제출 (+100P)
+          </button>
+        </Card>
+
+        <details className="rounded-[14px] border border-line bg-surface px-3 py-2.5 text-[0.74rem] leading-relaxed text-muted">
+          <summary className="cursor-pointer text-[0.8rem] font-black text-ink">ℹ️ 평가 규칙 · 혜택 · 기한</summary>
+          <ul className="mt-1.5 list-disc space-y-1 pl-4">
+            <li>평가 1곡당 <b className="text-ink">포인트 +100P</b> 적립 (7일 검증 후 확정 · 월 최대 3,000P)</li>
+            <li>최소 90초 이상 실제 청취 후 4항목 채점 (항목당 1~10점) · 본인 곡은 제외</li>
+            <li>배정 후 3일(72시간) 안에 완료 · 연속 2회 기한 초과 시 자동 휴식 모드</li>
+            <li>동시 배정 최대 3곡 · 언제든 ‘잠시 쉬기’로 자동 배정을 멈출 수 있어요</li>
+            <li>창작자·곡 정보는 공개되지 않습니다. 아티스트명으로 검색하지 마세요.</li>
+          </ul>
+        </details>
+      </div>
     );
   }
 

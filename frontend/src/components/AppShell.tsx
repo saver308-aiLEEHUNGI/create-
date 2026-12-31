@@ -10,6 +10,7 @@ const NAV_STACK_KEY = "kaim_nav_stack_v1";
 
 /** 상단 뒤로가기 바 오른쪽에 표시할 현재 화면 이름 */
 const PAGE_LABELS: { prefix: string; label: string }[] = [
+  { prefix: "/score", label: "🎼 악보 만들기" },
   { prefix: "/studio", label: "🎛️ AI 믹싱·마스터링 스튜디오" },
   { prefix: "/video", label: "🎬 숏폼에서 롱폼까지" },
   { prefix: "/chart", label: "📊 공정차트" },
@@ -54,6 +55,17 @@ const MAIN_NAV = [
   { href: "/blind", icon: "🎧", label: "블라인드" },
   { href: "/room", icon: "👤", label: "내 방" },
 ];
+
+/** 데스크톱 사이드바 — 모바일 하단 탭(5칸)에 악보를 따로 두기 위해 사이드바만 6개 */
+const SIDEBAR_NAV = [
+  { href: "/", icon: "🏠", label: "홈" },
+  { href: "/chart", icon: "📊", label: "공정차트" },
+  { href: "/studio", icon: "🎛️", label: "스튜디오" },
+  { href: "/score", icon: "🎼", label: "악보 만들기" },
+  { href: "/blind", icon: "🎧", label: "블라인드" },
+  { href: "/room", icon: "👤", label: "내 방" },
+];
+const SCORE_NAV = { href: "/score", icon: "🎼", label: "악보" }; 
 
 const MORE_NAV: { href: string; icon: string; label: string; adminOnly?: boolean }[] = [
   { href: "/bgm", icon: "☕", label: "매장 BGM" },
@@ -223,6 +235,15 @@ export function AppShell({ children }: { children: ReactNode }) {
             ) : null}
             <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto lg:hidden">
               <Link
+                href={SCORE_NAV.href}
+                className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[0.7rem] font-semibold ${
+                  isActive(pathname, SCORE_NAV.href) ? "border-primary bg-primary-soft text-primary" : "border-line text-muted"
+                }`}
+                data-nav-score-pill
+              >
+                {SCORE_NAV.icon} {SCORE_NAV.label}
+              </Link>
+              <Link
                 href={PRICING_NAV.href}
                 className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[0.7rem] font-semibold ${
                   isActive(pathname, PRICING_NAV.href) ? "border-primary bg-primary-soft text-primary" : "border-line text-muted"
@@ -259,8 +280,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           style={{ top: headerH, height: `calc(100dvh - ${headerH}px)` }}
         >
           <div className="px-3 pb-1.5 text-[0.62rem] font-extrabold uppercase tracking-[0.16em] text-muted">둘러보기</div>
-          {MAIN_NAV.map((item) => (
-            <Link key={item.href} href={item.href} className={`nav-item ${isActive(pathname, item.href) ? "active" : ""}`}>
+          {SIDEBAR_NAV.map((item) => (
+            <Link key={item.href} href={item.href} className={`nav-item ${isActive(pathname, item.href) ? "active" : ""}`} data-nav-side={item.href}>
               <span className="nav-ico">{item.icon}</span>
               {item.label}
             </Link>

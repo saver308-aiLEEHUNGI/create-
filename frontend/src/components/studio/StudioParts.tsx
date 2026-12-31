@@ -85,6 +85,7 @@ export function DropZone({
   icon = "🎵",
   accept = AUDIO_ACCEPT,
   validateWav = true,
+  compact = false,
 }: {
   file: File | null;
   onPick: (f: File | null) => void;
@@ -96,6 +97,8 @@ export function DropZone({
   icon?: string;
   accept?: string;
   validateWav?: boolean;
+  /** 높이를 줄인 드롭존 (/score · 스튜디오 첫 화면) */
+  compact?: boolean;
 }) {
   const [drag, setDrag] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -123,7 +126,7 @@ export function DropZone({
 
   return (
     <div
-      className={`dropzone ${drag ? "is-drag" : ""} ${file ? "has-file" : ""} ${disabled ? "is-disabled" : ""}`}
+      className={`dropzone ${compact ? "dropzone-sm" : ""} ${drag ? "is-drag" : ""} ${file ? "has-file" : ""} ${disabled ? "is-disabled" : ""}`}
       role="button"
       tabIndex={disabled ? -1 : 0}
       aria-disabled={disabled || undefined}

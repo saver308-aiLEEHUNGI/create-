@@ -1,0 +1,669 @@
+"use client";
+/**
+ * 🎼 /score — 악보 전용 화면 (초간단 3단계).
+ *   ① 음원 올리기 (WAV·MP3 — 로그인하면 이미 올린 내 방 곡도 고를 수 있다)
+ *   ② 부수 고르기 — 1부(멜로디) · 2부(S+A) · 4부(혼성 SATB)
+ *   ③ 가사 넣기 → [악보 만들기]
+ * 비로그인: 화면 전체가 보이고 [악보 만들기]를 누를 때만 로그인 창(openLogin)을 연다.
+ * 로그인: 서버 단일 출처(/api/score quota · /api/songs/upload 권리 서약·월 한도)가 자동으로 한도를 적용한다.
+ * 새 음원은 기존 /api/songs/upload → /api/score 경로를 그대로 쓴다(정책 우회 없음).
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useSession } from "@/components/SessionProvider";
+import { QuotaBar } from "@/components/QuotaBar";
+import ScoreEditor from "@/components/ScoreEditor";
+import { FullLyricsImportBox } from "@/components/FullLyricsImport";
+import { ScoreNotice, scoreErrMsg } from "@/components/ScorePanel";
+import { DropZone } from "@/components/studio/StudioParts";
+import { apiFetch, errorMessage, putToSignedUrl } from "@/lib/client-api";
+import { ensureWavFile } from "@/lib/audio-wav";
+import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gate";
+import {
+  SCORE_FILE_LABEL,
+  scoreFetch,
+  type ScoreDetailResponse,
+  type ScoreEdited,
+  type ScoreListResponse,
+  type ScoreQuota,
+} from "@/lib/score/client";
+import {
+  LYRICS_FILE_MAX_BYTES,
+  lyricsFileKind,
+  parseLyricsFile,
+  type TimedLyricLine,
+} from "@/lib/score/lyrics-file";
+import { GENRES, type Song } from "@/lib/types";
+
+type Part = "solo" | "duet" | "satb";
+
+const PARTS: { id: Part; big: string; name: string; desc: string }[] = [
+  { id: "solo", big: "1부", name: "멜로디", desc: "원곡 멜로디 한 줄" },
+  { id: "duet", big: "2부", name: "S + A", desc: "소프라노 + 알토" },
+  { id: "satb", big: "4부", name: "혼성 SATB", desc: "소프라노·알토·테너·베이스" },
+];
+
+type Job = ScoreListResponse["jobs"][number];
+
+interface SongsResponse {
+  songs: { song: Song; stages: unknown[] }[];
+  demo: boolean;
+}
+
+const DURATION_TEXT = (sec: number | null | undefined) => {
+  if (!sec || !Number.isFinite(sec)) return "";
+  const s = Math.round(sec);
+  return ` · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+export function ScoreStudioView() {
+  const { user, demo, openLogin } = useSession();
+
+  const [part, setPart] = useState<Part>("solo");
+  const [file, setFile] = useState<File | null>(null);
+  const [fileErr, setFileErr] = useState("");
+  const [title, setTitle] = useState("");
+  const [titleTouched, setTitleTouched] = useState(false);
+  const [genre, setGenre] = useState<string>("그 외");
+
+  const [songs, setSongs] = useState<Song[]>([]);
+  const [songsDemo, setSongsDemo] = useState(false);
+  const [songId, setSongId] = useState("");
+
+  const [lyrics, setLyrics] = useState("");
+  const [timedLines, setTimedLines] = useState<TimedLyricLine[]>([]);
+  const [lyricsFileMsg, setLyricsFileMsg] = useState("");
+  const [lyricsFileErr, setLyricsFileErr] = useState("");
+  const [lyricsImportState, setLyricsImportState] = useState<LyricsImportState>("idle");
+
+  const [consent, setConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [busyMsg, setBusyMsg] = useState("");
+  const [err, setErr] = useState("");
+  const [errCode, setErrCode] = useState("");
+
+  const [quota, setQuota] = useState<ScoreQuota | null>(null);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [running, setRunning] = useState(false);
+  const [activeTrack, setActiveTrack] = useState<{ id: string; title: string } | null>(null);
+  const [editor, setEditor] = useState<{ jobId: string; detail: ScoreDetailResponse } | null>(null);
+  const [loadingJob, setLoadingJob] = useState<string | null>(null);
+  const editorDirty = useRef(false);
+
+  const lyricsGate = lyricsGateStatus(lyrics, lyricsImportState);
+  const lyricsGateDone = lyricsGate.done;
+  const selectedSong = songs.find((s) => s.id === songId) ?? null;
+  const currentTrackId = songId || activeTrack?.id || "";
+
+  const loadTrack = useCallback(async (id: string) => {
+    const r = await scoreFetch<ScoreListResponse>(`/api/score?track=${encodeURIComponent(id)}`);
+    if (r.ok && r.data) {
+      setQuota(r.data.quota);
+      setJobs(r.data.jobs ?? []);
+      setRunning(Boolean(r.data.running));
+    }
+  }, []);
+
+  /* 로그인하면 내 방 곡 목록 + 이번 달 악보 한도를 불러온다 */
+  useEffect(() => {
+    if (!user) {
+      setSongs([]);
+      setSongsDemo(false);
+      setSongId("");
+      setQuota(null);
+      setJobs([]);
+      setRunning(false);
+      setActiveTrack(null);
+      return;
+    }
+    let alive = true;
+    (async () => {
+      try {
+        const res = await apiFetch<SongsResponse>("/api/songs");
+        if (!alive) return;
+        const list = (res.songs ?? []).map((x) => x.song).filter((s) => s.status !== "draft");
+        setSongs(list);
+        setSongsDemo(Boolean(res.demo));
+      } catch {
+        if (alive) setSongs([]);
+      }
+      const q = await scoreFetch<ScoreListResponse>("/api/score");
+      if (alive && q.ok && q.data) setQuota(q.data.quota);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || !activeTrack || !running) return;
+    const t = setInterval(() => void loadTrack(activeTrack.id), 8000);
+    return () => clearInterval(t);
+  }, [user, activeTrack, running, loadTrack]);
+
+  function pickSong(id: string) {
+    setSongId(id);
+    setErr("");
+    setErrCode("");
+    if (!id) {
+      setActiveTrack(null);
+      setJobs([]);
+      setRunning(false);
+      return;
+    }
+    const s = songs.find((x) => x.id === id);
+    if (!s) return;
+    setFile(null);
+    setFileErr("");
+    setActiveTrack({ id: s.id, title: s.title });
+    void loadTrack(s.id);
+  }
+
+  function pickFile(f: File | null) {
+    setFileErr("");
+    setErr("");
+    setErrCode("");
+    setFile(f);
+    if (f) {
+      setSongId("");
+      setActiveTrack(null);
+      setJobs([]);
+      setRunning(false);
+      if (!titleTouched || !title.trim()) setTitle(f.name.replace(/\.[^.]+$/, ""));
+    }
+  }
+
+  /* ---------------------------------------------- 가사 파일(.txt/.lrc/.srt) */
+  async function onLyricsFileChange(f: File) {
+    setLyricsFileErr("");
+    setLyricsFileMsg("");
+    const kind = lyricsFileKind(f.name);
+    if (!kind) {
+      setLyricsFileErr("가사 파일은 .txt · .lrc · .srt 만 올릴 수 있습니다.");
+      return;
+    }
+    if (f.size > LYRICS_FILE_MAX_BYTES) {
+      setLyricsFileErr("가사 파일이 너무 큽니다(512KB 이하).");
+      return;
+    }
+    try {
+      const buf = await f.arrayBuffer();
+      const res = parseLyricsFile(f.name, buf);
+      if (!res.text.trim()) {
+        setLyricsFileErr("가사 파일에서 글을 읽지 못했습니다.");
+        return;
+      }
+      setLyrics(res.text.slice(0, 8000));
+      setTimedLines(res.timed);
+      setLyricsImportState("idle");
+      setLyricsFileMsg(
+        `${f.name} 읽음 · ${res.encoding === "euc-kr" ? "CP949(EUC-KR)" : "UTF-8"}${res.timed.length ? ` · 타임코드 ${res.timed.length}줄` : ""}`,
+      );
+    } catch {
+      setLyricsFileErr("가사 파일을 읽지 못했습니다. 파일을 확인해 주세요.");
+    }
+  }
+
+  const leaveEditor = () => {
+    if (editorDirty.current && !window.confirm("저장하지 않은 악보 변경이 있습니다. 버리고 나갈까요?")) return false;
+    editorDirty.current = false;
+    setEditor(null);
+    return true;
+  };
+  const onDirty = useCallback((d: boolean) => {
+    editorDirty.current = d;
+  }, []);
+
+  async function openEditor(jobId: string) {
+    if (editor?.jobId === jobId || !leaveEditor()) return;
+    setLoadingJob(jobId);
+    setErr("");
+    const r = await scoreFetch<ScoreDetailResponse>(`/api/score/${jobId}`);
+    if (!r.ok || !r.data) {
+      setErr(scoreErrMsg("server", quota));
+      setErrCode("server");
+    } else setEditor({ jobId, detail: r.data });
+    setLoadingJob(null);
+  }
+
+  function onEditorChanged(files: Record<string, string>, edited: ScoreEdited | null) {
+    setJobs((prev) => prev.map((j) => (j.id === editor?.jobId ? { ...j, files, edited } : j)));
+  }
+
+  function onMakeClick() {
+    if (!user) {
+      openLogin("로그인하면 무료로 악보를 만들어 볼 수 있어요");
+      return;
+    }
+    void makeScore();
+  }
+
+  async function makeScore() {
+    setErr("");
+    setErrCode("");
+    if (busy || running) return;
+    if (!file && !songId) {
+      setErr("① 먼저 음원을 올리거나 내 방에 올린 곡을 골라 주세요.");
+      return;
+    }
+    if (!lyricsGateDone) {
+      setErr("③ 가사를 먼저 넣어 주세요 — 2줄·20자 이상이면 확인됩니다. (연주곡은 '연주곡 / 가사 없음' 선택)");
+      return;
+    }
+    if (!consent) {
+      setErr("아래 권리 확인 한 줄에 체크해 주세요.");
+      return;
+    }
+    setBusy(true);
+    try {
+      let trackId = songId;
+      let trackTitle = selectedSong?.title ?? title.trim();
+
+      /* ① 새 음원 → 기존 /api/songs/upload 경로로 곡 등록(권리 서약·월 한도·WAV 검증 그대로) */
+      if (file) {
+        setBusyMsg("음원 준비 중…");
+        const wav = await ensureWavFile(file);
+        const finalTitle = (title.trim() || wav.name.replace(/\.[^.]+$/, "") || "내 곡").slice(0, 120);
+        setBusyMsg("음원 올리는 중…");
+        const init = await apiFetch<{
+          songId: string;
+          uploadUrl: string | null;
+          key: string;
+          demo: boolean;
+          message?: string;
+        }>("/api/songs/upload", {
+          method: "POST",
+          body: JSON.stringify({
+            title: finalTitle,
+            genre,
+            filename: wav.name,
+            fileSizeBytes: wav.size,
+            rights: {
+              paidAiPlan: false,
+              contributionScope: "prompt_only",
+              releasedElsewhere: false,
+              contentIdRegistered: false,
+              noInfringement: true,
+              noTrustContract: true,
+              penaltyAgreed: true,
+            },
+          }),
+        });
+        if (init.demo) {
+          throw new Error("체험 모드에서는 실제 악보 만들기를 쓸 수 없어요. 실제 계정으로 로그인해 주세요.");
+        }
+        if (init.uploadUrl) {
+          await putToSignedUrl(init.uploadUrl, wav, (p) => setBusyMsg(`음원 올리는 중… ${p}%`));
+        }
+        setBusyMsg("곡 등록 중…");
+        const done = await apiFetch<{ song: Song; demo: boolean }>("/api/songs/upload", {
+          method: "PUT",
+          body: JSON.stringify({ songId: init.songId, title: finalTitle, genre }),
+        });
+        trackId = init.songId;
+        trackTitle = finalTitle;
+        setSongs((prev) => [done.song, ...prev.filter((s) => s.id !== done.song.id)]);
+        setSongId(init.songId);
+        setFile(null);
+        setActiveTrack({ id: init.songId, title: finalTitle });
+      }
+
+      /* ② 악보 접수 — 서버가 횟수 차감·한도·동의를 원자적으로 검사한다 */
+      setBusyMsg("악보 접수 중…");
+      const res = await scoreFetch<{ ok?: boolean; code?: string; job_id?: string; charged?: boolean; quota?: ScoreQuota }>(
+        "/api/score",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            trackId,
+            title: trackTitle,
+            lyrics,
+            satb: part === "satb",
+            duet: part === "duet",
+            consent: true,
+            ...(timedLines.length ? { lyricsTimed: timedLines } : {}),
+          }),
+        },
+      );
+      if (!res.ok || !res.data?.ok) {
+        const code = res.data?.code ?? "server";
+        setErrCode(code);
+        setErr(scoreErrMsg(code, res.data?.quota ?? quota));
+        if (res.data?.quota) setQuota(res.data.quota);
+      } else {
+        if (res.data.quota) setQuota(res.data.quota);
+        setActiveTrack({ id: trackId, title: trackTitle || "내 곡" });
+        setRunning(true);
+        await loadTrack(trackId);
+      }
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setBusy(false);
+      setBusyMsg("");
+    }
+  }
+
+  const mainFiles = (j: Job) =>
+    Object.entries(j.files).filter(([k]) => ["melody_pdf", "duet_pdf", "satb_pdf", "verify_mp3"].includes(k));
+  const otherFiles = (j: Job) =>
+    Object.entries(j.files).filter(([k]) => !["melody_pdf", "duet_pdf", "satb_pdf", "verify_mp3"].includes(k));
+
+  return (
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3" data-score-studio>
+      {/* ───────── 헤더 + 한 줄 한도 게이지 ───────── */}
+      <header className="flex flex-col gap-2">
+        <div>
+          <h1 className="text-[1.35rem] font-black leading-tight tracking-tight sm:text-[1.6rem]">🎼 악보 만들기</h1>
+          <p className="mt-0.5 text-[0.8rem] leading-snug text-muted">음원을 올리고 1·2·4부 악보를 만드세요. 전 회원 무료.</p>
+        </div>
+        <QuotaBar
+          kind="score"
+          value={quota ? { left: quota.left, limit: quota.limit, used: quota.used, label: quota.label, resetsAt: quota.resets_at } : undefined}
+        />
+      </header>
+
+      {/* ───────── ① 음원 올리기 ───────── */}
+      <section className="card p-3 sm:p-4" data-score-step="1">
+        <div className="flex items-center gap-2">
+          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-primary text-[0.72rem] font-black text-white">1</span>
+          <h2 className="text-[0.95rem] font-black">음원 올리기</h2>
+          <span className="ml-auto text-[0.66rem] font-semibold text-muted">WAV · MP3</span>
+        </div>
+        <div className="mt-2">
+          <DropZone
+            file={file}
+            onPick={(f) => pickFile(f)}
+            onReject={(m) => {
+              setFileErr(m);
+            }}
+            title="음원을 눌러서 올리기 (또는 끌어다 놓기)"
+            sub="보컬곡 1곡 → 1·2·4부 악보 · L/R 검산 음원"
+            cta="📁 음원 고르기"
+            accept=".wav,.mp3,audio/wav,audio/mpeg"
+            compact
+          />
+        </div>
+        {fileErr ? (
+          <p role="alert" className="mt-1.5 text-[0.72rem] font-semibold text-danger">
+            {fileErr}
+          </p>
+        ) : null}
+
+        {file ? (
+          <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-[1fr_auto]">
+            <label className="flex flex-col gap-0.5 text-[0.68rem] font-bold text-muted">
+              곡 제목
+              <input
+                className="field text-[0.8rem]"
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  setTitleTouched(true);
+                }}
+                maxLength={120}
+                placeholder="파일 이름으로 자동 입력됨"
+                data-score-title
+              />
+            </label>
+            <label className="flex flex-col gap-0.5 text-[0.68rem] font-bold text-muted">
+              장르
+              <select className="field text-[0.8rem]" value={genre} onChange={(e) => setGenre(e.target.value)} data-score-genre>
+                {GENRES.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        ) : null}
+
+        {user && songs.length > 0 ? (
+          <div className="mt-2 flex items-center gap-2">
+            <span className="shrink-0 text-[0.7rem] font-bold text-muted">또는 내 방 곡</span>
+            <select
+              className="field min-w-0 flex-1 text-[0.78rem]"
+              value={songId}
+              onChange={(e) => pickSong(e.target.value)}
+              aria-label="내 방에 올린 곡 고르기"
+              data-score-song-select
+            >
+              <option value="">— 곡을 고르세요 —</option>
+              {songs.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.title}
+                  {DURATION_TEXT(s.durationSec)}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+
+        {!user ? (
+          <p className="mt-1.5 text-[0.7rem] text-muted">예시: 보컬곡 1곡 → 1·2·4부 PDF · 검산 음원 · MIDI</p>
+        ) : songsDemo ? (
+          <p className="mt-1.5 text-[0.68rem] text-muted">체험 모드 곡은 실제 악보로 만들 수 없습니다.</p>
+        ) : null}
+      </section>
+
+      {/* ───────── ② 부수 고르기 ───────── */}
+      <section className="card p-3 sm:p-4" data-score-step="2">
+        <div className="flex items-center gap-2">
+          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-primary text-[0.72rem] font-black text-white">2</span>
+          <h2 className="text-[0.95rem] font-black">부수 고르기</h2>
+        </div>
+        <div className="mt-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label="악보 부수">
+          {PARTS.map((p) => {
+            const on = part === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                className={`flex min-h-[78px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl border-2 px-1.5 py-2 text-center transition ${
+                  on ? "border-primary bg-primary-soft shadow-[0_0_0_3px_color-mix(in_srgb,var(--primary)_16%,transparent)]" : "border-line bg-surface2 hover:border-primary/50"
+                }`}
+                onClick={() => setPart(p.id)}
+                disabled={busy}
+                data-score-part-choice={p.id}
+              >
+                <b className={`text-[1.02rem] font-black leading-none ${on ? "text-primary" : ""}`}>{p.big}</b>
+                <span className="text-[0.76rem] font-extrabold leading-tight">{p.name}</span>
+                <small className="text-[0.6rem] leading-tight text-muted">{p.desc}</small>
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-1.5 text-[0.66rem] text-muted">2부·4부 악보에는 1부 멜로디도 함께 들어 있어요.</p>
+      </section>
+
+      {/* ───────── ③ 가사 + 악보 만들기 ───────── */}
+      <section className="card p-3 sm:p-4" data-score-step="3">
+        <div className="flex items-center gap-2">
+          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-primary text-[0.72rem] font-black text-white">3</span>
+          <h2 className="text-[0.95rem] font-black">가사 넣기</h2>
+          <span className="ml-auto text-[0.66rem] font-semibold text-muted">2줄 · 20자 이상</span>
+        </div>
+        <div className="mt-2">
+          <FullLyricsImportBox
+            trackId={currentTrackId || "new"}
+            allowAi={Boolean(currentTrackId)}
+            lyrics={lyrics}
+            state={lyricsImportState}
+            maxLength={8000}
+            textareaDataAttr="data-score-lyrics"
+            fileDataAttr="data-score-lyrics-file"
+            fileMsgDataAttr="data-score-lyrics-file-info"
+            fileErrDataAttr="data-score-lyrics-file-err"
+            fileMsg={lyricsFileMsg}
+            fileErr={lyricsFileErr}
+            placeholder="여기에 가사를 붙여넣으세요 (수노 앱 · 메모장 등 어디서 복사했든 OK · 또는 .txt · .lrc · .srt 파일)"
+            onLyricsChange={(v, replaced) => {
+              setLyrics(v);
+              if (replaced || lyricsImportState === "no_vocal") setLyricsImportState("idle");
+              if (replaced) {
+                setLyricsFileMsg("");
+                setLyricsFileErr("");
+              }
+              const dropTimed = timedLines.length > 0 && timedLines.map((l) => l.text).join("").replace(/\s+/g, "") !== v.replace(/\s+/g, "");
+              if (dropTimed) {
+                setTimedLines([]);
+                setLyricsFileMsg("");
+              }
+            }}
+            onLyricsFile={(f) => void onLyricsFileChange(f)}
+            onNoVocal={() => setLyricsImportState("no_vocal")}
+            onNoVocalCancel={() => setLyricsImportState("idle")}
+            onImported={(text, lines) => {
+              setLyrics(text.slice(0, 8000));
+              setLyricsFileMsg("");
+              setLyricsFileErr("");
+              setLyricsImportState("done");
+              const timed: TimedLyricLine[] = lines
+                .filter((l) => typeof l.start === "number" && Number.isFinite(l.start))
+                .map((l) => ({ start: l.start as number, end: typeof l.end === "number" ? l.end : (l.start as number) + 0.5, text: l.text }));
+              setTimedLines(timed);
+            }}
+          >
+            {timedLines.length ? (
+              <button
+                type="button"
+                className="btn-sub justify-self-start px-2 py-0.5 text-[0.66rem]"
+                onClick={() => {
+                  setTimedLines([]);
+                  setLyricsFileMsg("");
+                }}
+              >
+                타임코드 빼기
+              </button>
+            ) : null}
+          </FullLyricsImportBox>
+        </div>
+
+        <label className="mt-2 flex items-start gap-2 text-[0.74rem] leading-snug">
+          <input type="checkbox" className="mt-0.5" checked={consent} onChange={(e) => setConsent(e.target.checked)} data-score-consent />
+          <span>내가 권리를 가진 곡이며, 4개 신탁단체 미신탁 · 타인 저작물 도용 없음에 동의합니다 (허위 시 책임 · 초안이라 조금 틀릴 수 있음)</span>
+        </label>
+
+        {user ? (
+          <>
+            <button
+              type="button"
+              className="btn btn-lg btn-block mt-2"
+              onClick={onMakeClick}
+              disabled={busy || running || !lyricsGateDone}
+              data-score-make
+              data-lyrics-gate={lyricsGateDone ? "open" : "locked"}
+            >
+              {running ? "악보 만드는 중… (2~6분)" : busy ? busyMsg || "처리 중…" : `🎼 ${PARTS.find((p) => p.id === part)?.big} 악보 만들기`}
+            </button>
+            {!lyricsGateDone ? (
+              <p className="mt-1.5 text-center text-[0.7rem] text-muted" data-score-lyrics-gate-reason>
+                ③ 가사를 넣으면 [악보 만들기] 버튼이 열려요.
+              </p>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <button type="button" className="btn btn-lg btn-block mt-2" onClick={onMakeClick} data-score-make data-login-cta>
+              🔑 로그인하고 악보 만들기
+            </button>
+            <p className="mt-1.5 text-center text-[0.72rem] text-muted">로그인하면 무료로 악보를 만들어 볼 수 있어요</p>
+          </>
+        )}
+
+        {busy && busyMsg ? (
+          <p role="status" className="mt-1.5 text-center text-[0.72rem] font-bold text-primary">
+            {busyMsg}
+          </p>
+        ) : null}
+        {err ? (
+          <p role="alert" className="mt-2 rounded-[10px] border border-danger bg-danger/10 px-2.5 py-1.5 text-[0.74rem] font-semibold text-danger" data-score-error>
+            {err}{" "}
+            {(errCode === "no_quota" || /한도|quota/i.test(err)) ? (
+              <Link href="/pricing" className="underline">
+                요금제 보기 →
+              </Link>
+            ) : null}
+          </p>
+        ) : null}
+      </section>
+
+      {/* ───────── 만든 악보 (작업이 있을 때만) ───────── */}
+      {user && activeTrack && jobs.length > 0 ? (
+        <section className="card p-3 sm:p-4" data-score-jobs data-score-jobs-track={activeTrack.id}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[0.95rem] font-black">🎼 {activeTrack.title || "내 곡"} 악보</h2>
+            <span className="text-[0.68rem] font-semibold text-muted">{running ? "만드는 중… 보통 2~6분" : `${jobs.length}개`}</span>
+          </div>
+          <div className="mt-2 grid gap-2">
+            {jobs.map((j) => (
+              <article key={j.id} className="rounded-2xl border border-line bg-surface2 p-3 text-[0.78rem]" data-score-job={j.id}>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <strong className="text-[0.84rem]">{j.title}</strong>
+                  <span className="text-[0.66rem] text-muted">
+                    {new Date(j.created_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Seoul" })}
+                  </span>
+                  {j.status === "queued" ? <span className="font-bold text-primary">만드는 중…</span> : null}
+                  {j.status === "failed" ? <span className="font-bold text-danger">{scoreErrMsg(j.error_code, quota)}</span> : null}
+                  {j.status === "done" ? (
+                    <span className="font-bold text-good">
+                      완성{j.charged ? "" : " (횟수 차감 없음)"}
+                      {j.edited ? ` · 수정본 ${j.edited.revised}회차` : ""}
+                    </span>
+                  ) : null}
+                </div>
+                {j.status === "done" ? (
+                  <>
+                    <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                      {mainFiles(j).map(([k, u]) => (
+                        <a key={k} href={u} className="btn-sub justify-center px-2.5 py-1.5 text-[0.74rem]" target="_blank" rel="noreferrer" data-score-file={k}>
+                          ⬇ {SCORE_FILE_LABEL[k] ?? k}
+                        </a>
+                      ))}
+                    </div>
+                    {otherFiles(j).length > 0 ? (
+                      <details className="mt-1.5 rounded-xl border border-line bg-surface px-2.5 py-1.5">
+                        <summary className="cursor-pointer text-[0.68rem] font-bold text-muted">📎 MusicXML · MIDI · 파트 연습 MP3 등 모두 보기</summary>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {otherFiles(j).map(([k, u]) => (
+                            <a key={k} href={u} className="btn-sub px-2 py-1 text-[0.68rem]" target="_blank" rel="noreferrer" data-score-file={k}>
+                              ⬇ {SCORE_FILE_LABEL[k] ?? k}
+                            </a>
+                          ))}
+                        </div>
+                      </details>
+                    ) : null}
+                    {j.warnings.length > 0 ? <p className="mt-1 text-[0.68rem] text-gold">확인할 점: {j.warnings.join(" ")}</p> : null}
+                    {j.has_score ? (
+                      <button
+                        type="button"
+                        className="btn-sub mt-1.5 px-2.5 py-1.5 text-[0.74rem]"
+                        onClick={() => void openEditor(j.id)}
+                        disabled={loadingJob === j.id}
+                        data-score-edit={j.id}
+                      >
+                        {loadingJob === j.id ? "불러오는 중…" : editor?.jobId === j.id ? "✏️ 편집기 열림" : "✏️ 악보 고치기"}
+                      </button>
+                    ) : null}
+                  </>
+                ) : null}
+                {editor?.jobId === j.id ? (
+                  <ScoreEditor jobId={j.id} initial={editor.detail} onClose={() => setEditor(null)} onChanged={onEditorChanged} onDirty={onDirty} />
+                ) : null}
+              </article>
+            ))}
+          </div>
+          {running ? (
+            <p className="mt-2 text-[0.7rem] text-muted">이 화면을 켜 두면 결과가 저절로 나타나요. 수정·저장은 횟수 차감 없음.</p>
+          ) : null}
+        </section>
+      ) : null}
+
+      {/* 접이식 안내 — 설명·한도·미지원 곡·출처 */}
+      <ScoreNotice />
+    </div>
+  );
+}

@@ -29,7 +29,7 @@ const SERVICE_CATEGORIES: {
   { id: "mix", emoji: "🎚️", title: "무료 믹싱·마스터링", short: "믹싱·마스터링", href: "/studio" },
   { id: "lyrics", emoji: "✍️", title: "무료 가사·프롬프트", short: "가사·프롬프트", href: "/studio?sph=1" },
   { id: "mv", emoji: "🎬", title: "숏폼에서 롱폼까지", short: "숏폼에서 롱폼까지", href: "/video" },
-  { id: "score", emoji: "🎼", title: "무료 악보 만들기", short: "악보 만들기", href: "/room?score=1" },
+  { id: "score", emoji: "🎼", title: "무료 악보 만들기", short: "악보 만들기", href: "/score" },
   { id: "chart", emoji: "📊", title: "공정차트", short: "공정차트", href: "/chart" },
   { id: "blind", emoji: "🎧", title: "블라인드 심사", short: "블라인드", href: "/blind" },
   { id: "bgm", emoji: "🏪", title: "매장 BGM", short: "매장 BGM", href: "/bgm" },
@@ -208,16 +208,17 @@ export function HomeView() {
         <span className="hero-glow g1" aria-hidden="true" />
         <span className="hero-glow g2" aria-hidden="true" />
         <div className="relative z-10">
-          <div className="flex flex-wrap gap-1.5">
-            <span className="hero-chip">✨ 한국AI음악협회 공식</span>
-            <span className="hero-chip">🔒 AI 학습 미사용</span>
-            {betaActive ? <span className="hero-chip gold">🎁 무료 오픈 베타 · 월 {FREE_BETA.monthlyUploads}곡 무료</span> : null}
-          </div>
+          <p className="text-[0.68rem] font-bold tracking-wide text-[#c7d2fe]">한국AI음악협회 공식 · 🔒 AI 학습에 회원 음원을 사용하지 않습니다</p>
+          {betaActive ? (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <span className="hero-chip gold">🎁 무료 오픈 베타 · 월 {FREE_BETA.monthlyUploads}곡 무료</span>
+            </div>
+          ) : null}
           <h1 className="hero-title">
             당신의 AI 음악을, <span className="hero-accent">무대에 올릴 사운드로.</span>
           </h1>
           <p className="hero-sub">
-            Suno 곡을 올리면 자동 믹싱·마스터링부터 블라인드·전문가 심사, 공정차트와 매장 BGM 수익까지 6단계로 이어집니다.
+            Suno 곡을 올리면 믹싱·심사부터 차트·매장 BGM까지 6단계로 이어집니다.
           </p>
           <div className="hero-actions">
             {user ? (

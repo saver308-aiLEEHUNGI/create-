@@ -52,6 +52,7 @@ export function FullLyricsImportBox({
   lyrics,
   state,
   exempt = false,
+  allowAi = true,
   onLyricsChange,
   onLyricsFile,
   fileMsg = "",
@@ -74,6 +75,8 @@ export function FullLyricsImportBox({
   state: LyricsImportState;
   /** 이 경로는 가사 없이도 진행된다(완성본 MP4 등록) */
   exempt?: boolean;
+  /** AI 받아쓰기 보조 버튼을 보여 줄지 (아직 곡 번호가 없는 새 업로드 전에는 숨긴다) */
+  allowAi?: boolean;
   /** 가사 칸 글을 바꾼다 (붙여넣기·클립보드·직접 입력 — AI 받아쓰기 아님) */
   /** 가사 칸 글을 바꾼다 (붙여넣기·클립보드·직접 입력 — AI 받아쓰기 아님). replaced=붙여넣기·전체 삭제처럼 글을 통째로 바꾼 경우 */
   onLyricsChange: (text: string, replaced?: boolean) => void;
@@ -215,21 +218,21 @@ export function FullLyricsImportBox({
   const statusText = busy
     ? status || "AI가 곡 전체를 듣고 가사를 받아쓰는 중… (보통 1~3분)"
     : gate.reason === "imported"
-      ? `${FULL_LYRICS_CONFIRMED_PREFIX} (${gate.lineCount}줄 · AI 받아쓰기) — AI가 받아쓴 글자이니 틀린 곳이 없는지 꼭 확인해 주세요. 이제 다음 단계로 넘어갈 수 있습니다.`
+      ? `${FULL_LYRICS_CONFIRMED_PREFIX} (${gate.lineCount}줄 · AI 받아쓰기) — 받아쓴 글자가 틀리지 않았는지 확인해 주세요.`
       : gate.reason === "no_vocal"
         ? "✅ 보컬이 없는 곡(연주곡)으로 확인됨 — 가사 없이 다음 단계로 넘어갈 수 있습니다."
         : gate.reason === "manual"
-          ? `${FULL_LYRICS_CONFIRMED_PREFIX} (${gate.lineCount}줄) — AI 받아쓰기 없이 바로 확인됐습니다. 이제 다음 단계에서 이 원본 가사로 싱크를 맞추거나 악보를 만듭니다.`
+          ? `${FULL_LYRICS_CONFIRMED_PREFIX} (${gate.lineCount}줄) — AI 받아쓰기 없이 바로 확인됐습니다. 이 원본 가사로 싱크를 맞추거나 악보를 만듭니다.`
           : exempt
             ? "✔ 완성본 MP4 등록은 가사를 가져오지 않아도 진행됩니다."
             : gate.lineCount > 0
-              ? `가사가 아직 확인되지 않았습니다 — 2줄 이상 · 공백 제외 20자 이상 넣어 주세요 (지금 ${gate.lineCount}줄 · ${gate.chars}자).`
-              : "아직 가사를 넣지 않았습니다 — 위 가사 칸에 붙여넣거나 📄 가사 파일로 올려 주세요.";
+              ? `2줄 이상 · 공백 제외 20자 이상 넣어 주세요 (지금 ${gate.lineCount}줄 · ${gate.chars}자).`
+              : "가사를 붙여넣거나 파일(.txt · .lrc · .srt)로 올려 주세요.";
 
   return (
     <div
-      className="grid min-w-0 gap-1.5 rounded-[10px] border px-2.5 py-2"
-      style={{ borderColor: done ? "var(--good, #16a34a)" : "var(--gold)", background: "color-mix(in srgb, var(--gold) 8%, transparent)" }}
+      className="grid min-w-0 gap-1.5 rounded-[12px] border px-2.5 py-2"
+      style={{ borderColor: done ? "var(--green)" : "var(--border-strong)", background: done ? "color-mix(in srgb, var(--green) 7%, transparent)" : "var(--surface-2)" }}
       data-full-lyrics-box
       data-full-lyrics-state={uiState}
       data-full-lyrics-track={trackId}
@@ -238,20 +241,9 @@ export function FullLyricsImportBox({
         <span className="rounded-full px-2 py-0.5 text-[0.62rem] font-black text-white" style={{ background: "var(--gold)" }} data-full-lyrics-badge>
           필수
         </span>
-        <b className="text-[0.78rem] font-extrabold">🎤 전체 가사 가져오기</b>
-        <span className="text-[0.66rem] font-bold text-muted">① 가사 붙여넣기 또는 파일로 올리기</span>
+        <b className="text-[0.82rem] font-extrabold">🎤 가사</b>
+        <span className="ml-auto text-[0.66rem] font-semibold text-muted">붙여넣거나 파일로 올리기</span>
       </div>
-      <p className="text-[0.72rem] font-extrabold [word-break:keep-all]" style={{ color: "var(--gold)" }} data-full-lyrics-required-note>
-        {FULL_LYRICS_REQUIRED_NOTE}
-      </p>
-      <p className="text-[0.68rem] leading-snug text-muted [word-break:keep-all]" data-full-lyrics-fix-note>
-        {FULL_LYRICS_FIX_NOTE}
-      </p>
-      <ol className="grid gap-0.5 pl-4 text-[0.68rem] leading-snug text-muted [word-break:keep-all]" style={{ listStyle: "decimal" }} data-full-lyrics-steps>
-        {FULL_LYRICS_STEPS.map((s) => (
-          <li key={s}>{s}</li>
-        ))}
-      </ol>
 
       {/* ① 기본 — 본인 방법으로 가사 올리기: 복사한 가사 붙여넣기 · 가사 파일 · 아래 가사 칸 */}
       <div className="flex flex-wrap items-center gap-1.5" data-full-lyrics-main-actions>
@@ -296,7 +288,7 @@ export function FullLyricsImportBox({
           setInfo("");
           onLyricsChange(e.target.value, e.target.value.trim() === "");
         }}
-        rows={5}
+        rows={4}
         maxLength={maxLength}
         placeholder={placeholder}
         aria-label="전체 가사"
@@ -328,54 +320,76 @@ export function FullLyricsImportBox({
         </p>
       ) : null}
 
-      {/* ↪ 선택 보조 — 수노 웹은 웹 로그인 사용자용. 전화번호 등 다른 방법으로 가입한 분은 수노 앱(보관함)에서 복사해 붙여넣는다. */}
-      <div className="mt-0.5 grid gap-0.5 border-t border-line pt-1.5" data-full-lyrics-suno-optional>
-        <a
-          href={SUNO_WEB_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="btn-sub justify-self-start px-2.5 py-1 text-[0.68rem]"
-          data-full-lyrics-suno-link
-        >
-          {SUNO_WEB_LABEL}
-        </a>
-        <p className="text-[0.66rem] leading-snug text-muted [word-break:keep-all]" data-full-lyrics-suno-note>
-          {SUNO_WEB_NOTE}
-        </p>
-      </div>
+      {/* 접이식 안내 — 긴 설명·수노 웹(선택)·연주곡·AI 받아쓰기 보조는 첫 화면에서 숨기고 필요할 때만 펼친다 */}
+      <details className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5" data-full-lyrics-help>
+        <summary className="cursor-pointer text-[0.72rem] font-bold text-muted">
+          ℹ️ 가사 준비 방법 · 수노 웹 열기 · 연주곡 · AI 받아쓰기
+        </summary>
+        <div className="mt-1.5 grid gap-1">
+          <p className="text-[0.7rem] font-bold [word-break:keep-all]" style={{ color: "var(--gold)" }} data-full-lyrics-required-note>
+            {FULL_LYRICS_REQUIRED_NOTE}
+          </p>
+          <p className="text-[0.66rem] leading-snug text-muted [word-break:keep-all]" data-full-lyrics-fix-note>
+            {FULL_LYRICS_FIX_NOTE}
+          </p>
+          <ol className="grid gap-0.5 pl-4 text-[0.66rem] leading-snug text-muted [word-break:keep-all]" style={{ listStyle: "decimal" }} data-full-lyrics-steps>
+            {FULL_LYRICS_STEPS.map((s) => (
+              <li key={s}>{s}</li>
+            ))}
+          </ol>
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          className="rounded-md border border-line bg-transparent px-2 py-0.5 text-[0.66rem] font-semibold text-muted"
-          onClick={chooseNoVocal}
-          disabled={busy}
-          data-full-lyrics-no-vocal
-        >
-          {state === "no_vocal" ? "✓ " : ""}
-          {FULL_LYRICS_NO_VOCAL_LABEL}
-        </button>
-        {state === "no_vocal" && onNoVocalCancel ? (
-          <button type="button" className="btn-sub px-2 py-0.5 text-[0.66rem]" onClick={chooseNoVocal} data-full-lyrics-no-vocal-cancel>
-            가사로 진행하기
-          </button>
-        ) : null}
-        <span className="text-[0.64rem] text-muted">노래에 보컬이 없는 연주곡일 때만</span>
-      </div>
+          {/* ↪ 선택 보조 — 수노 웹은 웹 로그인 사용자용. 전화번호 등 다른 방법으로 가입한 분은 수노 앱(보관함)에서 복사해 붙여넣는다. */}
+          <div className="grid gap-0.5 border-t border-line pt-1.5" data-full-lyrics-suno-optional>
+            <a
+              href={SUNO_WEB_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-sub justify-self-start px-2.5 py-1 text-[0.68rem]"
+              data-full-lyrics-suno-link
+            >
+              {SUNO_WEB_LABEL}
+            </a>
+            <p className="text-[0.64rem] leading-snug text-muted [word-break:keep-all]" data-full-lyrics-suno-note>
+              {SUNO_WEB_NOTE}
+            </p>
+          </div>
 
-      {/* ⚠️ 보조 — 원본 가사가 아예 없을 때만. 기본 클릭·자동 실행 경로가 없다. */}
-      <div className="mt-0.5 grid gap-1 border-t border-dashed border-line pt-1.5" data-full-lyrics-ai-fallback>
-        <p className="text-[0.66rem] leading-snug text-muted [word-break:keep-all]">{FULL_LYRICS_AI_HINT}</p>
-        <button
-          type="button"
-          className="justify-self-start rounded-md border border-dashed border-line bg-transparent px-2 py-1 text-[0.66rem] font-semibold text-muted [word-break:keep-all]"
-          onClick={() => void runAiFallback()}
-          disabled={busy}
-          data-full-lyrics-ai-import
-        >
-          {busy ? "🤖 AI가 받아쓰는 중… (보통 1~3분)" : FULL_LYRICS_AI_BUTTON}
-        </button>
-      </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              className="rounded-md border border-line bg-transparent px-2 py-0.5 text-[0.66rem] font-semibold text-muted"
+              onClick={chooseNoVocal}
+              disabled={busy}
+              data-full-lyrics-no-vocal
+            >
+              {state === "no_vocal" ? "✓ " : ""}
+              {FULL_LYRICS_NO_VOCAL_LABEL}
+            </button>
+            {state === "no_vocal" && onNoVocalCancel ? (
+              <button type="button" className="btn-sub px-2 py-0.5 text-[0.66rem]" onClick={chooseNoVocal} data-full-lyrics-no-vocal-cancel>
+                가사로 진행하기
+              </button>
+            ) : null}
+            <span className="text-[0.64rem] text-muted">노래에 보컬이 없는 연주곡일 때만</span>
+          </div>
+
+          {/* ⚠️ 보조 — 원본 가사가 아예 없을 때만. 기본 클릭·자동 실행 경로가 없다. */}
+          {allowAi ? (
+            <div className="mt-0.5 grid gap-1 border-t border-dashed border-line pt-1.5" data-full-lyrics-ai-fallback>
+              <p className="text-[0.64rem] leading-snug text-muted [word-break:keep-all]">{FULL_LYRICS_AI_HINT}</p>
+              <button
+                type="button"
+                className="justify-self-start rounded-md border border-dashed border-line bg-transparent px-2 py-1 text-[0.66rem] font-semibold text-muted [word-break:keep-all]"
+                onClick={() => void runAiFallback()}
+                disabled={busy}
+                data-full-lyrics-ai-import
+              >
+                {busy ? "🤖 AI가 받아쓰는 중… (보통 1~3분)" : FULL_LYRICS_AI_BUTTON}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </details>
 
       {children}
     </div>

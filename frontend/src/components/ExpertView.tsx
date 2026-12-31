@@ -191,15 +191,98 @@ export function ExpertView() {
 
   if (!user) {
     return (
-      <Card>
-        <SectionTitle title="🎓 전문가 콘솔" />
-        <p className="mt-2 text-[0.82rem] leading-relaxed text-muted">
-          전문가 심사위원 계정으로 로그인하면 3차 정밀 심사 배정 곡과 채점 화면이 열립니다.
-        </p>
-        <button type="button" className="btn mt-2" onClick={openLogin}>
-          로그인
-        </button>
-      </Card>
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-3" data-expert-public>
+        <Card>
+          <SectionTitle title="🎓 전문가 콘솔 · 3차 정밀 심사" right="전문가 3인 교차" />
+          <p className="mt-1.5 text-[0.8rem] leading-relaxed text-muted">
+            AI·블라인드를 통과한 상위 곡을 전문가 3인이 교차 심사해요. 전문가 심사위원 계정으로 로그인하면 배정 곡이 열립니다.
+          </p>
+          <button
+            type="button"
+            className="btn mt-2 w-full sm:w-auto"
+            onClick={() => openLogin("전문가 심사위원 계정으로 로그인하면 배정 곡과 채점 화면이 열립니다")}
+            data-expert-login
+          >
+            🔑 전문가 로그인
+          </button>
+        </Card>
+
+        {/* 예시 미리보기 — 실제 심사 화면 구조를 그대로 보여 주고, 제출은 로그인 안내 */}
+        <Card data-expert-example>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <b className="truncate text-[0.88rem]">빛나는 순간</b>
+                <Tag tone="off">예시</Tag>
+                <Tag tone="sel">3차</Tag>
+              </div>
+              <div className="mt-0.5 flex flex-wrap gap-x-3 font-mono text-[0.68rem] text-muted">
+                <span>발라드</span>
+                <span>AI 92</span>
+                <span>블라인드 88</span>
+                <span>상위 5%</span>
+                <span>3분 20초</span>
+              </div>
+            </div>
+          </div>
+        </Card>
+
+        <Card data-expert-example-review>
+          <SectionTitle title="✍️ 심사 · 빛나는 순간 (예시)" right="항목별 1~10점" />
+          <div className="mt-2 rounded-[10px] border border-line bg-surface2 p-2 text-[0.72rem] text-muted">
+            🎧 로그인하면 배정 곡의 원본을 들으며 실제 청취 시간(곡 길이 {EXPERT_LISTEN_RULE_TEXT})이 인증됩니다.
+          </div>
+          <div className="mt-2 flex flex-col gap-2.5">
+            {CRITERIA.map((c) => (
+              <SliderRow
+                key={c.key}
+                label={c.label}
+                hint={c.hint}
+                value={scores[c.key]}
+                min={1}
+                max={10}
+                step={1}
+                defaultValue={7}
+                onChange={(v) => setScores((prev) => ({ ...prev, [c.key]: v }))}
+                format={(v) => `${v} / 10`}
+              />
+            ))}
+            <label className="flex flex-col gap-1 text-[0.78rem] font-semibold">
+              등급 추천
+              <select className="field" value={recommendation} onChange={(e) => setRecommendation(e.target.value as typeof recommendation)}>
+                <option value="PREMIUM">PREMIUM (전문가·시장 적합)</option>
+                <option value="SELECTED">SELECTED (차트 반영)</option>
+                <option value="REWORK">REWORK (보완 권장)</option>
+              </select>
+            </label>
+            <textarea
+              className="field min-h-[70px]"
+              placeholder="정밀 심사 의견 (창작자에게 전달됩니다)"
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              maxLength={2000}
+            />
+            <button
+              type="button"
+              className="btn w-full"
+              onClick={() => openLogin("로그인하고 청취 인증 후 심사를 제출해 보세요")}
+              data-expert-example-submit
+            >
+              심사 제출 (로그인 후)
+            </button>
+          </div>
+        </Card>
+
+        <details className="rounded-[14px] border border-line bg-surface px-3 py-2.5 text-[0.74rem] leading-relaxed text-muted">
+          <summary className="cursor-pointer text-[0.8rem] font-black text-ink">ℹ️ 심사 기준 · 청취 규칙 · 기한</summary>
+          <ul className="mt-1.5 list-disc space-y-1 pl-4">
+            <li>항목별 1~10점 → 믹스 30% · 음악성 30% · 독창성 20% · 시장성 20% 가중 합산</li>
+            <li>🎧 최소 청취 기준 — {EXPERT_LISTEN_RULE_TEXT}. 실제 재생된 시간만 인증되며 서버가 제출 시 검증합니다.</li>
+            <li>곡마다 {EXPERT_QUORUM}인 교차 배정 · 배정 후 {EXPERT_DUE_HOURS}시간(3일) 안에 완료하지 않으면 다른 전문가에게 다시 배정됩니다.</li>
+            <li>월 상한 300곡 · 3인이 모이면 등급(PREMIUM·SELECTED·REWORK)이 확정됩니다.</li>
+          </ul>
+        </details>
+      </div>
     );
   }
 

@@ -4144,3 +4144,30 @@ a.sph-copy {
     padding: 16px 16px 14px;
   }
 }
+
+/* ---------- 컴팩트 드롭존 (/score · 스튜디오 첫 화면) ---------- */
+.dropzone.dropzone-sm {
+  gap: 6px;
+  padding: 16px 14px;
+  border-radius: 16px;
+}
+.dropzone.dropzone-sm.has-file {
+  padding: 14px;
+}
+.dropzone.dropzone-sm .dropzone-ico {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  font-size: 1.25rem;
+}
+.dropzone.dropzone-sm .dropzone-title {
+  font-size: 0.9rem;
+}
+.dropzone.dropzone-sm .dropzone-sub {
+  font-size: 0.7rem;
+  line-height: 1.35;
+}
+.dropzone.dropzone-sm .dropzone-cta {
+  padding: 8px 14px;
+  font-size: 0.78rem;
+}

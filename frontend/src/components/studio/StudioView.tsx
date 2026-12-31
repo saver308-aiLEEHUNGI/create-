@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
-import { Alert, Card, Meter, SectionTitle, SliderRow, Tag } from "@/components/ui";
+import { QuotaBar, type QuotaValue } from "@/components/QuotaBar";
+import { Alert, Card, Meter, SliderRow, Tag } from "@/components/ui";
 import { FilePick, MasterPanel, QuickPanel, type QuickMutes } from "./ProPanels";
 import { DropZone, ProcessingSteps, StepBar, StepHead, type StudioStep } from "./StudioParts";
 import { SampleDemos } from "./SampleDemos";
@@ -113,6 +114,8 @@ export function StudioView() {
   const [fileError, setFileError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  const [quota, setQuota] = useState<QuotaValue | null>(null);
+  const [quotaRefresh, setQuotaRefresh] = useState(0);
 
   const step1Ref = useRef<HTMLDivElement>(null);
   const step2Ref = useRef<HTMLDivElement>(null);
@@ -135,6 +138,23 @@ export function StudioView() {
     void loadSurvey();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  /* 이번 달 스튜디오 처리 한도 — 서버(/api/studio/quota)가 planOf(user.plan) 기준으로 알려 준다 */
+  useEffect(() => {
+    if (!user) {
+      setQuota(null);
+      return;
+    }
+    let alive = true;
+    apiFetch<{ left: number | null; limit: number | null; used: number; label: string; unlimited: boolean; resets_at?: string | null }>("/api/studio/quota")
+      .then((q) => {
+        if (alive) setQuota({ left: q.left, limit: q.limit, used: q.used, label: q.label, unlimited: q.unlimited, resetsAt: q.resets_at ?? null });
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [user, quotaRefresh]);
 
   /* ?sph=1 또는 #suno-prompt-helper 로 들어오면 Suno용 프롬프트 도우미를 바로 열어 준다 */
   function openPromptHelper() {
@@ -347,11 +367,15 @@ export function StudioView() {
     setFileError(null);
     setNotice(null);
     if (!user) {
-      openLogin();
+      openLogin("로그인하면 무료로 1곡 믹싱·마스터링을 해 볼 수 있어요");
       return;
     }
     if (!entitlement.allowed) {
       setError(entitlement.reason ?? "이용 권한이 없습니다.");
+      return;
+    }
+    if (quota && !quota.unlimited && (quota.left ?? 0) <= 0) {
+      setError("이번 달 믹싱 한도를 모두 사용했어요. 요금제를 확인해 주세요.");
       return;
     }
 
@@ -408,6 +432,7 @@ export function StudioView() {
       });
       if (res.message) setNotice(res.message);
       void loadSurvey();
+      setQuotaRefresh((v) => v + 1);
     } catch (err) {
       if (err instanceof ApiClientError && err.code === "survey_required") {
         setSurvey((prev) => (prev ? { ...prev, required: true } : prev));
@@ -422,6 +447,7 @@ export function StudioView() {
   }
 
   const disabled = busy || (!!user && !entitlement.allowed);
+  const quotaBlocked = Boolean(user && quota && !quota.unlimited && (quota.left ?? 0) <= 0);
   const hasSource = mode === "simple" ? !!simpleFile : mode === "quick_pro" ? !!(vocalFile && instFile) : !!masterFile;
   const currentStep: StudioStep = job ? 3 : hasSource ? 2 : 1;
   const betaActive = isFreeBetaActive();
@@ -472,23 +498,16 @@ export function StudioView() {
 
   return (
     <div className="flex flex-col gap-3">
-      {/* ============ 헤더 ============ */}
+      {/* ============ 헤더 — 제목 · 한도 게이지 · 모드 선택 (설명은 접이식) ============ */}
       <Card>
-        <SectionTitle
-          title="🎛️ AI 믹싱·마스터링 스튜디오"
-          right={demo ? "체험 모드" : plan ? plan.label : "로그인 필요"}
-        />
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          {betaActive ? <span className="tag tag-sel">🎁 무료 오픈 베타 {FREE_BETA.periodLabel}</span> : null}
-          {betaActive ? <span className="tag tag-bgm">월 {FREE_BETA.monthlyUploads}곡 무료</span> : null}
-          <span className="tag">WAV 권장 · MP3 자동 변환</span>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h1 className="text-[1.12rem] font-black leading-tight tracking-tight sm:text-[1.25rem]">🎛️ AI 믹싱·마스터링 스튜디오</h1>
+            <p className="mt-0.5 text-[0.78rem] leading-snug text-muted">곡을 올리면 AI가 음색과 음량을 다듬어 드려요.</p>
+          </div>
         </div>
-        <p className="mt-2 text-[0.82rem] leading-relaxed text-muted">
-          Suno 등으로 만든 곡(WAV·MP3·FLAC·M4A·OGG)을 올리면 AI가 음색과 음량을 다듬어 스트리밍에 맞는 사운드로 만들어 드립니다.
-          최고 음질을 위해 원본 WAV를 권장하며, MP3 등도 추가 음질 손실 없이 WAV로 변환해 처리합니다. 음향을 몰라도
-          <b className="text-ink"> 3단계</b>면 충분해요.
-        </p>
-        <div className="mt-3 flex gap-1.5">
+        <QuotaBar className="mt-2" kind="studio" value={quota ?? undefined} refreshKey={quotaRefresh} />
+        <div className="mt-2 flex gap-1.5">
           <button
             type="button"
             className={`seg-tab ${tab === "simple" ? "active" : ""}`}
@@ -514,21 +533,34 @@ export function StudioView() {
             <span className="mt-0.5 block text-[0.66rem] font-medium">스템 · 세부 조절</span>
           </button>
         </div>
-        <p className="mt-2 text-[0.74rem] leading-relaxed text-muted">{modeNote}</p>
-        <button
-          type="button"
-          className={`sph-toggle mt-3 ${promptOpen ? "on" : ""}`}
-          aria-expanded={promptOpen}
-          aria-controls="suno-prompt-helper"
-          data-sph="toggle"
-          onClick={() => setPromptOpen((v) => !v)}
-        >
-          <span className="min-w-0">
-            <b>🎹 Suno용 프롬프트 도우미</b>
-            <small>Suno v6 황금 순서 프롬프트(13종) + 분위기 16종·주제 20종 시적 완편 가사 · 노래 제목 · Claude·ChatGPT 가사 &amp; 맞춤 스타일 프롬프트</small>
-          </span>
-          <span className="sph-toggle-cta">{promptOpen ? "접기 ▲" : "열기 ▼"}</span>
-        </button>
+        <p className="mt-1.5 text-[0.72rem] leading-relaxed text-muted">{modeNote}</p>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+          <button
+            type="button"
+            className={`btn-sub px-3 py-1.5 text-[0.76rem] ${promptOpen ? "border-primary text-primary" : ""}`}
+            aria-expanded={promptOpen}
+            aria-controls="suno-prompt-helper"
+            data-sph="toggle"
+            onClick={() => setPromptOpen((v) => !v)}
+          >
+            🎹 Suno 프롬프트 도우미 · 가사·스타일 {promptOpen ? "▲" : "▼"}
+          </button>
+          <details className="w-full text-[0.7rem] leading-relaxed text-muted sm:w-auto">
+            <summary className="cursor-pointer font-bold">ℹ️ 파일 규격 · 무료 베타 안내</summary>
+            <div className="mt-1.5 grid gap-1">
+              <span>
+                Suno 등으로 만든 곡(WAV·MP3·FLAC·M4A·OGG)을 올릴 수 있어요. 원본 WAV를 권장하며 MP3 등도 추가 음질 손실 없이 WAV로 변환해 처리합니다.
+                WAV는 16/24-bit · 44.1/48kHz · 150MB 이하, 보컬 6분 / 연주곡 10분까지예요.
+              </span>
+              {betaActive ? (
+                <span>
+                  🎁 무료 오픈 베타 {FREE_BETA.periodLabel} — 지금은 월 {FREE_BETA.monthlyUploads}곡까지 무료예요. (이후 Free 월 2곡 · Starter·Pro는 베타 종료 후 오픈 예정)
+                </span>
+              ) : null}
+              {demo ? <span>체험 모드로 둘러보는 중입니다.</span> : null}
+            </div>
+          </details>
+        </div>
       </Card>
 
       {/* ============ 🎹 Suno용 프롬프트 도우미 (접이식 패널) ============ */}
@@ -536,8 +568,13 @@ export function StudioView() {
         <SunoPromptHelper onGoStep1={() => step1Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" })} />
       ) : null}
 
-      {/* ============ BEFORE / AFTER 샘플 듣기 (1단계 상단) ============ */}
-      <SampleDemos />
+      {/* ============ BEFORE / AFTER 샘플 듣기 (접이식 — 첫 화면은 곡 올리기부터) ============ */}
+      <details className="rounded-[14px] border border-line bg-surface px-3 py-2.5" data-studio-demos>
+        <summary className="cursor-pointer text-[0.82rem] font-black">🎧 BEFORE / AFTER 샘플 먼저 듣기 (3곡)</summary>
+        <div className="mt-2">
+          <SampleDemos />
+        </div>
+      </details>
 
       {/* ============ 스텝 바 ============ */}
       <StepBar current={currentStep} done1={hasSource} done2={jobDone} />
@@ -550,8 +587,8 @@ export function StudioView() {
           title="곡 올리기"
           sub={
             tab === "simple"
-              ? "믹싱·마스터링할 노래 한 곡을 올려 주세요. WAV 하나면 충분하고, MP3·FLAC·M4A·OGG도 자동으로 WAV로 변환돼요."
-              : "전문가 모드에서 쓸 스템 파일을 올려 주세요. WAV·MP3·FLAC·M4A·OGG 모두 가능해요."
+              ? "믹싱·마스터링할 노래 한 곡을 올려 주세요. WAV·MP3 모두 가능해요."
+              : "전문가 모드에서 쓸 스템 파일을 올려 주세요."
           }
           done={hasSource}
           right={<span className="text-[0.68rem] font-bold text-muted">WAV·MP3·FLAC·M4A·OGG · 150MB 이하</span>}
@@ -562,6 +599,10 @@ export function StudioView() {
             <DropZone
               file={simpleFile}
               disabled={disabled}
+              title="여기에 곡을 끌어다 놓거나 눌러서 올리기"
+              sub="WAV·MP3 — 스마트폰은 눌러서 골라 주세요"
+              cta="📁 내 곡 고르기"
+              compact
               onPick={(f) => {
                 resetForNewSong();
                 setSimpleFile(f);
@@ -572,12 +613,15 @@ export function StudioView() {
               }}
             />
             {fileError ? <Alert tone="warn">{fileError}</Alert> : null}
-            <div className="fmt-chips">
-              <span className="fmt-chip ok">✅ WAV 16/24-bit · 44.1/48kHz</span>
-              <span className="fmt-chip">⏱ 보컬 6분 / 연주곡 10분</span>
-              <span className="fmt-chip">📦 150MB 이하</span>
-              <span className="fmt-chip">🔄 MP3·FLAC·M4A·OGG → WAV 자동 변환</span>
-            </div>
+            <details className="text-[0.68rem] text-muted">
+              <summary className="cursor-pointer font-bold">ℹ️ 파일 규격 보기 — WAV 16/24-bit · 44.1/48kHz 권장 · 150MB 이하</summary>
+              <div className="fmt-chips mt-1.5">
+                <span className="fmt-chip ok">✅ WAV 16/24-bit · 44.1/48kHz</span>
+                <span className="fmt-chip">⏱ 보컬 6분 / 연주곡 10분</span>
+                <span className="fmt-chip">📦 150MB 이하</span>
+                <span className="fmt-chip">🔄 MP3·FLAC·M4A·OGG → WAV 자동 변환</span>
+              </div>
+            </details>
             {simpleFile && beforeUrl ? (
               <div className="rounded-2xl border border-line bg-surface2 p-2.5">
                 <div className="mb-1 px-1 text-[0.7rem] font-bold text-muted">🎧 올린 곡 미리 듣기 — 맞는 곡인지 확인하세요</div>
@@ -848,10 +892,18 @@ export function StudioView() {
               {entitlement.previewOnly ? <b>👀 미리보기 모드: </b> : null}
               {entitlement.reason}{" "}
               {entitlement.previewOnly ? (
-                <Link href="/room" className="font-bold underline">
-                  요금제 안내
+                <Link href="/pricing" className="font-bold underline" data-studio-pricing-link>
+                  요금제 보기
                 </Link>
               ) : null}
+            </Alert>
+          ) : null}
+          {quotaBlocked ? (
+            <Alert tone="warn" role="status">
+              이번 달 믹싱 한도를 모두 사용했어요.{" "}
+              <Link href="/pricing" className="font-bold underline" data-studio-pricing-link>
+                요금제 보기
+              </Link>
             </Alert>
           ) : null}
 
@@ -887,7 +939,7 @@ export function StudioView() {
             type="button"
             className="btn btn-block btn-lg"
             onClick={() => void run()}
-            disabled={disabled || jobActive}
+            disabled={disabled || jobActive || quotaBlocked}
           >
             {busy
               ? "처리 준비 중…"
@@ -900,8 +952,11 @@ export function StudioView() {
                     : "▶ AI 믹싱·마스터링 시작"}
           </button>
           <p className="text-center text-[0.7rem] leading-relaxed text-muted">
-            {betaActive ? `무료 베타 기간이라 지금은 월 ${FREE_BETA.monthlyUploads}곡까지 무료예요. ` : ""}
-            시작하면 3단계에서 진행 상황과 결과를 볼 수 있어요.
+            {!user
+              ? "로그인하면 무료로 1곡 믹싱·마스터링을 해 볼 수 있어요."
+              : betaActive
+                ? `무료 베타 기간이라 지금은 월 ${FREE_BETA.monthlyUploads}곡까지 무료예요.`
+                : "시작하면 3단계에서 진행 상황과 결과를 볼 수 있어요."}
           </p>
         </div>
       </Card>
@@ -1100,19 +1155,6 @@ export function StudioView() {
         </div>
       </Card>
 
-      {/* 로그인 안내 (비로그인) */}
-      {!user ? (
-        <Card>
-          <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-[0.8rem] leading-relaxed text-muted">
-              스튜디오는 로그인 후 사용할 수 있어요. 지금은 파일을 골라 화면을 미리 둘러볼 수 있습니다.
-            </p>
-            <button type="button" className="btn shrink-0" onClick={openLogin}>
-              🔑 로그인 · 무료 가입
-            </button>
-          </div>
-        </Card>
-      ) : null}
 
       <SurveyModal
         open={surveyOpen}

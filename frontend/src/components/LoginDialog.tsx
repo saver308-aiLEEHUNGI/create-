@@ -39,11 +39,14 @@ const STEP_TITLE: Record<AuthStep, string> = {
 
 export function LoginDialog({
   open,
+  notice = null,
   demoAvailable = false,
   onClose,
   onSuccess,
 }: {
   open: boolean;
+  /** 로그인을 부른 화면이 건넨 짧은 안내(예: "로그인하면 무료로 악보를 만들어 볼 수 있어요") */
+  notice?: string | null;
   /** 체험 모드가 켜진 배포에서만 체험 버튼을 보여 준다 */
   demoAvailable?: boolean;
   onClose: () => void;
@@ -251,6 +254,11 @@ export function LoginDialog({
         {/* ============ ① 첫 화면 — 큰 버튼 두 개 ============ */}
         {step === "start" ? (
           <>
+            {notice ? (
+              <div className="mb-3 rounded-xl border border-primary bg-primary-soft px-3 py-2 text-[0.8rem] font-bold leading-snug" role="status" data-auth-message>
+                {notice}
+              </div>
+            ) : null}
             <p className="text-[0.8rem] leading-relaxed text-muted">처음이신가요? 아래에서 하나만 누르면 바로 시작돼요.</p>
             <div className="auth-start">
               <button type="button" className="auth-big auth-big-primary" onClick={() => go("signup")} data-auth-go="signup" autoFocus>

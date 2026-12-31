@@ -80,11 +80,8 @@ export function BgmView() {
   return (
     <div className="flex flex-col gap-3">
       <Card>
-        <SectionTitle title="☕ 매장 BGM" right={data?.demo ? "체험 데이터" : "미신탁 AI 곡 전용"} />
-        <p className="mt-1 text-[0.78rem] leading-relaxed text-muted">
-          협회 미신탁 AI 곡만 송출해 공연권료 0원. 업종·시간대·장르로 편성한 플레이리스트와 상업 이용 확인서를 함께
-          제공합니다. (기존 통합징수 업체 월 2.8~2.9만 원 대비 저렴)
-        </p>
+        <SectionTitle title="☕ 매장 BGM" right={data?.demo ? "체험 데이터" : "미신탁 AI 곡 · 공연권료 0원"} />
+        <p className="mt-1 text-[0.78rem] leading-snug text-muted">업종·시간대·장르로 골라 틀어 보세요. 협회 미신탁 AI 곡만 송출합니다.</p>
 
         <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
           {data?.plans.map((p) => (
@@ -92,23 +89,30 @@ export function BgmView() {
               key={p.tier}
               type="button"
               onClick={() => setPlan(p.tier as "store_basic" | "store_pro")}
-              className={`rounded-[10px] border px-3 py-2 text-left ${
+              className={`rounded-xl border px-3 py-2 text-left ${
                 plan === p.tier ? "border-primary bg-primary-soft" : "border-line bg-surface"
               }`}
             >
-              <b className="block text-[0.84rem]">{p.label}</b>
-              <span className="text-[0.76rem] font-bold text-primary">월 {p.priceKrw.toLocaleString()}원</span>
-              <span className="mt-0.5 block text-[0.68rem] leading-snug text-muted">{p.note}</span>
+              <span className="flex items-baseline justify-between gap-2">
+                <b className="text-[0.82rem]">{p.label}</b>
+                <span className="shrink-0 text-[0.78rem] font-extrabold text-primary">월 {p.priceKrw.toLocaleString()}원</span>
+              </span>
             </button>
           ))}
         </div>
-        <p className="mt-1.5 text-[0.68rem] leading-relaxed text-muted">
-          ※ 유료 결제·구독 기능은 준비 중입니다(현재 결제·청구 없음). 완곡 청취는 매장 BGM 구독자·관리자에게만 제공되고, 그 밖에는 60초 미리듣기만 재생됩니다.
-        </p>
+        <details className="mt-1.5 text-[0.68rem] leading-relaxed text-muted">
+          <summary className="cursor-pointer font-bold">ℹ️ 요금 · 구독 안내</summary>
+          <p className="mt-1">
+            {data?.plans.map((p) => `${p.label}: ${p.note}`).join(" / ") || "매장 요금제 안내를 불러오는 중입니다."} (기존 통합징수 업체 월 2.8~2.9만 원 대비 저렴)
+          </p>
+          <p className="mt-1">
+            ※ 유료 결제·구독 기능은 준비 중입니다(현재 결제·청구 없음). 완곡 청취는 매장 BGM 구독자·관리자에게만 제공되고, 그 밖에는 60초 미리듣기만 재생됩니다.
+          </p>
+        </details>
       </Card>
 
       <Card>
-        <SectionTitle title="1️⃣ 업종 · 2️⃣ 시간대 · 3️⃣ 장르" right="선택 즉시 편성" />
+        <SectionTitle title="업종 · 시간대 · 장르" right="선택 즉시 편성" />
         <div className="mt-2 flex flex-wrap gap-1">
           {INDUSTRIES.map((i) => (
             <button
@@ -218,8 +222,12 @@ export function BgmView() {
 
       <Card>
         <SectionTitle title="📄 상업 이용 확인서" right={selectedPlan ? selectedPlan.label : ""} />
-        <div className="mt-2 rounded-[10px] border border-line bg-surface2 p-3 text-[0.76rem] leading-relaxed">
-          <b className="text-good">{data?.certification.title ?? "협회 미신탁(공연권료 0원) 상업 이용 확인서"}</b>
+        <p className="mt-1.5 rounded-lg border border-dashed border-amber-500/50 bg-amber-500/10 px-2.5 py-1.5 text-[0.7rem] font-semibold leading-relaxed" data-bgm-settlement-status>
+          {SETTLEMENT_POLICY.statusText}
+        </p>
+        <details className="mt-1.5 rounded-[10px] border border-line bg-surface2 px-3 py-2 text-[0.74rem] leading-relaxed">
+          <summary className="cursor-pointer font-bold">확인서 내용 미리보기</summary>
+          <b className="mt-1.5 block text-good">{data?.certification.title ?? "협회 미신탁(공연권료 0원) 상업 이용 확인서"}</b>
           <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-muted">
             <li>이용 요금제: {selectedPlan ? `${selectedPlan.label} · 월 ${selectedPlan.priceKrw.toLocaleString()}원` : "-"}</li>
             <li>업종 / 시간대: {INDUSTRIES.find((i) => i.id === industry)?.label} / {TIMES.find((t) => t.id === timeSlot)?.label}</li>
@@ -231,10 +239,7 @@ export function BgmView() {
             <li>지급 기준: {SETTLEMENT_POLICY.cashText} {SETTLEMENT_POLICY.pointText} {SETTLEMENT_POLICY.carryOverText}</li>
           </ul>
           <p className="mt-1.5 text-[0.68rem] text-muted">{data?.certification.note}</p>
-          <p className="mt-1.5 rounded-lg border border-dashed border-amber-500/50 bg-amber-500/10 px-2.5 py-1.5 text-[0.7rem] font-semibold leading-relaxed" data-bgm-settlement-status>
-            {SETTLEMENT_POLICY.statusText}
-          </p>
-        </div>
+        </details>
         <button type="button" className="btn mt-2 w-full" disabled>
           매장 사장님 로그인 후 확인서 발급 (PG 연결 단계에서 활성화)
         </button>

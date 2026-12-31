@@ -12,7 +12,8 @@ interface SessionContextValue {
   demo: boolean;
   loading: boolean;
   refresh: () => Promise<void>;
-  openLogin: () => void;
+  /** 로그인 창을 연다. 짧은 안내 문구를 함께 넘기면 창 맨 위에 보여 준다. (onClick 에 바로 넘겨도 되도록 unknown 허용) */
+  openLogin: (message?: unknown) => void;
   signOut: () => Promise<void>;
 }
 
@@ -29,6 +30,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [demo, setDemo] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loginOpen, setLoginOpen] = useState(false);
+  const [loginMessage, setLoginMessage] = useState<string | null>(null);
   const [demoAvailable, setDemoAvailable] = useState(false);
   const router = useRouter();
   const pathname = usePathname();
@@ -82,8 +84,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   /* 닫으면 열기 전에 있던 버튼으로 포커스를 돌려준다 */
   const openerRef = useRef<HTMLElement | null>(null);
-  const openLogin = useCallback(() => {
+  const openLogin = useCallback((message?: unknown) => {
     openerRef.current = document.activeElement as HTMLElement | null;
+    setLoginMessage(typeof message === "string" && message.trim() ? message.trim() : null);
     setLoginOpen(true);
   }, []);
   const closeLogin = useCallback(() => {
@@ -101,7 +104,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   return (
     <SessionContext.Provider value={value}>
       {children}
-      <LoginDialog open={loginOpen} demoAvailable={demoAvailable} onClose={closeLogin} onSuccess={() => void refresh()} />
+      <LoginDialog open={loginOpen} notice={loginMessage} demoAvailable={demoAvailable} onClose={closeLogin} onSuccess={() => void refresh()} />
     </SessionContext.Provider>
   );
 }

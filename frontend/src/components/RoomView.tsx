@@ -829,6 +829,20 @@ export function RoomView() {
     return (
       <Card>
         <SectionTitle title="👤 내 방" />
+        <div className="mt-2 grid gap-1.5 sm:grid-cols-3" data-room-public-links>
+          <Link href="/score" className="btn-sub justify-center">
+            🎼 악보 만들기
+          </Link>
+          <Link href="/studio" className="btn-sub justify-center">
+            🎛️ 믹싱·마스터링
+          </Link>
+          <Link href="/video" className="btn-sub justify-center">
+            🎬 숏폼·완곡 영상
+          </Link>
+        </div>
+        <p className="mt-1.5 text-[0.72rem] leading-snug text-muted">
+          위 기능은 로그인 없이 먼저 둘러볼 수 있어요. 내 방은 로그인하면 내 곡·심사 현황이 열립니다.
+        </p>
         {scoreDeep ? (
           <p
             role="status"
@@ -855,7 +869,7 @@ export function RoomView() {
           완성 WAV를 올리면 1차 AI 청음 → 2차 회원 블라인드 → 상위 % 판정 → 3차 전문가 → 등급 확정의 5단계 심사가
           시작됩니다. 로그인하면 이번 달 업로드 한도와 진행 상황을 볼 수 있습니다.
         </p>
-        <button type="button" className="btn mt-2" onClick={openLogin}>
+        <button type="button" className="btn mt-2" onClick={() => openLogin()}>
           로그인 · 무료 가입
         </button>
       </Card>

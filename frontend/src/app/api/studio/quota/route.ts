@@ -1,0 +1,66 @@
+/**
+ * GET /api/studio/quota — 로그인 회원의 이번 달 스튜디오 처리 한도(남은 횟수).
+ * 서버(/api/studio/process)가 쓰는 기준과 같다: planOf(user.plan).monthlyUploads 중
+ * 이번 달(KST 1일 0시~) studio_jobs(dispatched·running·succeeded) 건수.
+ * 관리자(role='admin' 또는 ADMIN_EMAILS)는 한도 없음(unlimited).
+ */
+import { resolveSession } from "@/lib/auth";
+import { fail, json, serverFail } from "@/lib/http";
+import { planOf } from "@/lib/plans";
+import { getServiceClient } from "@/lib/supabase";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/** KST 달력 월 시작(매월 1일 0시 KST) → UTC ISO */
+function kstMonthStartIso(now: Date = new Date()): string {
+  const kst = new Date(now.getTime() + 9 * 3600 * 1000);
+  return new Date(Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth(), 1) - 9 * 3600 * 1000).toISOString();
+}
+
+/** 다음 달 1일 0시 KST */
+function kstNextMonthStartIso(now: Date = new Date()): string {
+  const kst = new Date(now.getTime() + 9 * 3600 * 1000);
+  return new Date(Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth() + 1, 1) - 9 * 3600 * 1000).toISOString();
+}
+
+export async function GET(req: Request) {
+  const session = await resolveSession(req);
+  if (!session) return fail(401, "unauthorized", "로그인이 필요합니다.");
+
+  const plan = planOf(session.user.plan);
+  const admin = Boolean(session.user.admin) || session.user.role === "admin";
+  const resetsAt = kstNextMonthStartIso();
+
+  if (admin) {
+    return json({ plan: plan.tier, label: plan.label, limit: null, used: 0, left: null, unlimited: true, resets_at: resetsAt });
+  }
+
+  if (session.demo) {
+    return json({ plan: plan.tier, label: plan.label, limit: plan.monthlyUploads, used: 0, left: plan.monthlyUploads, unlimited: false, resets_at: resetsAt, demo: true });
+  }
+
+  try {
+    const db = getServiceClient();
+    const { count, error } = await db
+      .from("studio_jobs")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", session.user.id)
+      .gte("created_at", kstMonthStartIso())
+      .in("status", ["dispatched", "running", "succeeded"]);
+    if (error) return serverFail("studio_quota_failed", error);
+    const used = count ?? 0;
+    const limit = plan.monthlyUploads;
+    return json({
+      plan: plan.tier,
+      label: plan.label,
+      limit,
+      used,
+      left: Math.max(0, limit - used),
+      unlimited: false,
+      resets_at: resetsAt,
+    });
+  } catch (err) {
+    return serverFail("studio_quota_failed", err);
+  }
+}
