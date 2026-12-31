@@ -811,21 +811,26 @@ def arrange_satb(g, b0, b1):
 SATB_RANGE = {"S": (60, 79), "A": (55, 74), "T": (48, 67), "B": (40, 60)}   # S C4~G5, A G3~D5, T C3~G4, B E2~C4
 
 
-# ------------------------------------------------------------ 6-0. 주선율 옥타브 정규화 (혼성 4부 소프라노 음역 / 단선 멜로디는 원음 그대로)
-MELODY_MIN_MEDIAN = 57        # 단선 멜로디: 전체 중앙값이 A3(57) 미만이면 +1옥타브 (높은음자리표 가독성)
+# ------------------------------------------------------------ 6-0. 주선율 옥타브 정규화 (혼성 4부 소프라노 음역 / 단선 멜로디는 남성 저음이면 +1옥타브)
+MELODY_MIN_MEDIAN = 60        # 단선 멜로디: 전체 중앙값이 C4(60) 이하이고 아래 1/4이 C4 미만이면 +1옥타브 (높은음자리표 가독성 — 남성 저음)
+MELODY_LOW_QUARTER = 60       # 단선 멜로디: 25% 분위가 C4(60) 미만이어야 '남성 저음'으로 본다 (덧줄이 생기는 저음이 실제로 있는 곡만 올린다)
 SATB_S_MIN_MEDIAN = 60        # 혼성 4부 소프라노: C4(60) 미만이면 +1옥타브 (C4~G5)
 MELODY_MAX_NOTE = 79          # G5 — 옥타브를 올린 뒤 최고음이 이 높이를 넘지 않게 제한
 OCTAVE_BELOW_BAND = 6         # 테시투라(중앙값)보다 이만큼(반음) 넘게 낮은 구간은 한 옥타브 하향 오류로 본다
 OCTAVE_ABOVE_BAND = 10
 OCTAVE_SWITCH_PENALTY = 9.0   # 구간 옥타브 전환 벌점 (동적 계획법)
+SOLO_OCTAVE_WARNING = "낮은 남성 보컬 음역을 높은음자리표 가독성에 맞게 +1옥타브 올렸습니다."
 
 
 def normalize_melody_octave(notes, satb=False):
     """주선율(notes=[{'n': [(a, e, p), ...]}, ...])의 옥타브를 다듬는다. notes 의 n 을 직접 바꾼다.
-    · 단선 멜로디(satb=False): 원곡이 실제로 부른 음높이 그대로 적는다 — 옥타브를 옮기지 않는다.
-      (이전에는 높은음자리표 가독성을 위해 저음 주선율을 +1옥타브 올렸지만, 실제 보컬 F0 와 대조하면
-       1절 같은 저음 구간이 통째로 한 옥타브 높게 적혀 '음정이 틀림'의 최대 원인이 되었다 → 되돌림.)
-    · 혼성 4부(satb=True): 소프라노 음역(C4~G5)에 맞게
+    · 단선(솔로) 멜로디(satb=False): 남성 저음 곡이면 높은음자리표에서 덧줄 없이 읽기 쉽도록 주선율 전체를 +1옥타브 올린다.
+      기준: ① 전체 중앙 음높이가 C4(60) 이하이고 ② 25% 분위가 C4(60) 미만(덧줄이 생기는 저음이 실제로 있는 곡)이며
+      ③ 95% 분위 최고음 + 12 가 G5(79)를 넘지 않을 때. 여성·고음 곡(이미 C4 이상)은 그대로 둔다. 올렸을 때만 warnings 에 안내를 붙인다.
+      (2026-12-29 a45dfe7 에서 '원곡 F0 와 대조하면 1절이 한 옥타브 높게 적힌다'며 꺼 두었던 것을 2026-12-31 사용자 지시
+       '솔로 멜로디 악보만 남성 저음일 때 자동으로 +1옥타브 올려서(덧줄 없이) 나오게'로 되살림.
+       F0 대조 신뢰도(conf·issue)는 find_notes 안에서 이조 전에 이미 계산해 두므로 이 함수가 그것을 왜곡하지 않는다.)
+    · 혼성 4부(satb=True): 소프라노 음역(C4~G5)에 맞게 (기존 그대로 — 단선 멜로디 이조와 무관)
       ① 전체 중앙 음높이가 C4(60)보다 낮으면 주선율 전체를 +12 반음 올린다(최고음이 G5(79)를 넘지 않는 만큼만 반복).
       ② 남성 저음 절·F0 옥타브 하향처럼 테시투라보다 한 옥타브 가까이 낮게 이어지는 저음 구간은 동적 계획법(상태 0 / +1옥타브, 전환 벌점)으로 구간째 한 옥타브 올린다.
       ③ 밴드 아래에 남은 고립된 저음 음(앞뒤 음 중앙값에 +1옥타브 쪽이 더 가까움)도 한 옥타브 올린다.
@@ -837,8 +842,13 @@ def normalize_melody_octave(notes, satb=False):
     ps = pitches()
     if not ps: return out
     out["before_median"] = float(np.median(ps))
-    if not satb:                                  # 단선 멜로디는 이조하지 않는다 — 원곡이 부른 음높이 = 악보 음높이
-        out["after_median"] = out["before_median"]
+    if not satb:                                  # 단선(솔로) 멜로디 — 남성 저음이면 +1옥타브 (satb=True 경로와 분리)
+        if (float(np.median(ps)) <= MELODY_MIN_MEDIAN and float(np.percentile(ps, 25)) < MELODY_LOW_QUARTER
+                and float(np.percentile(ps, 95)) + 12 <= MELODY_MAX_NOTE):
+            for o in notes: o["n"] = [(a, e, p + 12) for a, e, p in o["n"]]
+            out["octaves"] = 1
+            out["warnings"].append(SOLO_OCTAVE_WARNING)
+        out["after_median"] = float(np.median(pitches()))
         return out
     min_median = SATB_S_MIN_MEDIAN
     while out["octaves"] < 2 and float(np.median(ps)) < min_median:   # ① 전체 옥타브 올림
@@ -1454,11 +1464,12 @@ def transcribe(audio, lyrics, title, out_dir, bpm=None, key=None, feel=None, sat
     c, b, chroma, first = beat_grid(inst, g, bpm, feel, meter=meter_hint); find_key(chroma, m[ok] - g.tuning, g, key); find_chords(c, b, first, g)
     find_notes(v16, G, al, words, f0, g, timed=lyrics_timed)
     if lyrics_timed and getattr(g, "timed_used", False): g.warnings.append("타임코드 가사(.lrc/.srt)의 시각을 가사 위치에 함께 반영했습니다.")
-    # 주선율 옥타브 — 단선 멜로디(satb=False)는 원곡이 부른 음높이 그대로 둔다(이조하지 않음).
-    # 혼성 4부(S)만 아래에서 소프라노 음역(C4~G5)에 맞게 따로 정규화한다.
+    # 주선율 옥타브 — 단선(솔로) 멜로디는 남성 저음이면 높은음자리표 가독성을 위해 +1옥타브 올린다(표시용).
+    # 혼성 4부·2부의 소프라노(S)는 이 이조 전 원본에서 따로 소프라노 음역(C4~G5) 기준으로 정규화한다(기존 결과 그대로).
+    # S_raw 는 반드시 멜로디 이조보다 먼저 떠 둔다 — 나중에 뜨면 이미 +12 된 멜로디가 4부 소프라노로 들어가 화성·보이싱이 달라진다.
+    S_raw = [dict(o, n=list(o["n"])) for o in g.notes] if (satb or duet) else None
     mel_norm = normalize_melody_octave(g.notes, satb=False)
     g.warnings.extend(w for w in mel_norm["warnings"] if w not in g.warnings)
-    S_raw = [dict(o, n=list(o["n"])) for o in g.notes] if (satb or duet) else None   # 소프라노는 정규화 전 원본에서 따로 맞춘다(기준이 다르다)
     progress("악보 그리기"); B = g.bar; b0 = g.notes[0]["n"][0][0] // B; b1 = (g.notes[-1]["n"][-1][1] + B - 1) // B
     p = os.path.join(out_dir, "melody"); _save([_part(g.notes, b0, b1, g, clef.TrebleClef(), "", g.chords)], p, title)
     files = {"melody_pdf": p + ".pdf", "melody_xml": p + ".musicxml"}

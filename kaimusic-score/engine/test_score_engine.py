@@ -479,20 +479,112 @@ class MelodyOctaveTest(unittest.TestCase):
         self.assertEqual(rep["after_detail"]["cross"], 0)
         self.assertLess(rep["after_detail"]["cross"], cnt0["cross"])
 
-    def test_low_melody_single_line_kept_at_original_pitch(self):
-        # A2~F#3 — 단선 멜로디는 원곡이 실제로 부른 음높이 그대로 적는다(가독성 때문에 이조하지 않는다).
-        # 이전 버전은 높은음자리표 가독성을 위해 +1옥타브 올렸지만, 실제 보컬 F0 와 대조하면
-        # 1절 같은 저음 구간이 통째로 한 옥타브 높게 적혀 '음정이 틀림'의 최대 원인이 되었다.
+    def test_low_melody_single_line_lifted_one_octave(self):
+        # A2~F#3 (남성 저음) — 2026-12-31 사용자 지시로 단선(솔로) 멜로디도 남성 저음이면 +1옥타브 올려
+        # 높은음자리표에서 덧줄 없이 읽게 한다.
+        # (2026-12-29 a45dfe7 에서 '원곡 F0 와 대조하면 1절이 한 옥타브 높게 적힌다'며 단선 이조를 꺼 두었던 것을
+        #  사용자 지시 '솔로 멜로디 악보만 남성 저음일 때 자동으로 +1옥타브 올려서(덧줄 없이)'로 되살림.
+        #  F0 정확도(conf·issue)는 find_notes 안에서 이조 전에 이미 계산하므로 왜곡되지 않는다.)
         pitches = [45, 47, 49, 50, 47, 49, 52, 54, 52, 49, 47, 45, 49, 52, 54, 52]
         notes = self._notes(pitches)
         info = se.normalize_melody_octave(notes, satb=False)
         ps = [p for o in notes for _, _, p in o["n"]]
+        self.assertEqual(info["octaves"], 1)
+        self.assertEqual(ps, [p + 12 for p in pitches])            # 전체 +1옥타브
+        self.assertEqual(info["before_median"], 49.0)
+        self.assertEqual(info["after_median"], 61.0)
+        self.assertEqual((info["section_notes"], info["outlier_notes"]), (0, 0))   # SATB 구간 DP는 단선에 돌지 않는다
+        self.assertEqual(info["warnings"], ["낮은 남성 보컬 음역을 높은음자리표 가독성에 맞게 +1옥타브 올렸습니다."])
+
+    def test_male_low_g3_g4_melody_lifted_to_g4_g5(self):
+        # 남성 저음 G3(55)~G4(67) 곡 — 1절 저음 G3~, 후렴 E4~G4. +1옥타브 시 G4~G5, 최고음 <= G5(79)
+        pitches = [55, 57, 59, 55, 57, 59, 60, 62, 64, 65, 67, 65, 64, 62, 60, 59,
+                   55, 57, 59, 60, 62, 64, 65, 67, 65, 64, 62, 60, 59, 57, 55, 57]
+        notes = self._notes(pitches)
+        info = se.normalize_melody_octave(notes, satb=False)
+        ps = [p for o in notes for _, _, p in o["n"]]
+        self.assertEqual(info["octaves"], 1)
+        self.assertEqual(ps, [p + 12 for p in pitches])
+        self.assertEqual(min(ps), 67)                              # G4
+        self.assertEqual(max(ps), 79)                              # G5
+        self.assertLessEqual(max(ps), se.MELODY_MAX_NOTE)
+        self.assertIn(se.SOLO_OCTAVE_WARNING, info["warnings"])
+
+    def test_female_mid_c4_e5_melody_untouched(self):
+        # 여성/중음 C4~E5 곡 — 남성 저음이 아니므로 단선 멜로디를 건드리지 않는다(회귀 방지)
+        pitches = [64, 66, 67, 69, 71, 72, 74, 76, 74, 72, 71, 69, 67, 66, 64, 62,
+                   64, 66, 67, 69, 71, 72, 74, 76, 74, 72, 71, 69, 67, 66, 64, 62]
+        notes = self._notes(pitches)
+        info = se.normalize_melody_octave(notes, satb=False)
+        ps = [p for o in notes for _, _, p in o["n"]]
         self.assertEqual(info["octaves"], 0)
-        self.assertEqual(info["section_notes"], 0)
-        self.assertEqual(info["outlier_notes"], 0)
-        self.assertEqual(ps, pitches)                              # 원곡 음높이 그대로 — 이조 없음
+        self.assertEqual(ps, pitches)
         self.assertEqual(info["before_median"], info["after_median"])
         self.assertEqual(info["warnings"], [])
+
+    def test_solo_lift_skipped_when_peak_would_exceed_g5(self):
+        # 중앙값은 낮아도 95% 분위 최고음 + 12 가 G5(79)를 넘으면 올리지 않는다(고음부가 있는 곡 보호)
+        pitches = [55, 57, 59, 59, 60] * 6 + [72, 74, 76, 77, 79]
+        notes = self._notes(pitches)
+        info = se.normalize_melody_octave(notes, satb=False)
+        ps = [p for o in notes for _, _, p in o["n"]]
+        self.assertEqual(info["octaves"], 0)
+        self.assertEqual(ps, pitches)
+        self.assertEqual(info["warnings"], [])
+
+    def test_actual_geuname_seungri_distribution_lifted(self):
+        # 실제 04_그이름의_승리_mastered(2026-12-31 PDF) 음높이 분포 391음 — 중앙값 60(C4), 25% 59, 95% 67, 최고 69(A4 1음)
+        # +12 후: 60(C4)~81(A5). 390음은 <= G5(79), 최고음 A4(69) 1음만 A5(81) — 원곡 최고음이 A4라 +12하면 A5다.
+        # 그 1음만 되돌리면 '영원히'(C5-A4-G5) 선율 윤곽이 꺾여 원곡과 달라지므로, SATB 와 같은 p95 가드(67+12=79)로
+        # 전체를 원곡 그대로 한 옥타브만 올린다.
+        cnt = {48: 4, 50: 12, 52: 19, 53: 8, 55: 26, 57: 21, 59: 27, 60: 91, 62: 89, 64: 53, 65: 17, 67: 23, 69: 1}
+        pitches = [p for p in sorted(cnt) for _ in range(cnt[p])]
+        notes = self._notes(pitches)
+        info = se.normalize_melody_octave(notes, satb=False)
+        ps = [p for o in notes for _, _, p in o["n"]]
+        self.assertEqual(len(ps), 391)
+        self.assertEqual(info["octaves"], 1)
+        self.assertEqual(info["before_median"], 60.0)
+        self.assertEqual(info["after_median"], 72.0)
+        self.assertEqual(ps, [p + 12 for p in pitches])
+        self.assertEqual(min(ps), 60)
+        self.assertEqual(max(ps), 81)
+        self.assertEqual(sum(1 for p in ps if p > se.MELODY_MAX_NOTE), 1)   # A4(69)->A5(81) 한 음
+        self.assertEqual(sum(1 for p in ps if p <= se.MELODY_MAX_NOTE), 390)
+        self.assertEqual(info["warnings"], [se.SOLO_OCTAVE_WARNING])
+
+    def test_satb_true_path_identical_to_previous_behavior(self):
+        # 혼성 4부(satb=True) 경로는 단선 이조 변경과 무관하게 기존 결과와 100% 동일해야 한다.
+        # 기대값(octaves, section_notes, after_median, lo, hi)은 변경 전 코드(a45dfe7~) 실측이다.
+        # (1) 「그 이름의 승리」 음높이 분포(391음, 음순 정렬한 고정 시험 입력) — 변경 전 코드 실측:
+        #     전체 이조 없음(octaves 0), 저음 구간 43음만 +12, 중앙값 60->62, 밴드 54~70 (실제 곡 순서로는 57음 — 렌더 검증에서 확인)
+        cnt = {48: 4, 50: 12, 52: 19, 53: 8, 55: 26, 57: 21, 59: 27, 60: 91, 62: 89, 64: 53, 65: 17, 67: 23, 69: 1}
+        pitches = [p for p in sorted(cnt) for _ in range(cnt[p])]
+        notes = self._notes(pitches)
+        info = se.normalize_melody_octave(notes, satb=True)
+        ps = [p for o in notes for _, _, p in o["n"]]
+        self.assertEqual((info["octaves"], info["section_notes"], info["outlier_notes"]), (0, 43, 0))
+        self.assertEqual((info["before_median"], info["after_median"]), (60.0, 62.0))
+        self.assertEqual((info["lo"], info["hi"]), (54.0, 70.0))
+        self.assertEqual(info["warnings"], ["저음으로 잡힌 주선율 43음을 한 옥타브 올려 음역에 맞췄습니다."])
+        self.assertEqual((min(ps), max(ps)), (55, 69))
+        # (2) A2~F#3 저음 멜로디: 전체 +1옥타브(옛 규칙 그대로)
+        lo = [45, 47, 49, 50, 47, 49, 52, 54, 52, 49, 47, 45, 49, 52, 54, 52]
+        notes = self._notes(lo); info = se.normalize_melody_octave(notes, satb=True)
+        self.assertEqual((info["octaves"], info["section_notes"], info["after_median"]), (1, 0, 61.0))
+        self.assertEqual(info["warnings"], ["낮게 잡힌 주선율을 혼성 4부 소프라노 음역에 맞게 +1옥타브 올렸습니다."])
+
+    def test_transcribe_snapshots_soprano_before_solo_octave_lift(self):
+        # transcribe() 안에서 4부·2부 소프라노 사본(S_raw)은 단선 멜로디 +12 이조보다 먼저 떠야 한다.
+        # 뒤에서 뜨면 이미 +12 된 멜로디가 4부 소프라노로 들어가 화성·보이싱이 바뀐다(satb 경로 불변이어야 함).
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "score_engine.py"), encoding="utf8").read()
+        i_raw = src.index("S_raw = [dict(o, n=list(o[\"n\"])) for o in g.notes] if (satb or duet) else None")
+        i_lift = src.index("mel_norm = normalize_melody_octave(g.notes, satb=False)")
+        self.assertLess(i_raw, i_lift)
+        self.assertIn("out[\"warnings\"].append(SOLO_OCTAVE_WARNING)", src)
+        self.assertIn("if not satb:", src)
+        self.assertIn("SATB_S_MIN_MEDIAN", src)
+        self.assertIn("min_median = SATB_S_MIN_MEDIAN", src)
 
     def test_name_table_avoids_double_accidentals(self):
         # B 장조 반음계 변화음(F## 등)은 겹올림표 대신 간단한 이름(G)으로 적는다
