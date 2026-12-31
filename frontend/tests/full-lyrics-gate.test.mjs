@@ -221,8 +221,8 @@ test("순서 게이트 — 가사가 채워지기 전에는 악보 만들기·�
   assert.match(videoPanel, /onNoVocal=\{\(\) => setLyricsImportState\("no_vocal"\)\}/);
   assert.match(gateBox, /r\.code === "no_vocal" \|\| r\.code === "no_lyrics"/);
   // 가져온 뒤 가사를 직접 고치면 옛 타임코드는 버린다(고친 글이 악보에 반영되게) — 타임코드 안내도 같이 지운다
-  assert.match(scorePanel, /const dropTimed = timedLines\.length > 0 && timedLines\.map\(\(l\) => l\.text\)\.join\(""\)\.replace\(\/\\s\+\/g, ""\) !== v\.replace\(\/\\s\+\/g, ""\);/);
-  assert.match(scorePanel, /if \(dropTimed\) \{\s*setTimedLines\(\[\]\);\s*setLyricsFileMsg\(""\);/);
+  assert.match(scorePanel, /const dropTimed = timedLines\.length > 0 && !timedLyricsMatchLyrics\(timedLines, v\);/);
+  assert.match(scorePanel, /if \(dropTimed\) \{\s*setTimedLines\(\[\]\);\s*setTimedSource\(null\);\s*setLyricsFileMsg\(""\);/);
   // 가져오는 동안 가사 칸이 바뀐 경우 덮어쓰지 않는다
   assert.ok(gateBox.includes("가져오는 동안 가사 칸이 바뀌어 덮어쓰지 않았습니다"));
   // 상자 상태 문구 구분(가져옴/직접/보컬없음/잠김)

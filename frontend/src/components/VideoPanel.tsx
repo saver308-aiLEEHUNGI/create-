@@ -35,6 +35,7 @@ import {
 } from "@/lib/video/video-backgrounds";
 import {
   alignEnglishLines,
+  buildLyricSchedule,
   decodeLyricsBuffer,
   defaultYoutubeDescription,
   defaultYoutubeTitle,
@@ -48,7 +49,8 @@ import {
 import { VIDEO_COMPLETE_MONTHLY_EXEMPT, VIDEO_COMPLETE_QUOTA_NOTE, YOUTUBE_UNVERIFIED_MAX_SEC, validateVideoDuration } from "@/lib/video/video-limits";
 import { FULL_LYRICS_GATE_REASON, FullLyricsImportBox } from "./FullLyricsImport";
 import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gate";
-import { loadSongLyrics, saveSongLyrics } from "@/lib/lyrics-memory";
+import { loadSongLyrics, loadSongTimedLyrics, saveSongLyrics, saveSongTimedLyrics, timedLyricsMatchLyrics, type TimedLyricsSource } from "@/lib/lyrics-memory";
+import type { TimedLyricLine } from "@/lib/score/lyrics-file";
 
 export const VIDEO_NOTICE = {
   title: "3~6분 완곡 가사 영상(180~360초) · 16:9 1920×1080 30fps MP4 · 한·영 2줄 자막 · 배경 80종",
@@ -315,6 +317,56 @@ export default function VideoPanel({
   }, [koLines.length, syncMode, durationSec]);
 
   const enLines = useMemo(() => (lyricsEn.trim() ? alignEnglishLines(lyricsEn, koLines.length) : []), [lyricsEn, koLines.length]);
+
+  /* 🎼 싱크 타임코드 → 같은 곡 악보 자동 연결 — 영상에서 맞춘 줄별 시각을 악보(/score)가 그대로 이어받는다.
+     · 지금 가사 칸에 적힌 타임코드(LRC·SRT 불러오기 또는 줄별 시간 직접 입력)를 우선 저장
+     · 없으면 완성된 영상 중 적힌 시각을 그대로 쓴 영상(lrc·manual·even)이나 AI 받아쓰기 시각을 저장
+     · align·energy(노래에 맞춰 자동 정렬)는 엔진이 안에서 다시 맞춘 시각이라 저장된 줄 시각과 달라 넘기지 않는다 */
+  const formTimed = useMemo<TimedLyricLine[]>(() => {
+    const dur = Number(durationSec) || 0;
+    if (!dur || koLines.length === 0) return [];
+    if (syncMode === "lrc" && isLrcText(lyrics)) {
+      const r = buildLyricSchedule({ lyrics, mode: "lrc", duration: dur });
+      if (r.ok && r.lines.length) return r.lines.map((l) => ({ start: l.t, end: l.end, text: l.text }));
+      return [];
+    }
+    if (syncMode === "manual" && times.some((v) => Number.isFinite(v) && v >= 0 && v < dur)) {
+      const r = buildLyricSchedule({ lyrics, times, mode: "manual", duration: dur });
+      if (r.ok && r.lines.length) return r.lines.map((l) => ({ start: l.t, end: l.end, text: l.text }));
+    }
+    return [];
+  }, [lyrics, syncMode, times, koLines.length, durationSec]);
+  const jobTimed = useMemo<{ lines: TimedLyricLine[]; jobId: string } | null>(() => {
+    for (const j of jobs) {
+      if (j.status !== "done" || !j.result) continue;
+      const src = j.result.sync_source ?? j.sync_mode;
+      if (Array.isArray(j.sync_lines) && j.sync_lines.length > 0 && (src === "lrc" || src === "manual" || src === "even")) {
+        const lines = j.sync_lines.map((l) => ({ start: l.t, end: l.end, text: l.text }));
+        if (timedLyricsMatchLyrics(lines, lyrics)) return { lines, jobId: j.id };
+      }
+      if (Array.isArray(j.result.auto_lyrics) && j.result.auto_lyrics.length > 0) {
+        const dur = Number(j.result.duration_sec) || Number(durationSec) || 0;
+        const al = j.result.auto_lyrics;
+        const lines = al.map((l, i) => ({ start: l.t, end: i + 1 < al.length ? al[i + 1].t : dur || l.t + 0.5, text: l.text }));
+        if (timedLyricsMatchLyrics(lines, lyrics)) return { lines, jobId: j.id };
+      }
+    }
+    return null;
+  }, [jobs, lyrics, durationSec]);
+  const sharedTimed = formTimed.length ? formTimed : jobTimed ? jobTimed.lines : [];
+  const sharedTimedKey = sharedTimed.map((l) => `${l.start}:${l.end ?? ""}:${l.text}`).join("|");
+  const [timedLink, setTimedLink] = useState<{ count: number; source: TimedLyricsSource } | null>(null);
+  useEffect(() => {
+    if (!trackId) return;
+    if (sharedTimed.length > 0 && timedLyricsMatchLyrics(sharedTimed, lyrics)) {
+      const saved = saveSongTimedLyrics(trackId, sharedTimed, "lyricsync");
+      setTimedLink(saved ? { count: saved.timedLines.length, source: saved.source } : null);
+      return;
+    }
+    const existing = loadSongTimedLyrics(trackId);
+    setTimedLink(existing && timedLyricsMatchLyrics(existing.timedLines, lyrics) ? { count: existing.timedLines.length, source: existing.source } : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trackId, sharedTimedKey, lyrics]);
 
   // 완성된 작업 선택(기본: 가장 최근 완성)
   const doneJobs = useMemo(() => jobs.filter((j) => j.status === "done" && j.download_url), [jobs]);
@@ -911,6 +963,22 @@ export default function VideoPanel({
             🎚 {showSync ? "줄별 시간 접기" : "줄별 시간 직접 입력"}
           </button>
         </div>
+        {timedLink ? (
+          <p
+            className="text-[0.7rem] font-semibold leading-snug text-good [word-break:keep-all]"
+            data-video-timed-link
+            data-video-timed-count={timedLink.count}
+            data-video-timed-source={timedLink.source}
+          >
+            {timedLink.source === "lyricsync"
+              ? `🎼 이 싱크 ${timedLink.count}줄이 같은 곡 악보에 자동으로 이어져요 (악보에서 해제할 수 있어요).`
+              : `🎼 가사 파일 타임코드 ${timedLink.count}줄이 악보에 우선 적용돼요.`}
+          </p>
+        ) : koLines.length > 0 && duration ? (
+          <p className="text-[0.7rem] leading-snug text-muted [word-break:keep-all]" data-video-timed-hint>
+            💡 가사 파일(.lrc/.srt)을 불러오거나 ‘줄별 시간 직접 입력’으로 시각을 넣으면 그 타임코드가 같은 곡 악보에 자동으로 이어져요.
+          </p>
+        ) : null}
         {syncMode === "even" ? (
           <p className="text-[0.7rem] leading-snug text-muted [word-break:keep-all]" data-video-even-note>
             🎯 이 가사로 싱크 맞추기: 싱크 분석은 영상 만들기를 누른 뒤 서버에서 합니다. 붙여넣은 원본 가사는 그대로 보존하고 타이밍(싱크)만 노래에 맞춥니다 — 서버가 보컬을 분리해 가사와 노래를 정렬하고, 정렬이 어려우면

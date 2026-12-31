@@ -31,6 +31,8 @@ interface Row {
     duration_sec?: number | null;
     seconds?: number | null;
     probe?: boolean;
+    /** 실제로 쓴 자동 싱크 방법 — lrc | manual | align | energy | even | asr | none */
+    sync_source?: string | null;
   } | null;
   created_at: string;
   finished_at: string | null;
@@ -90,6 +92,11 @@ export async function GET(req: Request, ctx: { params: Promise<{ jobId: string }
       options: row.options ?? {},
       sync_mode: row.sync?.mode ?? null,
       lines: Array.isArray(row.sync?.lines) ? row.sync!.lines!.length : 0,
+      // 적힌 시각을 그대로 쓴 영상(lrc·manual·even)만 줄 시각을 넘긴다 — align·energy 는 엔진이 안에서 다시 맞춰 저장된 값과 다르다
+      sync_lines:
+        done && (res?.sync_source === "lrc" || res?.sync_source === "manual" || res?.sync_source === "even") && Array.isArray(row.sync?.lines)
+          ? row.sync!.lines!.slice(0, 120).map((l) => ({ t: Number((l as { t?: unknown }).t), end: Number((l as { end?: unknown }).end), text: String((l as { text?: unknown }).text ?? "") }))
+          : null,
       created_at: row.created_at,
       finished_at: row.finished_at,
       expires_at: row.expires_at,

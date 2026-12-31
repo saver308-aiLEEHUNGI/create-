@@ -27,6 +27,7 @@ import {
   noteGrade,
   parseChord,
   patchPitch,
+  transposeOctave,
   transposeScore,
   withNormalizedBar,
   type Alter,
@@ -217,12 +218,15 @@ type PlayKind = "melody" | "satb";
 export default function ScoreEditor({
   jobId,
   initial,
+  initialTranspose,
   onClose,
   onChanged,
   onDirty,
 }: {
   jobId: string;
   initial: ScoreDetailResponse;
+  /** 미리보기의 옥타브 버튼에서 「편집기에서 반영」으로 열었을 때 첫 조옮김 반음(±12) — 열리자마자 그 옥타브로 옮겨 둔다 */
+  initialTranspose?: number;
   onClose: () => void;
   onChanged?: (files: Record<string, string>, edited: ScoreEdited | null, streamFiles?: Record<string, string>) => void;
   /** 저장하지 않은 변경이 있는지 알려 준다 (접기·닫기 전에 묻기 위해) */
@@ -241,6 +245,8 @@ export default function ScoreEditor({
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const [transposeN, setTransposeN] = useState(0);
+  /** 지금 편집기에서 적용한 옥타브(-1 | 0 | +1) — 처음 연 악보 기준. 옥타브 버튼으로 바로 옮기고 [원음]으로 되돌린다 */
+  const [octaveUsed, setOctaveUsed] = useState<-1 | 0 | 1>(0);
   const [suspectIdx, setSuspectIdx] = useState(0);
   const [viewMode, setViewMode] = useState<"part" | "full">("part");
 
@@ -733,9 +739,34 @@ export default function ScoreEditor({
     setErr("");
     setScore(r.score);
     setDirty(true);
+    setOctaveUsed(0);
     setMsg(`조옮김: ${score.key} → ${r.key} (반음 ${transposeN > 0 ? "+" : ""}${transposeN}). 저장을 눌러 반영하세요.`);
     setTransposeN(0);
   };
+
+  /** 옥타브 빠른 선택(±1) — 누르면 바로 오선을 한 옥타브 옮긴다(음이름·조·코드는 그대로). [원음]은 처음 연 악보 위치로 되돌리기 */
+  const applyOctave = (target: -1 | 0 | 1) => {
+    if (!score) return;
+    const delta = target - octaveUsed;
+    if (delta === 0) return;
+    stopPlayback(true);
+    setErr("");
+    setScore(transposeOctave(score, delta));
+    setOctaveUsed(target);
+    setDirty(true);
+    setMsg(
+      target === 0
+        ? "옥타브를 원음(처음 위치)으로 되돌렸어요. [💾 저장]을 누르면 반영됩니다."
+        : `옥타브 ${target > 0 ? "+1" : "-1"}(12반음)을 바로 옮겼어요 — 완성 미리보기와 같아졌어요. [💾 저장]을 누르면 PDF에 반영됩니다.`,
+    );
+  };
+
+  /* 미리보기에서 「편집기에서 +1옥타브 반영해 PDF 저장」으로 열렸으면 처음 한 번 그 옥타브를 바로 적용한다 */
+  useEffect(() => {
+    if (initialTranspose === 12) applyOctave(1);
+    else if (initialTranspose === -12) applyOctave(-1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const gotoNextSuspect = () => {
     const list = summary?.review_bars ?? [];
@@ -945,22 +976,43 @@ export default function ScoreEditor({
         </p>
       ) : null}
 
-      {/* 원클릭 조옮김 */}
-      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 rounded-[10px] border border-line bg-surface px-2.5 py-1.5" data-score-transpose>
-        <label className="flex items-center gap-1 text-[0.74rem] font-bold">
-          조옮김(반음)
-          <select aria-label="조옮김 반음" className="score-ctl text-[0.74rem]" value={transposeN} onChange={(e) => setTransposeN(Number(e.target.value))} data-score-transpose-select>
-            {Array.from({ length: 25 }, (_, i) => i - 12).map((n) => (
-              <option key={n} value={n}>
-                {n > 0 ? `+${n}` : n}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button type="button" className="btn-sub px-2.5 py-1 text-[0.74rem]" disabled={transposeN === 0} onClick={applyTranspose} data-score-transpose-apply>
-          조옮김 적용
-        </button>
-        <span className="text-[0.64rem] text-muted">음표·코드·조표를 함께 옮깁니다(음역을 벗어나면 거절)</span>
+      {/* 원클릭 조옮김 + 옥타브 빠른 선택 */}
+      <div className="mt-2.5 grid gap-1.5 rounded-[10px] border border-line bg-surface px-2.5 py-1.5" data-score-transpose>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <label className="flex items-center gap-1 text-[0.74rem] font-bold">
+            조옮김(반음)
+            <select aria-label="조옮김 반음" className="score-ctl text-[0.74rem]" value={transposeN} onChange={(e) => setTransposeN(Number(e.target.value))} data-score-transpose-select>
+              {Array.from({ length: 25 }, (_, i) => i - 12).map((n) => (
+                <option key={n} value={n}>
+                  {n > 0 ? `+${n}` : n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className="btn-sub px-2.5 py-1 text-[0.74rem]" disabled={transposeN === 0} onClick={applyTranspose} data-score-transpose-apply>
+            조옮김 적용
+          </button>
+          <span className="text-[0.64rem] text-muted">음표·코드·조표를 함께 옮깁니다(음역을 벗어나면 거절)</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-line pt-1.5" role="group" aria-label="옥타브 선택" data-score-editor-octave>
+          <span className="text-[0.74rem] font-bold">옥타브</span>
+          {([-1, 0, 1] as const).map((off) => {
+            const on = octaveUsed === off;
+            return (
+              <button
+                key={off}
+                type="button"
+                aria-pressed={on}
+                className={`min-h-[40px] min-w-[48px] rounded-full border px-3 text-[0.76rem] font-bold ${on ? "border-primary bg-primary text-white" : "border-line bg-surface2 text-muted"}`}
+                onClick={() => applyOctave(off)}
+                data-score-editor-octave-btn={off}
+              >
+                {off === -1 ? "−1" : off === 0 ? "원음" : "+1"}
+              </button>
+            );
+          })}
+          <span className="text-[0.64rem] leading-snug text-muted [word-break:keep-all]">누르면 바로 악보가 한 옥타브 옮겨져요 · [원음]은 처음 위치로 되돌리기 (저장 전까지는 바꿔 볼 수 있어요)</span>
+        </div>
       </div>
 
       {/* 검산 재생 (Web Audio API) */}

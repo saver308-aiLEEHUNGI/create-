@@ -645,3 +645,66 @@ export function transposeScore(score: ScoreJson, semitones: number): TransposeRe
   outScore.review_summary = computeReviewSummary(outScore);
   return { ok: true, score: outScore, key };
 }
+
+/**
+ * 옥타브만 통째로 옮긴다(±1옥타브) — 음이름·임시표·조표·코드는 그대로 두고 오선 위 아래로 한 옥타브만 이동.
+ *   · 화면 미리보기·사진(PNG)의 `옥타브 -1 / 원음 / +1` 버튼과 편집기의 옥타브 빠른 선택이 같은 함수를 쓴다.
+ *   · 반음 조옮김(transposeScore)과 달리 음역 거절이 없다(표시용). 단 옥타브가 0~9 밖으로 가는 음은 그 자리에 둔다.
+ *   · 붙임줄로 이어진 음도 같은 간격으로 함께 옮겨져 붙임줄이 유지된다.
+ */
+export function transposeOctave(score: ScoreJson, octaves: number): ScoreJson {
+  const off = Number.isFinite(octaves) ? Math.trunc(octaves) : 0;
+  if (off === 0) return score;
+  const shiftBars = (bars: ScoreBar[]): ScoreBar[] =>
+    bars.map((bar) => ({
+      ...bar,
+      events: bar.events.map((ev) => {
+        if (ev.rest || !ev.step) return { ...ev };
+        const octave = (ev.octave ?? 4) + off;
+        if (octave < 0 || octave > 9) return { ...ev };
+        return { ...ev, octave, midi: midiOf(ev.step, ev.alter ?? 0, octave) };
+      }),
+    }));
+  return {
+    ...score,
+    bars: shiftBars(score.bars),
+    satb: score.satb ? { S: shiftBars(score.satb.S), A: shiftBars(score.satb.A), T: shiftBars(score.satb.T), B: shiftBars(score.satb.B) } : score.satb,
+    duet: score.duet ? { S: shiftBars(score.duet.S), A: shiftBars(score.duet.A) } : score.duet,
+  };
+}
+
+export interface LowRegisterInfo {
+  /** 멜로디 음표 수(쉼표 제외) */
+  total: number;
+  /** 덧줄 2개 이상인 낮은 음(G3=55 이하) 개수 */
+  lowG3: number;
+  /** 낮은음자리표 부근(C4=60 미만) 개수 */
+  belowC4: number;
+  /** 악보가 한 옥타브 낮게 만들어졌을 수 있는지 — 낮은 음이 많거나 중앙값이 C4 이하이고 아래쪽 25%가 C4 미만 */
+  low: boolean;
+}
+
+/**
+ * 멜로디의 낮은 음 분포를 센다 — 완성 악보 미리보기에서 "한 옥타브 낮게 나온 것 같아요" 안내를 강조할지 판단.
+ *   · G3(55) 이하(높은음자리표 오선 아래 덧줄 2개 이상)가 3개 이상이고 전체의 15% 이상이면 낮음
+ *   · 또는 중앙값이 C4(60) 이하이면서 아래쪽 25%가 C4 미만이면 낮음(엔진의 저음 +1옥타브 보정 기준과 같은 취지)
+ */
+export function analyzeLowRegister(score: ScoreJson): LowRegisterInfo {
+  const midis: number[] = [];
+  for (const bar of score.bars ?? []) {
+    for (const ev of bar.events ?? []) {
+      if (ev.rest || !ev.step) continue;
+      const m = typeof ev.midi === "number" && Number.isFinite(ev.midi) ? ev.midi : midiOf(ev.step, ev.alter ?? 0, ev.octave ?? 4);
+      if (Number.isFinite(m)) midis.push(m);
+    }
+  }
+  const total = midis.length;
+  const lowG3 = midis.filter((m) => m <= 55).length;
+  const belowC4 = midis.filter((m) => m < 60).length;
+  if (total < 4) return { total, lowG3, belowC4, low: false };
+  const sorted = [...midis].sort((a, b) => a - b);
+  const median = sorted[Math.floor(total / 2)];
+  const p25 = sorted[Math.floor(total / 4)];
+  const low = (lowG3 >= 3 && lowG3 / total >= 0.15) || (median <= 60 && p25 < 60);
+  return { total, lowG3, belowC4, low };
+}

@@ -9,10 +9,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ScoreEditor from "./ScoreEditor";
 import ScoreResultView, { ScoreFileButton } from "./ScoreResultView";
+import { TimedSyncBadge } from "./TimedSyncBadge";
 import { QuotaBar } from "./QuotaBar";
 import { FULL_LYRICS_GATE_REASON, FullLyricsImportBox } from "./FullLyricsImport";
 import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gate";
-import { loadSongLyrics, saveSongLyrics } from "@/lib/lyrics-memory";
+import {
+  clearSongTimedLyrics,
+  loadSongLyrics,
+  loadSongTimedLyrics,
+  saveSongLyrics,
+  saveSongTimedLyrics,
+  timedLyricsMatchLyrics,
+  type TimedLyricsSource,
+} from "@/lib/lyrics-memory";
 import { SCORE_FILE_LABEL, scoreFetch, scoreFileName, type ScoreDetailResponse, type ScoreListResponse, type ScoreQuota } from "@/lib/score/client";
 import type { ScoreEdited } from "@/lib/score/client";
 import {
@@ -132,6 +141,8 @@ export default function ScorePanel({
   const [jobs, setJobs] = useState<Job[]>([]);
   const [lyrics, setLyrics] = useState(initialLyrics);
   const [timedLines, setTimedLines] = useState<TimedLyricLine[]>([]);
+  /** 지금 timedLines 의 출처 — "lyricsync"(영상에서 맞춘 싱크) | "file"(가사 파일·가져오기 타임코드) */
+  const [timedSource, setTimedSource] = useState<TimedLyricsSource | null>(null);
   const [lyricsFileMsg, setLyricsFileMsg] = useState("");
   const [lyricsFileErr, setLyricsFileErr] = useState("");
   const [feel, setFeel] = useState("");
@@ -149,7 +160,7 @@ export default function ScorePanel({
   const editorDirty = useRef(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [editor, setEditor] = useState<{ jobId: string; detail: ScoreDetailResponse } | null>(null);
+  const [editor, setEditor] = useState<{ jobId: string; detail: ScoreDetailResponse; transpose?: number } | null>(null);
   const [loadingJob, setLoadingJob] = useState<string | null>(null);
   // 🎤 전체 가사 가져오기(필수) — 곡을 올린 직후 전체 가사를 가져와야 악보 만들기가 열린다.
   // 상태 구분: imported(AI 가져옴) · manual(직접 넣은 가사 2줄·20자 이상) · no_vocal(보컬 없는 곡) · none(잠김).
@@ -161,6 +172,15 @@ export default function ScorePanel({
     if (saved) {
       setLyrics(saved.lyrics);
       setLyricsImportState(saved.state);
+    }
+    // 🎼 영상에서 맞춘 싱크(또는 가사 파일 타임코드)가 같은 곡에 저장돼 있고 글자가 맞으면 자동으로 연결한다
+    const linked = loadSongTimedLyrics(trackId);
+    if (linked && timedLyricsMatchLyrics(linked.timedLines, saved?.lyrics ?? initialLyrics ?? "")) {
+      setTimedLines(linked.timedLines);
+      setTimedSource(linked.source);
+    } else {
+      setTimedLines([]);
+      setTimedSource(null);
     }
   }, [trackId, open]); // 패널을 열 때마다 다시 읽는다 — 영상 쪽에서 방금 넣은 가사도 반영
   const lyricsReadyRef = useRef(false);
@@ -188,6 +208,21 @@ export default function ScorePanel({
   const onDirty = useCallback((d: boolean) => {
     editorDirty.current = d;
   }, []);
+  /** 연결된 싱크 타임코드 해제 — 이 곡의 저장 타임코드도 지우고, 같은 타임코드는 다시 자동으로 붙지 않게 기억한다 */
+  function clearTimed() {
+    const prev = timedLines;
+    setTimedLines([]);
+    setTimedSource(null);
+    setLyricsFileMsg("");
+    clearSongTimedLyrics(trackId, prev);
+  }
+
+  /** 🔁 다시 만들기 — 같은 곡·가사·싱크 타임코드를 그대로 두고 악보 만들기 칸 맨 위로 올라간다 */
+  function scrollToMake() {
+    const el = document.querySelector("[data-score-panel]") as HTMLElement | null;
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   const leaveEditor = () => {
     if (editorDirty.current && !window.confirm("저장하지 않은 악보 변경이 있습니다. 버리고 나갈까요?")) return false;
     editorDirty.current = false;
@@ -260,7 +295,9 @@ export default function ScorePanel({
       }
       setLyrics(res.text.slice(0, 8000));
       setTimedLines(res.timed);
+      setTimedSource(res.timed.length ? "file" : null);
       setLyricsImportState("idle"); // 파일로 넣은 가사 = 직접 넣은 가사(manual) 기준으로 판정
+      if (res.timed.length) saveSongTimedLyrics(trackId, res.timed, "file", { force: true });
       setLyricsFileMsg(
         `${f.name} 읽음 · ${res.encoding === "euc-kr" ? "CP949(EUC-KR)" : "UTF-8"}${res.timed.length ? ` · 타임코드 ${res.timed.length}줄 인식(엔진 가사 정렬에 반영)` : " · 타임코드 없음"}`,
       );
@@ -342,13 +379,15 @@ export default function ScorePanel({
     setBusy(false);
   }
 
-  async function openEditor(jobId: string) {
-    if (editor?.jobId === jobId || !leaveEditor()) return;
+  async function openEditor(jobId: string, initialTranspose?: number) {
+    // 이미 같은 악보의 편집기가 열려 있고 옥타브 반영 요청도 아니면 그대로 둔다
+    if (editor?.jobId === jobId && initialTranspose === undefined) return;
+    if (editor && !leaveEditor()) return;
     setLoadingJob(jobId);
     setErr("");
     const r = await scoreFetch<ScoreDetailResponse>(`/api/score/${jobId}`);
     if (!r.ok || !r.data) setErr(scoreErrMsg(r.data ? "server" : "server", quota));
-    else setEditor({ jobId, detail: r.data });
+    else setEditor({ jobId, detail: r.data, transpose: initialTranspose });
     setLoadingJob(null);
   }
 
@@ -455,9 +494,10 @@ export default function ScorePanel({
               setLyricsFileErr("");
             }
             // 가져온 가사를 직접 고치면 옛 타임코드(가져온 시각)는 더 이상 맞지 않으므로 버린다
-            const dropTimed = timedLines.length > 0 && timedLines.map((l) => l.text).join("").replace(/\s+/g, "") !== v.replace(/\s+/g, "");
+            const dropTimed = timedLines.length > 0 && !timedLyricsMatchLyrics(timedLines, v);
             if (dropTimed) {
               setTimedLines([]);
+              setTimedSource(null);
               setLyricsFileMsg("");
             }
           }}
@@ -474,20 +514,11 @@ export default function ScorePanel({
               .filter((l) => typeof l.start === "number" && Number.isFinite(l.start))
               .map((l) => ({ start: l.start as number, end: typeof l.end === "number" ? l.end : (l.start as number) + 0.5, text: l.text }));
             setTimedLines(timed);
+            setTimedSource(timed.length ? "file" : null);
+            if (timed.length) saveSongTimedLyrics(trackId, timed, "file", { force: true });
           }}
         >
-          {timedLines.length ? (
-            <button
-              type="button"
-              className="btn-sub justify-self-start px-2 py-0.5 text-[0.66rem]"
-              onClick={() => {
-                setTimedLines([]);
-                setLyricsFileMsg("");
-              }}
-            >
-              타임코드 빼기
-            </button>
-          ) : null}
+          <TimedSyncBadge lines={timedLines} source={timedSource} trackId={trackId} onClear={clearTimed} />
         </FullLyricsImportBox>
       </div>
 
@@ -654,6 +685,8 @@ export default function ScorePanel({
                     files={j.files}
                     streamFiles={j.streamFiles}
                     version={j.edited ? `${j.edited.revised}:${j.edited.updated_at}` : 0}
+                    onEditWithOctave={j.has_score ? (sem) => void openEditor(j.id, sem) : undefined}
+                    onRemake={scrollToMake}
                   />
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {Object.entries(j.files).map(([k, u]) => (
@@ -684,7 +717,7 @@ export default function ScorePanel({
                 </>
               ) : null}
               {editor?.jobId === j.id ? (
-                <ScoreEditor jobId={j.id} initial={editor.detail} onClose={() => setEditor(null)} onChanged={onEditorChanged} onDirty={onDirty} />
+                <ScoreEditor jobId={j.id} initial={editor.detail} initialTranspose={editor.transpose} key={`${j.id}:${editor.transpose ?? 0}`} onClose={() => setEditor(null)} onChanged={onEditorChanged} onDirty={onDirty} />
               ) : null}
             </article>
           ))}

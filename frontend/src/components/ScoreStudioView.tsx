@@ -13,9 +13,18 @@ import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
 import { QuotaBar } from "@/components/QuotaBar";
 import { SongHub, WorkflowSteps } from "@/components/SongHub";
-import { loadSongLyrics, saveSongLyrics } from "@/lib/lyrics-memory";
+import {
+  clearSongTimedLyrics,
+  loadSongLyrics,
+  loadSongTimedLyrics,
+  saveSongLyrics,
+  saveSongTimedLyrics,
+  timedLyricsMatchLyrics,
+  type TimedLyricsSource,
+} from "@/lib/lyrics-memory";
 import ScoreEditor from "@/components/ScoreEditor";
 import ScoreResultView, { ScoreFileButton } from "@/components/ScoreResultView";
+import { TimedSyncBadge } from "@/components/TimedSyncBadge";
 import { FullLyricsImportBox } from "@/components/FullLyricsImport";
 import { ScoreNotice, scoreErrMsg } from "@/components/ScorePanel";
 import { DropZone } from "@/components/studio/StudioParts";
@@ -76,6 +85,8 @@ export function ScoreStudioView() {
 
   const [lyrics, setLyrics] = useState("");
   const [timedLines, setTimedLines] = useState<TimedLyricLine[]>([]);
+  /** 지금 timedLines 의 출처 — "lyricsync"(영상에서 맞춘 싱크) | "file"(가사 파일·가져오기 타임코드) */
+  const [timedSource, setTimedSource] = useState<TimedLyricsSource | null>(null);
   const [lyricsFileMsg, setLyricsFileMsg] = useState("");
   const [lyricsFileErr, setLyricsFileErr] = useState("");
   const [lyricsImportState, setLyricsImportState] = useState<LyricsImportState>("idle");
@@ -90,7 +101,7 @@ export function ScoreStudioView() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [running, setRunning] = useState(false);
   const [activeTrack, setActiveTrack] = useState<{ id: string; title: string } | null>(null);
-  const [editor, setEditor] = useState<{ jobId: string; detail: ScoreDetailResponse } | null>(null);
+  const [editor, setEditor] = useState<{ jobId: string; detail: ScoreDetailResponse; transpose?: number } | null>(null);
   const [loadingJob, setLoadingJob] = useState<string | null>(null);
   const editorDirty = useRef(false);
   const lyricsSongRef = useRef<string>("");
@@ -204,8 +215,15 @@ export function ScoreStudioView() {
     setLyricsImportState(saved?.state ?? "idle");
     // 앞 곡의 타임코드가 이 곡의 가사와 섞이지 않게 항상 비운다
     setTimedLines([]);
+    setTimedSource(null);
     setLyricsFileMsg("");
     setLyricsFileErr("");
+    // 🎼 영상에서 맞춘 싱크(또는 가사 파일 타임코드)가 같은 곡에 저장돼 있고 글자가 맞으면 자동으로 연결한다
+    const linked = loadSongTimedLyrics(songId);
+    if (linked && timedLyricsMatchLyrics(linked.timedLines, saved?.lyrics ?? "")) {
+      setTimedLines(linked.timedLines);
+      setTimedSource(linked.source);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [songId, songs]);
   useEffect(() => {
@@ -234,6 +252,7 @@ export function ScoreStudioView() {
       setLyrics("");
       setLyricsImportState("idle");
       setTimedLines([]);
+      setTimedSource(null);
       return;
     }
     const s = songs.find((x) => x.id === id);
@@ -261,6 +280,7 @@ export function ScoreStudioView() {
         setLyrics("");
         setLyricsImportState("idle");
         setTimedLines([]);
+        setTimedSource(null);
         setLyricsFileMsg("");
         setLyricsFileErr("");
       }
@@ -290,13 +310,31 @@ export function ScoreStudioView() {
       }
       setLyrics(res.text.slice(0, 8000));
       setTimedLines(res.timed);
+      setTimedSource(res.timed.length ? "file" : null);
       setLyricsImportState("idle");
+      // 가사 파일에서 읽은 타임코드는 곡에 저장해 두고(파일 우선), 영상 싱크가 있어도 이 파일 타임코드를 쓴다
+      if (res.timed.length && currentTrackId) saveSongTimedLyrics(currentTrackId, res.timed, "file", { force: true });
       setLyricsFileMsg(
         `${f.name} 읽음 · ${res.encoding === "euc-kr" ? "CP949(EUC-KR)" : "UTF-8"}${res.timed.length ? ` · 타임코드 ${res.timed.length}줄` : ""}`,
       );
     } catch {
       setLyricsFileErr("가사 파일을 읽지 못했습니다. 파일을 확인해 주세요.");
     }
+  }
+
+  /** 연결된 싱크 타임코드 해제 — 이 곡의 저장 타임코드도 지우고, 같은 타임코드는 다시 자동으로 붙지 않게 기억한다 */
+  function clearTimed() {
+    const prev = timedLines;
+    setTimedLines([]);
+    setTimedSource(null);
+    setLyricsFileMsg("");
+    if (currentTrackId) clearSongTimedLyrics(currentTrackId, prev);
+  }
+
+  /** 🔁 다시 만들기 — 같은 곡·가사·싱크 타임코드를 그대로 두고 ③ 가사 넣기·악보 만들기 칸으로 올라간다 */
+  function scrollToMake() {
+    const el = document.querySelector('[data-score-step="3"]') as HTMLElement | null;
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   const leaveEditor = () => {
@@ -309,15 +347,17 @@ export function ScoreStudioView() {
     editorDirty.current = d;
   }, []);
 
-  async function openEditor(jobId: string) {
-    if (editor?.jobId === jobId || !leaveEditor()) return;
+  async function openEditor(jobId: string, initialTranspose?: number) {
+    // 이미 같은 악보의 편집기가 열려 있고 옥타브 반영 요청도 아니면 그대로 둔다
+    if (editor?.jobId === jobId && initialTranspose === undefined) return;
+    if (editor && !leaveEditor()) return;
     setLoadingJob(jobId);
     setErr("");
     const r = await scoreFetch<ScoreDetailResponse>(`/api/score/${jobId}`);
     if (!r.ok || !r.data) {
       setErr(scoreErrMsg("server", quota));
       setErrCode("server");
-    } else setEditor({ jobId, detail: r.data });
+    } else setEditor({ jobId, detail: r.data, transpose: initialTranspose });
     setLoadingJob(null);
   }
 
@@ -417,6 +457,7 @@ export function ScoreStudioView() {
         /* 방금 넣은 가사를 새 곡 번호에 저장 — 영상으로 넘어가도 다시 붙여넣지 않는다 */
         saveSongLyrics(init.songId, lyrics, lyricsImportState);
         lyricsSongRef.current = init.songId;
+        if (timedLines.length) saveSongTimedLyrics(init.songId, timedLines, timedSource ?? "file", { force: true });
         setSongs((prev) => [done.song, ...prev.filter((s) => s.id !== done.song.id)]);
         setSongId(init.songId);
         setFile(null);
@@ -631,9 +672,10 @@ export function ScoreStudioView() {
                 setLyricsFileMsg("");
                 setLyricsFileErr("");
               }
-              const dropTimed = timedLines.length > 0 && timedLines.map((l) => l.text).join("").replace(/\s+/g, "") !== v.replace(/\s+/g, "");
+              const dropTimed = timedLines.length > 0 && !timedLyricsMatchLyrics(timedLines, v);
               if (dropTimed) {
                 setTimedLines([]);
+                setTimedSource(null);
                 setLyricsFileMsg("");
               }
             }}
@@ -649,20 +691,11 @@ export function ScoreStudioView() {
                 .filter((l) => typeof l.start === "number" && Number.isFinite(l.start))
                 .map((l) => ({ start: l.start as number, end: typeof l.end === "number" ? l.end : (l.start as number) + 0.5, text: l.text }));
               setTimedLines(timed);
+              setTimedSource(timed.length ? "file" : null);
+              if (timed.length && currentTrackId) saveSongTimedLyrics(currentTrackId, timed, "file", { force: true });
             }}
           >
-            {timedLines.length ? (
-              <button
-                type="button"
-                className="btn-sub justify-self-start px-2 py-0.5 text-[0.66rem]"
-                onClick={() => {
-                  setTimedLines([]);
-                  setLyricsFileMsg("");
-                }}
-              >
-                타임코드 빼기
-              </button>
-            ) : null}
+            <TimedSyncBadge lines={timedLines} source={timedSource} trackId={currentTrackId} onClear={clearTimed} />
           </FullLyricsImportBox>
         </div>
 
@@ -752,6 +785,8 @@ export function ScoreStudioView() {
                       files={j.files}
                       streamFiles={j.streamFiles}
                       version={j.edited ? `${j.edited.revised}:${j.edited.updated_at}` : 0}
+                      onEditWithOctave={j.has_score ? (sem) => void openEditor(j.id, sem) : undefined}
+                      onRemake={scrollToMake}
                     />
                     <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
                       {mainFiles(j).map(([k, u]) => (
@@ -801,7 +836,7 @@ export function ScoreStudioView() {
                   </>
                 ) : null}
                 {editor?.jobId === j.id ? (
-                  <ScoreEditor jobId={j.id} initial={editor.detail} onClose={() => setEditor(null)} onChanged={onEditorChanged} onDirty={onDirty} />
+                  <ScoreEditor jobId={j.id} initial={editor.detail} initialTranspose={editor.transpose} key={`${j.id}:${editor.transpose ?? 0}`} onClose={() => setEditor(null)} onChanged={onEditorChanged} onDirty={onDirty} />
                 ) : null}
               </article>
             ))}

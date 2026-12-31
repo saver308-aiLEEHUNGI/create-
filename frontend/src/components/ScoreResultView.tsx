@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { scoreFetch, scoreFileName, type ScoreDetailResponse } from "@/lib/score/client";
-import type { ScoreJson } from "@/lib/score/score-model";
+import { analyzeLowRegister, transposeOctave, type ScoreJson } from "@/lib/score/score-model";
 import { buildScorePngs, buildScoreSheets, sheetVoices, type SheetVoiceId } from "@/lib/score/score-sheet";
 import {
   canPickFolder,
@@ -43,6 +43,8 @@ export default function ScoreResultView({
   files,
   streamFiles,
   version = 0,
+  onEditWithOctave,
+  onRemake,
 }: {
   jobId: string;
   title: string;
@@ -52,6 +54,10 @@ export default function ScoreResultView({
   streamFiles?: Record<string, string>;
   /** 수정본 저장 등으로 악보가 바뀌면 값을 바꿔 다시 불러오게 한다 */
   version?: string | number;
+  /** 「편집기에서 ±1옥타브 반영해 PDF 저장」 — 누르면 편집기를 그 옥타브(반음 ±12)로 열어 준다(부모가 악보 고치기를 연다) */
+  onEditWithOctave?: (semitones: number) => void;
+  /** 「🔁 다시 만들기」 — 같은 곡·가사·싱크 타임코드 그대로 악보 만들기 칸으로 올라간다 */
+  onRemake?: () => void;
 }) {
   const [detail, setDetail] = useState<ScoreDetailResponse | null>(null);
   const [detailErr, setDetailErr] = useState(false);
@@ -59,6 +65,8 @@ export default function ScoreResultView({
   const [page, setPage] = useState(0);
   const [big, setBig] = useState(false);
   const [voice, setVoice] = useState<SheetVoiceId>("melody");
+  /** 화면·사진 미리보기 전용 옥타브(-1 | 0 | +1) — 오선만 한 옥타브 위/아래로 그린다 */
+  const [octaveOffset, setOctaveOffset] = useState<-1 | 0 | 1>(0);
   const [msg, setMsg] = useState<Msg | null>(null);
   const [busy, setBusy] = useState<BusyKind>(null);
   const [progress, setProgress] = useState<{ done: number; total: number; name: string } | null>(null);
@@ -88,6 +96,21 @@ export default function ScoreResultView({
   }, []);
 
   const score: ScoreJson | null = detail?.score ?? null;
+  /* 수정본을 저장해 악보가 바뀌면 옥타브 선택을 원음(0)으로 되돌린다 — 저장된 PDF 와 미리보기가 어긋나지 않게 */
+  const versionRef = useRef(version);
+  useEffect(() => {
+    if (versionRef.current !== version) {
+      versionRef.current = version;
+      setOctaveOffset(0);
+    }
+  }, [version]);
+  const displayScore: ScoreJson | null = useMemo(
+    () => (score && octaveOffset !== 0 ? transposeOctave(score, octaveOffset) : score),
+    [score, octaveOffset],
+  );
+  const sheetTitle = octaveOffset === 0 ? title : `${title} (옥타브 ${octaveOffset > 0 ? "+1" : "-1"})`;
+  const lowInfo = useMemo(() => (displayScore ? analyzeLowRegister(displayScore) : null), [displayScore]);
+  const lowHighlight = Boolean(lowInfo?.low);
   const effFiles = detail?.files && Object.keys(detail.files).length ? detail.files : files;
   const effStream = detail?.streamFiles ?? streamFiles ?? {};
   const docKey = useMemo(() => DOC_ORDER.find((k) => effFiles[k]) ?? Object.keys(effFiles)[0] ?? "", [effFiles]);
@@ -98,10 +121,10 @@ export default function ScoreResultView({
   const pickedVoice: SheetVoiceId = voices.some((v) => v.id === voice) ? voice : "melody";
   const sheets = useMemo(
     () =>
-      score
-        ? buildScoreSheets(score, { barsPerRow: isMobile ? 1 : 2, maxHeight: isMobile ? 5200 : 2600, title, voices: [pickedVoice] })
+      displayScore
+        ? buildScoreSheets(displayScore, { barsPerRow: isMobile ? 1 : 2, maxHeight: isMobile ? 5200 : 2600, title: sheetTitle, voices: [pickedVoice] })
         : [],
-    [score, isMobile, title, pickedVoice],
+    [displayScore, isMobile, sheetTitle, pickedVoice],
   );
   const safePage = Math.max(0, Math.min(page, sheets.length - 1));
   const [sheetUrl, setSheetUrl] = useState("");
@@ -143,28 +166,38 @@ export default function ScoreResultView({
     };
   }, [docKey, detail]);
 
-  const pngCacheRef = useRef<{ score: ScoreJson; promise: Promise<{ name: string; blob: Blob }[]> } | null>(null);
+  const pngCacheRef = useRef<{ score: ScoreJson; offset: number; promise: Promise<{ name: string; blob: Blob }[]> } | null>(null);
   const prepareImages = useCallback((): Promise<{ name: string; blob: Blob }[]> => {
-    if (!score) return Promise.reject(new Error("no score"));
-    if (pngCacheRef.current?.score === score) return pngCacheRef.current.promise;
-    const promise = buildScorePngs(score, title);
-    pngCacheRef.current = { score, promise };
+    if (!displayScore) return Promise.reject(new Error("no score"));
+    if (pngCacheRef.current?.score === displayScore && pngCacheRef.current.offset === octaveOffset) return pngCacheRef.current.promise;
+    const promise = buildScorePngs(displayScore, sheetTitle);
+    pngCacheRef.current = { score: displayScore, offset: octaveOffset, promise };
     promise.catch(() => {
       if (pngCacheRef.current?.promise === promise) pngCacheRef.current = null;
     });
     return promise;
-  }, [score, title]);
+  }, [displayScore, octaveOffset, sheetTitle]);
   useEffect(() => {
-    if (!score) return;
+    if (!displayScore) return;
     const t = setTimeout(() => {
       prepareImages().catch(() => {});
     }, 80);
     return () => clearTimeout(t);
-  }, [score, prepareImages]);
+  }, [displayScore, prepareImages]);
+
+  /* 옥타브를 바꿔 보고 있을 때 문서(PDF)·폴더 저장은 '원음 그대로'라는 것을 한 번 더 확인한다 */
+  function confirmOriginalPdf(): boolean {
+    if (octaveOffset === 0) return true;
+    const label = octaveOffset > 0 ? "+1" : "-1";
+    return window.confirm(
+      `화면은 옥타브 ${label}로 보고 있지만 문서(PDF)와 폴더 저장은 원음 그대로예요.\n옥타브 ${label}를 PDF에 넣으려면 ‘편집기에서 ${label}옥타브 반영해 PDF 저장’을 누르세요.\n\n지금 원음 그대로 저장할까요?`,
+    );
+  }
 
   /* ── 📄 문서(PDF)로 저장 ── */
   async function onSaveDoc() {
     if (!docKey || busy) return;
+    if (!confirmOriginalPdf()) return;
     setMsg(null);
     setBusy("doc");
     try {
@@ -207,6 +240,7 @@ export default function ScoreResultView({
   /* ── 📁 저장할 폴더 고르기 ── */
   async function onSaveFolder() {
     if (!docKey || busy) return;
+    if (!confirmOriginalPdf()) return;
     setMsg(null);
     setBusy("folder");
     try {
@@ -282,6 +316,69 @@ export default function ScoreResultView({
             ) : null}
           </div>
         </div>
+
+        {score ? (
+          <div className="mt-1.5 grid gap-1" data-score-octave-box>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="옥타브 옮기기" data-score-octave-group>
+              <span className="text-[0.76rem] font-bold">옥타브</span>
+              {([-1, 0, 1] as const).map((off) => {
+                const on = octaveOffset === off;
+                return (
+                  <button
+                    key={off}
+                    type="button"
+                    aria-pressed={on}
+                    className={`min-h-[44px] min-w-[60px] rounded-full border px-3 text-[0.8rem] font-extrabold ${on ? "border-primary bg-primary text-white" : "border-line bg-surface2 text-muted"}`}
+                    onClick={() => setOctaveOffset(off)}
+                    data-score-octave={off}
+                  >
+                    {off === -1 ? "−1 옥타브" : off === 0 ? "원음" : "+1 옥타브"}
+                  </button>
+                );
+              })}
+              <span className="min-w-0 text-[0.66rem] font-semibold text-muted" data-score-octave-state>
+                {octaveOffset === 0 ? "지금: 원음" : `지금: 옥타브 ${octaveOffset > 0 ? "+1" : "-1"} (오선이 ${octaveOffset > 0 ? "위" : "아래"}로 한 옥타브 이동)`}
+              </span>
+            </div>
+            <p
+              role={lowHighlight ? "note" : undefined}
+              className={`min-w-0 rounded-[10px] px-2.5 py-1.5 text-[0.72rem] leading-snug [word-break:keep-all] ${
+                lowHighlight ? "border border-gold bg-gold/10 font-bold text-gold" : "text-muted"
+              }`}
+              data-score-octave-tip
+              data-low={lowHighlight ? "1" : "0"}
+            >
+              {lowHighlight
+                ? `🔎 지금 악보는 낮은 음(덧줄 2개 이상)이 ${lowInfo?.lowG3 ?? 0}개 보여요 — 한 옥타브 낮게 만들어졌을 수 있어요. `
+                : "💡 "}
+              악보가 한 옥타브 낮게(오선 아래 덧줄 많게) 나오면 [+1]을 눌러 바로 올려 확인하고, 저장하거나 다시 만들어 맞추실 수 있어요.
+            </p>
+            {octaveOffset !== 0 ? (
+              <div
+                className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-[10px] border border-gold bg-gold/10 px-2.5 py-1.5 text-[0.72rem] font-semibold text-gold"
+                data-score-octave-pdf-note
+              >
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  지금 ‘옥타브 {octaveOffset > 0 ? "+1" : "-1"}’은 화면과 사진 미리보기에만 적용돼요. 문서(PDF)는 아직 원음 그대로예요.
+                </span>
+                {onEditWithOctave ? (
+                  <button
+                    type="button"
+                    className="btn-sub min-h-[40px] shrink-0 px-3 py-1 text-[0.72rem]"
+                    onClick={() => onEditWithOctave(octaveOffset * 12)}
+                    data-score-octave-apply-pdf
+                  >
+                    ✏️ 편집기에서 {octaveOffset > 0 ? "+1" : "-1"}옥타브 반영해 PDF 저장
+                  </button>
+                ) : (
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    PDF에도 반영하려면 [✏️ 악보 고치기]에서 옥타브 {octaveOffset > 0 ? "+1" : "-1"}로 옮겨 저장해 주세요.
+                  </span>
+                )}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         {!score ? (
           detailErr ? (
@@ -359,9 +456,14 @@ export default function ScoreResultView({
         <button type="button" className="btn-sub px-3 py-1.5 text-[0.76rem]" onClick={() => void onSaveFolder()} disabled={!docKey || busy !== null} data-score-save-folder>
           {busy === "folder" ? (progress ? `저장하는 중… ${progress.done}/${progress.total}` : "폴더 고르는 중…") : "📁 저장할 폴더 고르기"}
         </button>
+        {onRemake ? (
+          <button type="button" className="btn-sub min-h-[40px] px-3 py-1.5 text-[0.76rem]" onClick={onRemake} data-score-remake>
+            🔁 다시 만들기
+          </button>
+        ) : null}
       </div>
       <p className="text-[0.68rem] leading-relaxed text-muted" data-score-save-note>
-        문서(PDF)나 사진(이미지) 폴더에 바로 저장할 수 있어요.
+        문서(PDF)나 사진(이미지) 폴더에 바로 저장할 수 있어요. 🔁 다시 만들기를 누르면 같은 곡·가사·싱크 타임코드를 그대로 두고 다시 만들 수 있어요.
       </p>
       {msg ? (
         <p

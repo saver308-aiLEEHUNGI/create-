@@ -138,6 +138,24 @@ export async function GET(req: Request) {
     }
   }
 
+  /* 🎼 악보로 이어 줄 수 있는 '영상에서 맞춘 싱크' 줄 시각 — 엔진이 적힌 시각을 그대로 쓴 영상(lrc·manual·even)만.
+     align·energy 는 엔진이 안에서 다시 맞춘 시각이라 저장된 줄 시각과 달라 넘기지 않는다(잘못된 시각을 악보에 힌트로 주지 않게).
+     목록이 크지 않게 가장 최근 믿을 수 있는 완성 영상 1건에만 싣는다. */
+  const trustedSyncRow = rows.find((row) => {
+    const src = row.result?.sync_source;
+    return (
+      row.status === "done" &&
+      Boolean(row.result?.mp4_key) &&
+      (src === "lrc" || src === "manual" || src === "even") &&
+      Array.isArray(row.sync?.lines) &&
+      row.sync!.lines!.length > 0
+    );
+  });
+  const syncLinesOf = (row: JobRow) =>
+    trustedSyncRow && row.id === trustedSyncRow.id
+      ? trustedSyncRow.sync!.lines!.slice(0, 120).map((l) => ({ t: Number(l.t), end: Number(l.end), text: String(l.text ?? "") }))
+      : null;
+
   const jobs = await Promise.all(
     rows.map(async (row) => {
       const res = row.result ?? null;
@@ -165,6 +183,7 @@ export async function GET(req: Request) {
         sync_mode: row.sync?.mode ?? null,
         lines: Array.isArray(row.sync?.lines) ? row.sync!.lines!.length : 0,
         english_lines: Array.isArray(row.sync?.lines) ? row.sync!.lines!.filter((l) => l.text_en).length : 0,
+        sync_lines: syncLinesOf(row),
         created_at: row.created_at,
         finished_at: row.finished_at,
         expires_at: row.expires_at,
