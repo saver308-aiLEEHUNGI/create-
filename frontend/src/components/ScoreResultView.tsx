@@ -96,7 +96,10 @@ export default function ScoreResultView({
   const voices = useMemo(() => (score ? sheetVoices(score) : []), [score]);
   const pickedVoice: SheetVoiceId = voices.some((v) => v.id === voice) ? voice : "melody";
   const sheets = useMemo(
-    () => (score ? buildScoreSheets(score, { barsPerRow: isMobile ? 1 : 2, maxHeight: 2600, title, voices: [pickedVoice] }) : []),
+    () =>
+      score
+        ? buildScoreSheets(score, { barsPerRow: isMobile ? 1 : 2, maxHeight: isMobile ? 5200 : 2600, title, voices: [pickedVoice] })
+        : [],
     [score, isMobile, title, pickedVoice],
   );
   const safePage = Math.max(0, Math.min(page, sheets.length - 1));
