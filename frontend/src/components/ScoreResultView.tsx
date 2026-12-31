@@ -67,6 +67,7 @@ export default function ScoreResultView({
   useEffect(() => {
     let alive = true;
     setDetailErr(false);
+    setDetail(null); // 수정본을 저장하면 앞 악보의 그림·파일 주소를 바로 버린다
     (async () => {
       const r = await scoreFetch<ScoreDetailResponse>(`/api/score/${jobId}`);
       if (!alive) return;
@@ -124,21 +125,23 @@ export default function ScoreResultView({
 
   /* ── 미리 받아 두기: 문서(PDF) 내용 · 사진(PNG) ──
      저장 창(휴대폰은 저장할 곳 고르기)이 사용자 클릭 직후에 열려야 하므로 미리 만들어 둔다 */
-  const pdfBlobRef = useRef<Record<string, Blob>>({});
+  const pdfBlobRef = useRef<{ url: string; blob: Blob } | null>(null);
+  /** 지금 악보의 파일일 때만 쓴다 — 수정본을 저장한 뒤 예전 PDF 가 저장되지 않게 */
+  const readyPdf = () => (pdfBlobRef.current && detail && pdfBlobRef.current.url === effStream[docKey] ? pdfBlobRef.current.blob : undefined);
   useEffect(() => {
-    const url = effStream[docKey];
-    if (!url || pdfBlobRef.current[docKey]) return;
+    const url = detail?.streamFiles?.[docKey];
+    if (!url || pdfBlobRef.current?.url === url) return;
     let alive = true;
     fetch(url, { credentials: "same-origin" })
       .then((r) => (r.ok ? r.blob() : null))
       .then((b) => {
-        if (alive && b && b.size > 0) pdfBlobRef.current[docKey] = b;
+        if (alive && b && b.size > 0) pdfBlobRef.current = { url, blob: b };
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [docKey, effStream]);
+  }, [docKey, detail]);
 
   const pngCacheRef = useRef<{ score: ScoreJson; promise: Promise<{ name: string; blob: Blob }[]> } | null>(null);
   const prepareImages = useCallback((): Promise<{ name: string; blob: Blob }[]> => {
@@ -171,7 +174,7 @@ export default function ScoreResultView({
         kind: "document",
         fetchUrl: effStream[docKey],
         fallbackUrl: effFiles[docKey],
-        blob: pdfBlobRef.current[docKey],
+        blob: readyPdf(),
       });
       const m = describeResult(r, "문서(PDF)");
       if (m) setMsg(m);
@@ -214,7 +217,7 @@ export default function ScoreResultView({
           kind: "document",
           fetchUrl: effStream[docKey],
           fallbackUrl: effFiles[docKey],
-          blob: pdfBlobRef.current[docKey],
+          blob: readyPdf(),
         });
         if (r.reason === "aborted") return;
         if (r.ok) {
@@ -232,7 +235,7 @@ export default function ScoreResultView({
         kind: kindOfName(scoreFileName(title, k)),
         fetchUrl: effStream[k],
         fallbackUrl: u,
-        blob: k === docKey ? pdfBlobRef.current[docKey] : undefined,
+        blob: k === docKey ? readyPdf() : undefined,
       }));
       const r = await saveAllToFolder(items, (done, total, name) => setProgress({ done, total, name }), "documents");
       if (r.reason === "aborted") return;
@@ -390,18 +393,22 @@ export function ScoreFileButton({
   children: ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
   async function onClick() {
     if (busy) return;
     setBusy(true);
+    setNote("");
     try {
-      await saveFromUrl({ name, fetchUrl: streamUrl, fallbackUrl: url });
+      const r = await saveFromUrl({ name, fetchUrl: streamUrl, fallbackUrl: url });
+      if (r.ok) setNote("✅ ");
+      else if (r.reason !== "aborted") setNote("⚠️ 저장 실패 · ");
     } finally {
       setBusy(false);
     }
   }
   return (
     <button type="button" className={className} onClick={() => void onClick()} disabled={busy} data-score-file={fileKey} title={`${name} 저장`}>
-      {busy ? "저장하는 중…" : children}
+      {busy ? "저장하는 중…" : <>{note}{children}</>}
     </button>
   );
 }

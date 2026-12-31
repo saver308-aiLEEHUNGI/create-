@@ -224,7 +224,7 @@ export default function ScoreEditor({
   jobId: string;
   initial: ScoreDetailResponse;
   onClose: () => void;
-  onChanged?: (files: Record<string, string>, edited: ScoreEdited | null) => void;
+  onChanged?: (files: Record<string, string>, edited: ScoreEdited | null, streamFiles?: Record<string, string>) => void;
   /** 저장하지 않은 변경이 있는지 알려 준다 (접기·닫기 전에 묻기 위해) */
   onDirty?: (dirty: boolean) => void;
 }) {
@@ -785,7 +785,7 @@ export default function ScoreEditor({
       setMissingFiles(r.data.missingFiles ?? []);
       setDirty(false);
       setMsg(`저장했습니다. 수정본 PDF·MusicXML·검산·파트 연습 음원을 다시 만들었습니다. (수정 ${r.data.edited?.revised ?? 1}회차)`);
-      onChanged?.(r.data.files ?? files, r.data.edited ?? null);
+      onChanged?.(r.data.files ?? files, r.data.edited ?? null, r.data.streamFiles);
     }
     setSaving(false);
   }
@@ -807,7 +807,7 @@ export default function ScoreEditor({
       setMissingFiles([]);
       setDirty(false);
       setMsg("처음 초안으로 되돌렸습니다.");
-      onChanged?.(r.data.files ?? files, null);
+      onChanged?.(r.data.files ?? files, null, r.data.streamFiles);
     }
     setReverting(false);
   }

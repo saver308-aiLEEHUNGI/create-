@@ -16,13 +16,16 @@ export interface SheetPage {
   height: number;
 }
 
+/** treble8 = 아래에 8이 붙은 높은음자리표(테너) — 실제 소리보다 한 옥타브 위에 적는다. 엔진 PDF 의 테너와 같다 */
+export type SheetClef = "treble" | "treble8" | "bass";
+
 export type SheetVoiceId = "melody" | "S" | "A" | "T" | "B";
 
 export interface SheetVoice {
   id: SheetVoiceId;
   label: string;
   bars: ScoreBar[];
-  clef: "treble" | "bass";
+  clef: SheetClef;
 }
 
 export interface SheetSection {
@@ -57,6 +60,32 @@ const SOFT = "#64748b";
 const STAFF = "#94a3b8";
 const CHORD = "#b45309";
 
+/** 줄 맨 앞 음자리표 자리(마디 좌표 단위) */
+const CLEF_W0 = 26;
+
+function clefOf(v: SheetVoiceId): SheetClef {
+  return v === "B" ? "bass" : v === "T" ? "treble8" : "treble";
+}
+
+/** 줄 맨 앞의 오선 + 음자리표 (글꼴에 기대지 않게 선으로 직접 그린다) */
+export function clefSvg(clef: SheetClef): string {
+  const lines = [36, 44, 52, 60, 68].map((y) => `<line x1="0" x2="${CLEF_W0 + 4}" y1="${y}" y2="${y}" stroke="${STAFF}" stroke-width="1"/>`).join("");
+  if (clef === "bass") {
+    return (
+      `<g data-clef="bass">${lines}<circle cx="6" cy="44" r="2.4" fill="${INK}"/>` +
+      `<path d="M5 44 C4 38 10 35.5 13.5 37.5 C19 41 17 54 5 63" fill="none" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>` +
+      `<circle cx="21" cy="40" r="1.4" fill="${INK}"/><circle cx="21" cy="48" r="1.4" fill="${INK}"/></g>`
+    );
+  }
+  return (
+    `<g data-clef="${clef}">${lines}` +
+    `<path d="M11.5 63.5 C8 63.5 7.5 57.5 12 57 C17 56.5 19 62 17.5 65 C15.5 69 8 69.5 5.5 64.5 C2.5 57.5 8 52 12 47.5 C15.5 43.5 16.5 36.5 14 31 C10.5 34 9.5 40 10.5 45.5 L14 71.5 C14.5 76.5 10 77.5 8.5 75" fill="none" stroke="${INK}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `<circle cx="9" cy="74" r="1.8" fill="${INK}"/>` +
+    (clef === "treble8" ? `<text x="12" y="87" font-size="10" font-weight="700" text-anchor="middle" fill="${INK}">8</text>` : "") +
+    `</g>`
+  );
+}
+
 function esc(s: string): string {
   return String(s ?? "")
     .replace(/&/g, "&amp;")
@@ -78,7 +107,7 @@ export function scoreSections(score: ScoreJson): SheetSection[] {
         id: v,
         label: VOICE_LABEL[v],
         bars: score.satb?.[v] ?? [],
-        clef: v === "B" ? "bass" : "treble",
+        clef: clefOf(v),
       })),
     });
   } else if (score.duet) {
@@ -101,7 +130,7 @@ export function sheetVoices(score: ScoreJson): SheetVoice[] {
   const out: SheetVoice[] = [{ id: "melody", label: "1부 멜로디", bars: score.bars, clef: "treble" }];
   if (score.satb) {
     for (const v of ["S", "A", "T", "B"] as const) {
-      out.push({ id: v, label: VOICE_LABEL[v], bars: score.satb[v] ?? [], clef: v === "B" ? "bass" : "treble" });
+      out.push({ id: v, label: VOICE_LABEL[v], bars: score.satb[v] ?? [], clef: clefOf(v) });
     }
   } else if (score.duet) {
     for (const v of ["S", "A"] as const) {
@@ -111,9 +140,9 @@ export function sheetVoices(score: ScoreJson): SheetVoice[] {
   return out;
 }
 
-function yOf(step: string, octave: number, clef: "treble" | "bass"): number {
+function yOf(step: string, octave: number, clef: SheetClef): number {
   // 계이름 자리(diatonic index): C=0 … B=6. 오선 맨 아래 줄: 높은음자리 E4(30), 낮은음자리 G2(18)
-  const bottomD = clef === "bass" ? 2 * 7 + 4 : 4 * 7 + 2;
+  const bottomD = clef === "bass" ? 2 * 7 + 4 : clef === "treble8" ? 3 * 7 + 2 : 4 * 7 + 2;
   const d = octave * 7 + STEPS.indexOf(step as NoteStep);
   return 68 - (d - bottomD) * 4;
 }
@@ -123,7 +152,7 @@ function num(n: number): string {
 }
 
 /** 마디 하나를 240×142 좌표에 그린다 (ScoreEditor 의 BarPreview 와 같은 모양) */
-export function barSvg(bar: ScoreBar, index: number, beats: number, clef: "treble" | "bass", opts: { chords?: boolean } = {}): string {
+export function barSvg(bar: ScoreBar, index: number, beats: number, clef: SheetClef, opts: { chords?: boolean } = {}): string {
   const B = Math.max(1, beats * 4);
   const xOf = (pos: number) => 22 + (pos / B) * 200;
   const parts: string[] = [];
@@ -146,7 +175,8 @@ export function barSvg(bar: ScoreBar, index: number, beats: number, clef: "trebl
   parts.push(`<line x1="4" x2="4" y1="36" y2="68" stroke="${STAFF}" stroke-width="1"/>`);
   parts.push(`<line x1="236" x2="236" y1="36" y2="68" stroke="${STAFF}" stroke-width="1"/>`);
 
-  for (const ev of bar.events) {
+  for (let i = 0; i < bar.events.length; i++) {
+    const ev = bar.events[i];
     const x = xOf(ev.pos ?? 0);
     if (ev.rest) {
       parts.push(`<text x="${num(x + 3)}" y="56" font-size="11" fill="${SOFT}">쉼</text>`);
@@ -157,9 +187,19 @@ export function barSvg(bar: ScoreBar, index: number, beats: number, clef: "trebl
     if (y > 68) for (let yy = 76; yy <= y + 1; yy += 8) parts.push(`<line x1="${num(x - 1)}" x2="${num(x + 11)}" y1="${yy}" y2="${yy}" stroke="${STAFF}" stroke-width="1"/>`);
     if (y < 36) for (let yy = 28; yy >= y - 1; yy -= 8) parts.push(`<line x1="${num(x - 1)}" x2="${num(x + 11)}" y1="${yy}" y2="${yy}" stroke="${STAFF}" stroke-width="1"/>`);
 
+    // 붙임줄 — 이어지는 같은 음은 다시 치지 않는다. 다음 마디로 넘어가면 마디 끝까지, 앞 마디에서 오면 마디 처음부터 그린다
+    const tieIn = ev.tie === "stop" || ev.tie === "continue";
+    const tieArc = (x0: number, x1: number) =>
+      parts.push(`<path data-tie="1" d="M${num(x0)} ${num(y + 6)} Q${num((x0 + x1) / 2)} ${num(y + 12)} ${num(x1)} ${num(y + 6)}" fill="none" stroke="${INK}" stroke-width="1.3"/>`);
+    if (tieIn && i === 0) tieArc(6, x + 3);
+    if (ev.tie === "start" || ev.tie === "continue") {
+      const nx = bar.events[i + 1];
+      tieArc(x + 7, nx && !nx.rest ? xOf(nx.pos ?? 0) + 3 : 235);
+    }
+
     const hollow = ev.dur >= 8;
     const alter = ev.alter ?? 0;
-    if (alter !== 0) parts.push(`<text x="${num(x - 12)}" y="${num(y + 3)}" font-size="11" fill="${INK}">${ALTER_SIGN[alter]}</text>`);
+    if (alter !== 0 && !tieIn) parts.push(`<text x="${num(x - 12)}" y="${num(y + 3)}" font-size="11" fill="${INK}">${ALTER_SIGN[alter]}</text>`);
     parts.push(
       `<ellipse cx="${num(x + 5)}" cy="${num(y)}" rx="4.8" ry="3.6" transform="rotate(-18 ${num(x + 5)} ${num(y)})" fill="${hollow ? "none" : INK}" stroke="${INK}" stroke-width="1.4"/>`,
     );
@@ -205,9 +245,10 @@ export function buildScoreSheets(score: ScoreJson, opts: SheetOptions = {}): She
   const blocks: Block[] = [];
   for (const sec of sections) {
     const multi = sec.voices.length > 1;
-    const gutter = multi ? 66 : 0;
-    const cellW = (SHEET_WIDTH - PAD * 2 - gutter) / barsPerRow;
-    const sc = cellW / CELL_W0;
+    const labelW = multi ? 66 : 0;
+    const sc = (SHEET_WIDTH - PAD * 2 - labelW) / (barsPerRow * CELL_W0 + CLEF_W0);
+    const cellW = CELL_W0 * sc;
+    const gutter = labelW + CLEF_W0 * sc;
     const cellH = CELL_H0 * sc;
     if (sec.title) {
       const secTitle: string = sec.title;
@@ -236,6 +277,7 @@ export function buildScoreSheets(score: ScoreJson, opts: SheetOptions = {}): She
             if (multi) {
               s += `<text x="${PAD}" y="${num(yTop + cellH / 2 + 4)}" font-size="13" font-weight="700" fill="#334155">${esc(v.label)}</text>`;
             }
+            if (rowBars.length) s += `<g transform="translate(${num(PAD + labelW)} ${num(yTop)}) scale(${sc.toFixed(4)})">${clefSvg(v.clef)}</g>`;
             for (let c = 0; c < rowBars.length; c++) {
               const bi = rowBars[c];
               const tx = PAD + gutter + c * cellW;

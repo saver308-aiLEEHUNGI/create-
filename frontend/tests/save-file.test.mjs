@@ -15,7 +15,7 @@ import {
   saveFromUrl,
   startFolderFor,
 } from "../src/lib/save-file.ts";
-import { buildScoreSheets, barSvg, sheetImageName, sheetVoices, scoreSections } from "../src/lib/score/score-sheet.ts";
+import { buildScoreSheets, barSvg, clefSvg, sheetImageName, sheetVoices, scoreSections } from "../src/lib/score/score-sheet.ts";
 
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), "utf8");
 const resultView = read("../src/components/ScoreResultView.tsx");
@@ -534,4 +534,34 @@ test("같은 주소 파일 통로 — 서명 토큰 검증 · inline 보기 · �
   assert.match(listRoute, /streamFiles: streamFilesFor\(row\.id, files\)/);
   const detailRoute = read("../src/app/api/score/[jobId]/route.ts");
   assert.match(detailRoute, /streamFiles: streamFilesFor\(job\.id, files\)/);
+});
+
+test("음자리표·붙임줄 — 테너는 8 붙은 높은음자리표, 베이스는 낮은음자리표, 이어지는 음은 붙임줄로 그린다", () => {
+  const satb = { ...sampleScore, satb: { S: sampleScore.bars, A: sampleScore.bars, T: sampleScore.bars, B: sampleScore.bars } };
+  assert.deepEqual(sheetVoices(satb).map((v) => v.clef), ["treble", "treble", "treble", "treble8", "bass"]);
+  const svg = buildScoreSheets(satb, { barsPerRow: 4, maxHeight: 99999 })[0].svg;
+  for (const c of ["treble", "treble8", "bass"]) assert.ok(svg.includes(`data-clef="${c}"`), c);
+  assert.match(clefSvg("treble8"), />8<\/text>/);
+  // 테너 E3 은 8 붙은 높은음자리표의 맨 아래 줄(y=68)
+  const e3 = { events: [{ rest: false, step: "E", alter: 0, octave: 3, dur: 16, pos: 0 }], chords: [] };
+  assert.match(barSvg(e3, 0, 4, "treble8"), /cy="68\.0"/);
+  const tied = { events: [{ rest: false, step: "F", alter: 1, octave: 4, dur: 16, pos: 0, tie: "stop" }], chords: [] };
+  assert.match(barSvg(tied, 0, 4, "treble"), /data-tie="1"/);
+  assert.equal(barSvg(tied, 0, 4, "treble").includes("♯"), false);
+});
+
+test("수정본 저장 뒤 — 예전 PDF 를 쓰지 않고, 파일 통로는 저장해 두지 않는다", () => {
+  assert.match(resultView, /pdfBlobRef\.current\.url === effStream\[docKey\]/);
+  assert.match(resultView, /setDetail\(null\)/);
+  const route = read("../src/app/api/score/[jobId]/file/route.ts");
+  assert.match(route, /"cache-control": "private, no-store"/);
+  assert.doesNotMatch(route, /max-age/);
+});
+
+test("safeFileName — 아주 긴 제목이어도 확장자와 파일 종류 이름을 지킨다", () => {
+  const t = "가".repeat(120);
+  const pdf = safeFileName(`${t} - 멜로디 악보.pdf`);
+  const mid = safeFileName(`${t} - 멜로디 MIDI.mid`);
+  assert.ok(pdf.length <= 120 && pdf.endsWith(" - 멜로디 악보.pdf"));
+  assert.ok(mid.endsWith(" - 멜로디 MIDI.mid"));
 });

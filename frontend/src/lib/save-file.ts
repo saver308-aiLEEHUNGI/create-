@@ -119,7 +119,10 @@ export function safeFileName(name: string): string {
     .trim()
     .replace(/[. ]+$/g, "");
   const base = cleaned || "파일";
-  return base.length > 120 ? base.slice(0, 120) : base;
+  if (base.length <= 120) return base;
+  // 너무 길면 제목 쪽(앞부분)만 줄인다 — 파일 종류를 나타내는 뒤쪽 이름과 확장자는 지킨다
+  const tail = base.slice(-50);
+  return `${base.slice(0, 120 - tail.length - 1)}…${tail}`;
 }
 
 function getSavePicker(): SavePicker | null {

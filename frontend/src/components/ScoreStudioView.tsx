@@ -321,8 +321,8 @@ export function ScoreStudioView() {
     setLoadingJob(null);
   }
 
-  function onEditorChanged(files: Record<string, string>, edited: ScoreEdited | null) {
-    setJobs((prev) => prev.map((j) => (j.id === editor?.jobId ? { ...j, files, edited } : j)));
+  function onEditorChanged(files: Record<string, string>, edited: ScoreEdited | null, streamFiles?: Record<string, string>) {
+    setJobs((prev) => prev.map((j) => (j.id === editor?.jobId ? { ...j, files, edited, streamFiles: streamFiles ?? j.streamFiles } : j)));
   }
 
   function onMakeClick() {
