@@ -148,7 +148,7 @@ export function timedLyricsFingerprint(lines: TimedLyricLine[]): string {
 /** 비교용 글자 — 타임코드 표시·문장부호·공백·대소문자 차이를 없앤다(엔진의 가사 글자 비교와 같은 취지) */
 function comparableLyricText(s: string): string {
   return String(s ?? "")
-    .replace(/\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]/g, " ")
+    .replace(/\[[^\]\n]*\]/g, " ") // 타임코드 · [Verse 1] 같은 구간 표시 · [ti:] 정보
     .replace(/<[^>]*>/g, " ")
     .replace(/[^\p{L}\p{N}]/gu, "")
     .toLowerCase();
@@ -220,7 +220,8 @@ export function saveSongTimedLyrics(
     if (!opts.force) {
       if (isTimedLyricsDismissed(songId, timedLines)) return null;
       const existing = loadSongTimedLyrics(songId);
-      if (source === "lyricsync" && existing?.source === "file") return existing;
+      // 파일 타임코드가 우선 — 단, 가사가 바뀌어 더는 맞지 않는 옛 파일 타임코드는 새 싱크를 막지 않는다
+      if (source === "lyricsync" && existing?.source === "file" && timedLyricsMatchLyrics(existing.timedLines, timedLines.map((l) => l.text).join("\n"))) return existing;
     }
     const saved: SavedTimedLyrics = {
       timedLines,

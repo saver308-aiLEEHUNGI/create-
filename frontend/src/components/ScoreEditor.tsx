@@ -752,6 +752,7 @@ export default function ScoreEditor({
     stopPlayback(true);
     setErr("");
     setScore(transposeOctave(score, delta));
+    setVoice("melody");
     setOctaveUsed(target);
     setDirty(true);
     setMsg(
@@ -832,6 +833,7 @@ export default function ScoreEditor({
       setErr(SAVE_ERR[r.data?.code ?? ""] ?? "되돌리지 못했습니다. 잠시 후 다시 시도해 주세요.");
     } else {
       setScore(r.data.score ?? initial.draft);
+      setOctaveUsed(0);
       setEdited(null);
       setFiles(r.data.files ?? files);
       setStreamFiles(r.data.streamFiles ?? streamFiles);
@@ -995,7 +997,7 @@ export default function ScoreEditor({
           <span className="text-[0.64rem] text-muted">음표·코드·조표를 함께 옮깁니다(음역을 벗어나면 거절)</span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 border-t border-line pt-1.5" role="group" aria-label="옥타브 선택" data-score-editor-octave>
-          <span className="text-[0.74rem] font-bold">옥타브</span>
+          <span className="text-[0.74rem] font-bold">솔로 멜로디 옥타브</span>
           {([-1, 0, 1] as const).map((off) => {
             const on = octaveUsed === off;
             return (
@@ -1011,7 +1013,7 @@ export default function ScoreEditor({
               </button>
             );
           })}
-          <span className="text-[0.64rem] leading-snug text-muted [word-break:keep-all]">누르면 바로 악보가 한 옥타브 옮겨져요 · [원음]은 처음 위치로 되돌리기 (저장 전까지는 바꿔 볼 수 있어요)</span>
+          <span className="text-[0.64rem] leading-snug text-muted [word-break:keep-all]">누르면 바로 악보가 한 옥타브 옮겨져요(4부·2부는 그대로) · [원음]은 처음 위치로 되돌리기 (저장 전까지는 바꿔 볼 수 있어요)</span>
         </div>
       </div>
 

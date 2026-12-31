@@ -82,7 +82,7 @@ export interface VideoJobItem {
   sync_mode: "lrc" | "manual" | "even" | null;
   lines: number;
   english_lines: number;
-  /** 영상에서 쓴 줄별 시각 — 적힌 시각을 그대로 쓴 영상(lrc·manual·even) 중 가장 최근 완성 1건에만 있다(악보 자동 연결용) */
+  /** 영상에서 쓴 줄별 시각 — 사람이 적은 시각을 쓴 영상(lrc·manual) 중 가장 최근 완성 1건에만 있다(악보 자동 연결용) */
   sync_lines?: Array<{ t: number; end: number; text: string }> | null;
   created_at: string;
   finished_at: string | null;

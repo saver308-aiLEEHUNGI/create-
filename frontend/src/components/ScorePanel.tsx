@@ -160,7 +160,7 @@ export default function ScorePanel({
   const editorDirty = useRef(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [editor, setEditor] = useState<{ jobId: string; detail: ScoreDetailResponse; transpose?: number } | null>(null);
+  const [editor, setEditor] = useState<{ jobId: string; detail: ScoreDetailResponse; transpose?: number; openedAt?: number } | null>(null);
   const [loadingJob, setLoadingJob] = useState<string | null>(null);
   // 🎤 전체 가사 가져오기(필수) — 곡을 올린 직후 전체 가사를 가져와야 악보 만들기가 열린다.
   // 상태 구분: imported(AI 가져옴) · manual(직접 넣은 가사 2줄·20자 이상) · no_vocal(보컬 없는 곡) · none(잠김).
@@ -387,7 +387,7 @@ export default function ScorePanel({
     setErr("");
     const r = await scoreFetch<ScoreDetailResponse>(`/api/score/${jobId}`);
     if (!r.ok || !r.data) setErr(scoreErrMsg(r.data ? "server" : "server", quota));
-    else setEditor({ jobId, detail: r.data, transpose: initialTranspose });
+    else setEditor({ jobId, detail: r.data, transpose: initialTranspose, openedAt: Date.now() });
     setLoadingJob(null);
   }
 
@@ -717,7 +717,7 @@ export default function ScorePanel({
                 </>
               ) : null}
               {editor?.jobId === j.id ? (
-                <ScoreEditor jobId={j.id} initial={editor.detail} initialTranspose={editor.transpose} key={`${j.id}:${editor.transpose ?? 0}`} onClose={() => setEditor(null)} onChanged={onEditorChanged} onDirty={onDirty} />
+                <ScoreEditor jobId={j.id} initial={editor.detail} initialTranspose={editor.transpose} key={`${j.id}:${editor.openedAt ?? 0}`} onClose={() => setEditor(null)} onChanged={onEditorChanged} onDirty={onDirty} />
               ) : null}
             </article>
           ))}

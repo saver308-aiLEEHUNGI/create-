@@ -101,7 +101,7 @@ export function ScoreStudioView() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [running, setRunning] = useState(false);
   const [activeTrack, setActiveTrack] = useState<{ id: string; title: string } | null>(null);
-  const [editor, setEditor] = useState<{ jobId: string; detail: ScoreDetailResponse; transpose?: number } | null>(null);
+  const [editor, setEditor] = useState<{ jobId: string; detail: ScoreDetailResponse; transpose?: number; openedAt?: number } | null>(null);
   const [loadingJob, setLoadingJob] = useState<string | null>(null);
   const editorDirty = useRef(false);
   const lyricsSongRef = useRef<string>("");
@@ -357,7 +357,7 @@ export function ScoreStudioView() {
     if (!r.ok || !r.data) {
       setErr(scoreErrMsg("server", quota));
       setErrCode("server");
-    } else setEditor({ jobId, detail: r.data, transpose: initialTranspose });
+    } else setEditor({ jobId, detail: r.data, transpose: initialTranspose, openedAt: Date.now() });
     setLoadingJob(null);
   }
 
@@ -836,7 +836,7 @@ export function ScoreStudioView() {
                   </>
                 ) : null}
                 {editor?.jobId === j.id ? (
-                  <ScoreEditor jobId={j.id} initial={editor.detail} initialTranspose={editor.transpose} key={`${j.id}:${editor.transpose ?? 0}`} onClose={() => setEditor(null)} onChanged={onEditorChanged} onDirty={onDirty} />
+                  <ScoreEditor jobId={j.id} initial={editor.detail} initialTranspose={editor.transpose} key={`${j.id}:${editor.openedAt ?? 0}`} onClose={() => setEditor(null)} onChanged={onEditorChanged} onDirty={onDirty} />
                 ) : null}
               </article>
             ))}

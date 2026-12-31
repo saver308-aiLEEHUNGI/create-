@@ -102,6 +102,16 @@ class TimedLyricsTest(unittest.TestCase):
         self.assertTrue(7.0 <= out[3] and out[5] <= 8.0 + 1e-6)
         self.assertTrue(np.all(np.diff(out) >= 0))
 
+    def test_hints_do_not_stretch_syllables_over_interlude(self):
+        # 줄 끝 = 다음 줄 시작(간주 포함)이어도 이미 맞은 줄은 그대로, 어긋난 줄만 시작으로 옮기고 글자 간격은 지킨다
+        words = se.clean_lyrics("첫소절\n둘째줄")
+        timed = [dict(start=5.0, end=20.0, text="첫소절"), dict(start=20.0, end=60.0, text="둘째줄")]
+        good = np.array([5.05, 5.4, 5.8, 20.1, 20.5, 20.9], float)
+        out, used = se._apply_timed_hints(good, words, timed)
+        self.assertTrue(used); np.testing.assert_allclose(out, good)
+        out, _ = se._apply_timed_hints(np.array([5.05, 5.4, 5.8, 26.0, 26.4, 26.8], float), words, timed)
+        np.testing.assert_allclose(out, [5.05, 5.4, 5.8, 20.0, 20.4, 20.8])
+
 
 class MidiTest(unittest.TestCase):
     def test_midi_header_and_tracks(self):

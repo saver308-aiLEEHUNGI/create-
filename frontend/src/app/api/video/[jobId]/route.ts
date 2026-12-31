@@ -92,9 +92,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ jobId: string }
       options: row.options ?? {},
       sync_mode: row.sync?.mode ?? null,
       lines: Array.isArray(row.sync?.lines) ? row.sync!.lines!.length : 0,
-      // 적힌 시각을 그대로 쓴 영상(lrc·manual·even)만 줄 시각을 넘긴다 — align·energy 는 엔진이 안에서 다시 맞춰 저장된 값과 다르다
+      // 사람이 적은 시각을 쓴 영상(lrc·manual)만 줄 시각을 넘긴다(even 은 균등 분할이라 노래와 맞지 않는다) — align·energy 는 엔진이 안에서 다시 맞춰 저장된 값과 다르다
       sync_lines:
-        done && (res?.sync_source === "lrc" || res?.sync_source === "manual" || res?.sync_source === "even") && Array.isArray(row.sync?.lines)
+        done && (res?.sync_source === "lrc" || res?.sync_source === "manual") && Array.isArray(row.sync?.lines)
           ? row.sync!.lines!.slice(0, 120).map((l) => ({ t: Number((l as { t?: unknown }).t), end: Number((l as { end?: unknown }).end), text: String((l as { text?: unknown }).text ?? "") }))
           : null,
       created_at: row.created_at,

@@ -320,7 +320,7 @@ export default function ScoreResultView({
         {score ? (
           <div className="mt-1.5 grid gap-1" data-score-octave-box>
             <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="옥타브 옮기기" data-score-octave-group>
-              <span className="text-[0.76rem] font-bold">옥타브</span>
+              <span className="text-[0.76rem] font-bold">솔로 멜로디 옥타브</span>
               {([-1, 0, 1] as const).map((off) => {
                 const on = octaveOffset === off;
                 return (
@@ -329,7 +329,10 @@ export default function ScoreResultView({
                     type="button"
                     aria-pressed={on}
                     className={`min-h-[44px] min-w-[60px] rounded-full border px-3 text-[0.8rem] font-extrabold ${on ? "border-primary bg-primary text-white" : "border-line bg-surface2 text-muted"}`}
-                    onClick={() => setOctaveOffset(off)}
+                    onClick={() => {
+                      setOctaveOffset(off);
+                      setVoice("melody");
+                    }}
                     data-score-octave={off}
                   >
                     {off === -1 ? "−1 옥타브" : off === 0 ? "원음" : "+1 옥타브"}
@@ -359,7 +362,7 @@ export default function ScoreResultView({
                 data-score-octave-pdf-note
               >
                 <span className="min-w-0 [overflow-wrap:anywhere]">
-                  지금 ‘옥타브 {octaveOffset > 0 ? "+1" : "-1"}’은 화면과 사진 미리보기에만 적용돼요. 문서(PDF)는 아직 원음 그대로예요.
+                  지금 ‘옥타브 {octaveOffset > 0 ? "+1" : "-1"}’은 화면과 사진 미리보기에만 적용돼요. 문서(PDF)는 아직 원음 그대로예요.{voices.length > 1 ? " 솔로 멜로디만 옮기고 4부·2부는 부르기 좋은 높이 그대로 둬요." : ""}
                 </span>
                 {onEditWithOctave ? (
                   <button

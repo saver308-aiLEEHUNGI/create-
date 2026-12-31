@@ -647,9 +647,10 @@ export function transposeScore(score: ScoreJson, semitones: number): TransposeRe
 }
 
 /**
- * 옥타브만 통째로 옮긴다(±1옥타브) — 음이름·임시표·조표·코드는 그대로 두고 오선 위 아래로 한 옥타브만 이동.
+ * 솔로 멜로디의 옥타브만 옮긴다(±1옥타브) — 음이름·임시표·조표·코드는 그대로 두고 오선 위 아래로 한 옥타브만 이동.
  *   · 화면 미리보기·사진(PNG)의 `옥타브 -1 / 원음 / +1` 버튼과 편집기의 옥타브 빠른 선택이 같은 함수를 쓴다.
  *   · 반음 조옮김(transposeScore)과 달리 음역 거절이 없다(표시용). 단 옥타브가 0~9 밖으로 가는 음은 그 자리에 둔다.
+ *   · 4부·2부는 이미 사람이 부를 수 있는 성부 음역에 맞춰져 있어 건드리지 않는다(올리면 소프라노가 부를 수 없는 높이가 된다).
  *   · 붙임줄로 이어진 음도 같은 간격으로 함께 옮겨져 붙임줄이 유지된다.
  */
 export function transposeOctave(score: ScoreJson, octaves: number): ScoreJson {
@@ -668,8 +669,6 @@ export function transposeOctave(score: ScoreJson, octaves: number): ScoreJson {
   return {
     ...score,
     bars: shiftBars(score.bars),
-    satb: score.satb ? { S: shiftBars(score.satb.S), A: shiftBars(score.satb.A), T: shiftBars(score.satb.T), B: shiftBars(score.satb.B) } : score.satb,
-    duet: score.duet ? { S: shiftBars(score.duet.S), A: shiftBars(score.duet.A) } : score.duet,
   };
 }
 

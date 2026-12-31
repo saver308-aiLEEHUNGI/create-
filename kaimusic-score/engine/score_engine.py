@@ -572,7 +572,7 @@ def _timed_char_hints(words, timed):
 
 
 def _apply_timed_hints(ts, words, timed):
-    """가사 정렬 결과를 타임코드 줄의 시작~끝 안으로 고르게 펌쳐 준다(타임코드 가사가 맞을 때만)."""
+    """타임코드와 어긋난 줄만 그 줄의 시작 시각으로 옮긴다(타임코드 가사가 맞을 때만). 이미 맞은 줄은 건드리지 않는다."""
     hints = _timed_char_hints(words, timed)
     if not hints: return ts, False
     ts = np.asarray(ts, float).copy()
@@ -582,8 +582,12 @@ def _apply_timed_hints(ts, words, timed):
         a = float(s); b = e if e is not None else a + max(0.6, 0.18 * n)
         b = max(b, a + 0.12 * n)
         o0, o1 = float(seg[0]), float(seg[-1])
-        rel = np.linspace(0.0, 0.8, n) if o1 - o0 < 1e-3 else np.clip((seg - o0) / (o1 - o0), 0.0, 1.0)
-        ts[ci:cj] = a + rel * (b - a)
+        # 줄 끝 시각은 보통 '다음 줄 시작'이라 간주·쉼까지 들어 있다 — 노래와 이미 맞은 줄은 그대로 두고,
+        # 어긋난 줄만 시작 시각으로 옮긴다. 글자를 줄 끝까지 억지로 늘리지 않는다(마지막 글자가 간주 끝에 놓이던 문제).
+        if abs(o0 - a) <= 0.6 and o1 <= b + 0.3 and (n == 1 or o1 - o0 >= 0.06 * n): continue
+        span = min(b - a, 0.6 * n, (o1 - o0) if o1 - o0 >= 0.12 * n else 0.25 * n)
+        rel = np.linspace(0.0, 1.0, n) if o1 - o0 < 1e-3 else np.clip((seg - o0) / (o1 - o0), 0.0, 1.0)
+        ts[ci:cj] = a + rel * span
     return np.maximum.accumulate(ts), True
 
 

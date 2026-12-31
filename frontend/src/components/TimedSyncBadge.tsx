@@ -54,9 +54,9 @@ export function TimedSyncBadge({
   if (!trackId) return null;
   return (
     <p className="min-w-0 text-[0.7rem] leading-snug text-muted [word-break:keep-all]" data-timed-hint>
-      💡 영상에서 먼저 싱크를 맞추면 악보 가사·음정이 더 정확해져요 ·{" "}
+      💡 가사 시간이 적힌 파일(.lrc/.srt)을 넣거나 영상 칸에서 줄별 시간을 직접 적으면 악보 가사 위치에 반영돼요 ·{" "}
       <Link href={timedVideoLink(trackId)} className="font-bold text-primary underline" data-timed-video-link>
-        영상에서 싱크 맞추기 →
+        줄별 시간 적으러 가기 →
       </Link>
     </p>
   );

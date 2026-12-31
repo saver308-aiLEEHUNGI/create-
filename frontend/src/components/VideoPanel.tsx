@@ -320,7 +320,7 @@ export default function VideoPanel({
 
   /* 🎼 싱크 타임코드 → 같은 곡 악보 자동 연결 — 영상에서 맞춘 줄별 시각을 악보(/score)가 그대로 이어받는다.
      · 지금 가사 칸에 적힌 타임코드(LRC·SRT 불러오기 또는 줄별 시간 직접 입력)를 우선 저장
-     · 없으면 완성된 영상 중 적힌 시각을 그대로 쓴 영상(lrc·manual·even)이나 AI 받아쓰기 시각을 저장
+     · 없으면 완성된 영상 중 사람이 적은 시각을 쓴 영상(lrc·manual)이나 AI 받아쓰기 시각을 저장
      · align·energy(노래에 맞춰 자동 정렬)는 엔진이 안에서 다시 맞춘 시각이라 저장된 줄 시각과 달라 넘기지 않는다 */
   const formTimed = useMemo<TimedLyricLine[]>(() => {
     const dur = Number(durationSec) || 0;
@@ -330,7 +330,7 @@ export default function VideoPanel({
       if (r.ok && r.lines.length) return r.lines.map((l) => ({ start: l.t, end: l.end, text: l.text }));
       return [];
     }
-    if (syncMode === "manual" && times.some((v) => Number.isFinite(v) && v >= 0 && v < dur)) {
+    if (syncMode === "manual" && times.length === koLines.length && times.every((v) => Number.isFinite(v) && v >= 0 && v < dur)) {
       const r = buildLyricSchedule({ lyrics, times, mode: "manual", duration: dur });
       if (r.ok && r.lines.length) return r.lines.map((l) => ({ start: l.t, end: l.end, text: l.text }));
     }
@@ -340,7 +340,7 @@ export default function VideoPanel({
     for (const j of jobs) {
       if (j.status !== "done" || !j.result) continue;
       const src = j.result.sync_source ?? j.sync_mode;
-      if (Array.isArray(j.sync_lines) && j.sync_lines.length > 0 && (src === "lrc" || src === "manual" || src === "even")) {
+      if (Array.isArray(j.sync_lines) && j.sync_lines.length > 0 && (src === "lrc" || src === "manual")) {
         const lines = j.sync_lines.map((l) => ({ start: l.t, end: l.end, text: l.text }));
         if (timedLyricsMatchLyrics(lines, lyrics)) return { lines, jobId: j.id };
       }

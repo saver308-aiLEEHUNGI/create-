@@ -152,16 +152,20 @@ test("우선순위 — 가사 파일(file) 타임코드가 영상(lyricsync)보�
     saveSongTimedLyrics("song-a", LINES, "lyricsync");
     assert.equal(loadSongTimedLyrics("song-a")?.source, "lyricsync");
     // 파일 타임코드는 덮어쓴다
-    const file = [{ start: 1, end: 2, text: "파일 줄1" }, { start: 2, end: 3, text: "파일 줄2" }];
+    const file = LINES.map((l, i) => ({ start: i + 1, end: i + 2, text: l.text })); // 같은 가사, 다른 시각
     saveSongTimedLyrics("song-a", file, "file");
     assert.equal(loadSongTimedLyrics("song-a")?.source, "file");
     // 그 뒤 영상 싱크 자동 저장은 파일 타임코드를 덮어쓰지 않는다
     saveSongTimedLyrics("song-a", LINES, "lyricsync");
     assert.equal(loadSongTimedLyrics("song-a")?.source, "file");
-    assert.equal(loadSongTimedLyrics("song-a")?.timedLines[0].text, "파일 줄1");
+    assert.equal(loadSongTimedLyrics("song-a")?.timedLines[0].start, 1);
     // 강제(force)면 덮어쓴다
     saveSongTimedLyrics("song-a", LINES, "lyricsync", { force: true });
     assert.equal(loadSongTimedLyrics("song-a")?.source, "lyricsync");
+
+    // 가사가 바뀌어 더는 맞지 않는 옛 파일 타임코드는 새 영상 싱크를 막지 않는다
+    saveSongTimedLyrics("song-c", [{ start: 1, end: 2, text: "예전에 넣었던 다른 가사" }], "file");
+    assert.equal(saveSongTimedLyrics("song-c", LINES, "lyricsync")?.source, "lyricsync");
 
     // 해제 — 저장을 지우고, 같은 타임코드는 다시 자동 저장되지 않는다
     const fp = timedLyricsFingerprint(LINES);
@@ -190,6 +194,8 @@ test("timedLyricsMatchLyrics — 타임코드 표시·공백·문장부호 차�
   assert.equal(timedLyricsMatchLyrics(LINES, "[00:12.30] 첫 번째 가사 줄\n[00:15.50] 두 번째 가사 줄\n[00:20.00] 마지막 가사 줄"), true);
   assert.equal(timedLyricsMatchLyrics(LINES, "첫 번째 가사 줄\n두 번째 가사 줄"), false);
   assert.equal(timedLyricsMatchLyrics(LINES, "첫 번째 가사 줄\n두 번째 가사 줄\n다른 마지막 줄"), false);
+  // 수노 가사의 [Verse 1] 구간 표시와 파일 정보 줄은 비교에서 뺀다
+  assert.equal(timedLyricsMatchLyrics(LINES, "[ti:내 곡]\n[Verse 1]\n첫 번째 가사 줄\n두 번째 가사 줄\n[Chorus]\n마지막 가사 줄"), true);
   assert.equal(timedLyricsMatchLyrics([], LYRICS), false);
   assert.equal(timedLyricsMatchLyrics(LINES, ""), false);
 });
@@ -233,9 +239,8 @@ test("transposeOctave — 음이름·임시표·조·코드는 그대로, 옥타
   assert.equal(up.bars[0].events[0].midi, s.bars[0].events[0].midi + 12);
   assert.equal(up.bars[0].events[0].midi, 72);
   assert.equal(up.bars[0].events[0].lyric, "가0");
-  // 4부도 함께 한 옥타브
-  assert.equal(up.satb.B[0].events[0].octave, 3);
-  assert.equal(up.satb.B[0].events[0].midi, s.satb.B[0].events[0].midi + 12);
+  // 4부는 성부 음역에 맞춰져 있으므로 그대로 둔다
+  assert.deepEqual(up.satb, s.satb);
   // 되돌리면 원래 그대로
   const back = transposeOctave(up, -1);
   assert.deepEqual(back.bars, s.bars);
@@ -361,13 +366,14 @@ test("싱크 타임코드 자동 연동 — /video 완료·수정 지점에서 �
   assert.match(videoPanel, /const formTimed = useMemo<TimedLyricLine\[\]>/);
   assert.match(videoPanel, /buildLyricSchedule\(\{ lyrics, mode: "lrc", duration: dur \}\)/);
   assert.match(videoPanel, /buildLyricSchedule\(\{ lyrics, times, mode: "manual", duration: dur \}\)/);
-  assert.ok(videoPanel.includes('src === "lrc" || src === "manual" || src === "even"'));
+  assert.ok(videoPanel.includes('(src === "lrc" || src === "manual")'));
+  assert.ok(!videoPanel.includes('src === "even"')); // 균등 분할 시각은 악보로 넘기지 않는다
   assert.match(videoPanel, /j\.sync_lines\.map\(/);
   assert.match(videoPanel, /data-video-timed-link/);
   assert.ok(videoPanel.includes("이 싱크") && videoPanel.includes("같은 곡 악보에 자동으로 이어져요"));
   // 서버 응답: 믿을 수 있는(적힌 시각 그대로 쓴) 완성 영상의 줄 시각만 싣는다
   assert.match(videoRoute, /sync_lines: syncLinesOf\(row\)/);
-  assert.ok(videoRoute.includes('src === "lrc" || src === "manual" || src === "even"'));
+  assert.ok(videoRoute.includes('(src === "lrc" || src === "manual")') && !videoRoute.includes('src === "even"'));
   assert.match(videoJobRoute, /sync_lines:/);
   assert.match(videoClient, /sync_lines\?: Array<\{ t: number; end: number; text: string \}> \| null/);
   // 악보 쪽: 곡을 고르거나 패널을 열 때 저장된 싱크를 불러오고, 가사가 다르면 붙이지 않는다
@@ -389,7 +395,7 @@ test("싱크 타임코드 자동 연동 — /video 완료·수정 지점에서 �
   // 배지 문구
   assert.ok(badge.includes("영상에서 맞춘 가사 싱크") && badge.includes("줄 자동 연결됨"));
   assert.ok(badge.includes("해제"));
-  assert.ok(badge.includes("영상에서 먼저 싱크를 맞추면 악보 가사·음정이 더 정확해져요"));
+  assert.ok(badge.includes("줄별 시간을 직접 적으면 악보 가사 위치에 반영돼요"));
   assert.match(badge, /\/room\?video=1&songId=\$\{encodeURIComponent\(trackId\)\}#video-deeplink/);
   for (const bad of ["크롬", "엣지", "브라우저", "API", "공유 시트"]) assert.ok(!badge.includes(bad), `배지에 ${bad} 없음`);
 });
