@@ -222,7 +222,7 @@ def clean_lyrics(t):
 _KIWI = None
 _KIWI_TRIED = False
 ASR_PROOF_MODEL_CLAUDE = "claude-haiku-4-5-20251001"
-ASR_PROOF_MODEL_OPENAI = "gpt-4o-mini"
+ASR_PROOF_MODEL_OPENAI = "gpt-6-luna"
 ASR_PROOF_SYSTEM = (
     "당신은 한국어 찬양(CCM) 노래 가사의 받아쓰기(ASR) 결과를 교정하는 편집자입니다. "
     "규칙: (1) 문맥상 명백히 잘못 들린 글자만 비슷한 발음의 올바른 단어로 고치고, 확실하지 않으면 원래 글자를 그대로 둡니다. "
@@ -331,7 +331,7 @@ def _llm_proofread_lyrics(text, timeout=10.0):
     if oai:
         try:
             d = _post_json("https://api.openai.com/v1/chat/completions",
-                           {"model": os.environ.get("SCORE_PROOF_MODEL_OPENAI") or ASR_PROOF_MODEL_OPENAI, "temperature": 0, "max_tokens": 2000,
+                           {"model": os.environ.get("SCORE_PROOF_MODEL_OPENAI") or ASR_PROOF_MODEL_OPENAI, "reasoning_effort": "none", "max_completion_tokens": 2000,
                             "messages": [{"role": "system", "content": ASR_PROOF_SYSTEM}, {"role": "user", "content": text}]},
                            {"content-type": "application/json", "authorization": "Bearer " + oai}, timeout)
             t = str(((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "")

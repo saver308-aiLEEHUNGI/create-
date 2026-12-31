@@ -5,7 +5,7 @@
  * · 키가 없거나 응답이 검증을 통과하지 못하면 교정하지 않고 원본 받아쓰기를 그대로 쓴다(교정 미적용임을 화면에 표시).
  */
 const MODEL_CLAUDE = "claude-haiku-4-5-20251001";
-const MODEL_OPENAI = "gpt-4o-mini";
+const MODEL_OPENAI = "gpt-6-luna";
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -149,8 +149,8 @@ export const defaultProofLlm: ProofLlm = async (system, user, provider) => {
       signal: AbortSignal.timeout(14_000),
       body: JSON.stringify({
         model: MODEL_OPENAI,
-        temperature: 0.2,
-        max_tokens: 3000,
+        max_completion_tokens: 3000,
+        reasoning_effort: "none",
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: system },
@@ -181,7 +181,7 @@ export interface ProofreadOutcome {
   error?: string;
 }
 
-/** 받아쓰기 줄 배열을 문맥 교정한다. Claude(haiku) → OpenAI(gpt-4o-mini) 순서로 시도하고, 둘 다 검증 탈락이면 미교정. */
+/** 받아쓰기 줄 배열을 문맥 교정한다. Claude(haiku) → OpenAI(gpt-6-luna) 순서로 시도하고, 둘 다 검증 탈락이면 미교정. */
 export async function proofreadAsrLines(lines: string[], callLlm: ProofLlm = defaultProofLlm): Promise<ProofreadOutcome> {
   const input = lines.map((l) => String(l ?? "").replace(/\s+/g, " ").trim()).filter((l) => l.length > 0);
   if (!input.length) return { ok: false, lines: [], provider: null, label: "빈 가사", changed: false, error: "empty" };
@@ -205,7 +205,7 @@ export async function proofreadAsrLines(lines: string[], callLlm: ProofLlm = def
         ok: true,
         lines: parsed,
         provider,
-        label: provider === "claude" ? "AI 문맥 교정(Claude Haiku)" : "AI 문맥 교정(GPT-4o-mini)",
+        label: provider === "claude" ? "AI 문맥 교정(Claude Haiku)" : "AI 문맥 교정(GPT-6 Luna)",
         changed,
       };
     }

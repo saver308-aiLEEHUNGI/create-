@@ -9,7 +9,7 @@ import { SETTLEMENT_POLICY } from "./plans";
  *     admin_reply = "🤖 AI 자동응답\n\n" + aiReply, status = 'answered', reported_to_owner = true
  * - 오류(bug) · 정책 의견(policy) · 환불/결제 민원 Q&A: 고객 언어로 1차 접수 안내
  *     admin_reply = "🤖 AI 1차 접수 안내\n\n" + aiAck, status = 'open', reported_to_owner = false 유지
- * - 공급자: OpenAI gpt-4o-mini 우선 → 실패(키 없음·오류·타임아웃·빈 응답) 시 Anthropic claude-haiku-4-5-20251001 폴백
+ * - 공급자: OpenAI gpt-6-luna 우선 → 실패(키 없음·오류·타임아웃·빈 응답) 시 Anthropic claude-haiku-4-5-20251001 폴백
  * - 어떤 경우에도 예외를 던지지 않는다(POST /api/cs 접수 자체는 항상 성공해야 함).
  */
 
@@ -29,13 +29,13 @@ export interface CsAiResult {
   error?: string;
 }
 
-const MODEL_OPENAI = "gpt-4o-mini";
+const MODEL_OPENAI = "gpt-6-luna";
 const MODEL_CLAUDE = "claude-haiku-4-5-20251001";
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
 
-/** 1차(gpt-4o-mini) 9초 · 언어 교정 재시도 7초 · 백업(claude-haiku) 8초 — 라우트 maxDuration 30초 안에서 끝낸다. */
+/** 1차(gpt-6-luna) 9초 · 언어 교정 재시도 7초 · 백업(claude-haiku) 8초 — 라우트 maxDuration 30초 안에서 끝낸다. */
 const PRIMARY_TIMEOUT_MS = 9000;
 const FIX_TIMEOUT_MS = 7000;
 const BACKUP_TIMEOUT_MS = 8000;
@@ -215,8 +215,8 @@ async function callOpenAi(system: string, user: string, maxTokens: number, timeo
       signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         model: MODEL_OPENAI,
-        temperature: 0.4,
-        max_tokens: maxTokens,
+        max_completion_tokens: maxTokens,
+        reasoning_effort: "none",
         messages: [
           { role: "system", content: system },
           { role: "user", content: user },

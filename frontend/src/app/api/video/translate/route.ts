@@ -1,6 +1,6 @@
 /**
  * POST /api/video/translate — 한글 가사 줄 목록 → 영어 병행 가사 줄 목록 (AI 번역)
- * 기존 앱에 연결된 OpenAI gpt-4o-mini · Anthropic claude-haiku-4-5 키를 재사용한다.
+ * 기존 앱에 연결된 OpenAI gpt-6-luna · Anthropic claude-haiku-4-5 키를 재사용한다.
  * 키가 없으면 503 { code: 'no_api_key' } 로 안내하고, 화면은 영어 병행 열을 직접 편집할 수 있게 둔다.
  */
 import { NextResponse } from "next/server";
@@ -15,7 +15,7 @@ export const maxDuration = 45;
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
-const MODEL_OPENAI = "gpt-4o-mini";
+const MODEL_OPENAI = "gpt-6-luna";
 const MODEL_CLAUDE = "claude-haiku-4-5-20251001";
 
 const SYSTEM_PROMPT = [
@@ -65,8 +65,8 @@ async function callOpenAi(lines: string[], timeoutMs: number): Promise<{ ok: boo
       signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         model: MODEL_OPENAI,
-        temperature: 0.3,
-        max_tokens: 6000,
+        max_completion_tokens: 6000,
+        reasoning_effort: "none",
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
