@@ -829,6 +829,7 @@ SOLO_SECTION_GAP = 4           # 1박(16분음표 4칸) 이상 쉬면 악구 경
 SOLO_SECTION_MAX_LEN = 32      # 2마디(32칸)를 넘는 무쉼표 구간은 음 시작점에서 잘라 악구로 판단
 SOLO_SECTION_MIN_LEN = 8       # 반 마디(8칸) 미만 짧은 악구는 판단 보류 — 직전 상태 유지
 SOLO_SECTION_CEIL_MARGIN = 10  # +1옥타브 뒤 악구 중앙값이 곡 중앙값보다 이만큼(반음) 넘게 높으면 올리지 않는다(과잉 이조 방지)
+SOLO_SECTION_ISLAND = 64       # 4마디(64칸) 이하로 짧게 끼인 구간은 앞뒤와 이어 본다 — 한 절 중간에서 옥타브가 끊기지 않게
 SOLO_SECTION_WARNING = "저음 악구(절)의 주선율 {n}음을 높은음자리표 가독성에 맞게 +1옥타브 올렸습니다."
 # ① 알토 스마트 유니즌 — 화성 배치 뒤 악구 단위로 알토가 편안한 저음 하한(B3=59) 미만이면 소프라노와 유니즌
 ALTO_UNISON_FLOOR = 59          # B3 — 편안한 알토 저음 하한 (실측: 59 미만=덧줄 2개 저음 악구가 양곡에서 깔끔히 잡힘)
@@ -862,6 +863,44 @@ def _phrase_spans(sound, t0, gap=4, max_len=32, onsets=None):
             out.append((s + t0, cut + t0)); s = cut
         out.append((s + t0, e + t0))
     return out
+
+
+def _smooth_octave_lift(flat, up):
+    """악구별로 정한 '올림' 표시(up)를 선율의 이어짐으로 다듬는다. flat = [(a, e, .., .., p), ...] 시간순.
+    ① 올린 구간 사이에 짧게(4마디 이하) 끼인 안 올린 음들: 함께 올리는 편이 앞뒤 도약의 합이 작으면 같이 올린다(최고음 G5 이하일 때만).
+    ② 안 올린 구간 사이에 짧게 끼인 올린 음들: 그대로 두는 편이 앞뒤 도약의 합이 작으면 올리지 않는다.
+    ③ 절이 바뀌는 경계는 앞뒤 1마디 안에서 원래 크게 뛰던 자리로 맞춘다."""
+    up = list(up)
+    def runs(v):
+        i = 0
+        while i < len(up):
+            if up[i] != v: i += 1; continue
+            j = i
+            while j < len(up) and up[j] == v: j += 1
+            yield i, j; i = j
+    def jumps(i, j, lift):
+        k = 12 if lift else 0
+        L = flat[i - 1][4] + (12 if up[i - 1] else 0); R = flat[j][4] + (12 if up[j] else 0)
+        return abs(flat[i][4] + k - L) + abs(flat[j - 1][4] + k - R)
+    for v in (False, True):
+        for i, j in list(runs(v)):
+            if i == 0 or j == len(up) or flat[j - 1][1] - flat[i][0] > SOLO_SECTION_ISLAND: continue
+            if not v and max(f[4] for f in flat[i:j]) + 12 > MELODY_MAX_NOTE: continue
+            if jumps(i, j, not v) < jumps(i, j, v): up[i:j] = [not v] * (j - i)
+    # ③ 올린 구간과 안 올린 구간의 경계는 앞뒤 1마디 안에서 원래 크게 뛰는 자리(절과 후렴 사이)로 맞춘다
+    for i in range(1, len(up)):
+        if up[i] == up[i - 1]: continue
+        sg = 12 if up[i - 1] else -12
+        lo = hi = i
+        while lo > 1 and up[lo - 2] == up[i - 1] and flat[i][0] - flat[lo - 1][0] <= 16: lo -= 1
+        while hi + 1 < len(up) and up[hi + 1] == up[i] and flat[hi + 1][0] - flat[i][0] <= 16: hi += 1
+        def gain(k):
+            d = flat[k][4] - flat[k - 1][4]; return abs(d - sg) - abs(d)
+        k = min(range(lo, hi + 1), key=lambda k: (gain(k), abs(k - i)))
+        a0, a1, v = (k, i, up[i]) if k < i else (i, k, up[i - 1])
+        if k == i or (v and max(f[4] for f in flat[a0:a1]) + 12 > MELODY_MAX_NOTE): continue
+        up[a0:a1] = [v] * (a1 - a0)
+    return up
 
 
 def normalize_melody_octave(notes, satb=False):
@@ -921,9 +960,10 @@ def normalize_melody_octave(notes, satb=False):
                 state = dec
                 if dec: lifted_spans.append((s, e))
             if lifted_spans:                                          # 악구 경계에 걸친 음은 절반 이상이 올린 구간에 속하면 통째로 올린다
-                for a, e, oi, ji, p in flat:
-                    covered = sum(max(0, min(e, le) - max(a, ls)) for ls, le in lifted_spans)
-                    if covered * 2 >= (e - a):
+                up = [sum(max(0, min(e, le) - max(a, ls)) for ls, le in lifted_spans) * 2 >= (e - a) for a, e, oi, ji, p in flat]
+                up = _smooth_octave_lift(flat, up)                    # 한 절 중간에 낀 몇 음만 낮게 남아 선율이 끊기는 것을 막는다
+                for (a, e, oi, ji, p), u in zip(flat, up):
+                    if u:
                         old = notes[oi]["n"][ji]; notes[oi]["n"][ji] = (old[0], old[1], int(old[2]) + 12); out["section_notes"] += 1
                 if out["section_notes"]: out["warnings"].append(SOLO_SECTION_WARNING.format(n=out["section_notes"]))
         out["after_median"] = float(np.median(pitches()))
@@ -1432,6 +1472,12 @@ def build_harmony_voices(g, notes, b0, b1, satb=False, duet=False):
     if un["info"]["phrases"]:
         out["A"] = un["A"]
         out["warnings"].append(ALTO_UNISON_WARNING.format(p=un["info"]["phrases"], n=un["info"]["notes"]))
+        if out["duet_report"] is not None:                # 유니즌 반영 뒤 알토 통계로 갱신(전에는 바꾸기 전 값이 남았다)
+            ap2 = [p for o in out["A"] for _, _, p in o["n"]]
+            out["duet_report"]["alto_median_before_unison"] = out["duet_report"]["alto_median"]
+            out["duet_report"]["alto_range_before_unison"] = out["duet_report"]["alto_range"]
+            out["duet_report"]["alto_median"] = round(float(np.median(ap2)), 1) if ap2 else None
+            out["duet_report"]["alto_range"] = [int(min(ap2)), int(max(ap2))] if ap2 else None
     return out
 
 

@@ -1291,6 +1291,10 @@ class AltoSmartUnisonTest(unittest.TestCase):
         un2 = hv2["alto_unison"]
         self.assertGreaterEqual(un2["phrases"], 1)
         self.assertEqual(hv2["duet_report"]["alto_unison"]["phrases"], un2["phrases"])
+        ap2 = [p for o in hv2["A"] for _, _, p in o["n"]]          # 2부 보고의 알토 통계는 유니즌 반영 뒤 값
+        self.assertEqual(hv2["duet_report"]["alto_median"], round(float(np.median(ap2)), 1))
+        self.assertEqual(hv2["duet_report"]["alto_range"], [int(min(ap2)), int(max(ap2))])
+        self.assertIn("alto_median_before_unison", hv2["duet_report"])
         gS2 = se._voice_grid(hv2["S"], 0, nb * 16); gA2 = se._voice_grid(hv2["A"], 0, nb * 16)
         for b0_, b1_ in un2["ranges"]:
             for t in range((b0_ - 1) * 16, b1_ * 16):
@@ -1331,6 +1335,31 @@ class SoloLowSectionTest(unittest.TestCase):
         self.assertEqual((min(v), max(v)), (59, 73))
         self.assertEqual(min(p for _, _, p in after), 56)        # 후렴의 낮은 음(56/58)도 건드리지 않는다
         self.assertEqual(max(p for _, _, p in after), 75)
+
+    def test_verse_not_broken_by_short_island(self):
+        # 1절 중간(10~11마디)의 B3·C#4 몇 음만 낮게 남아 G#4→B3→F#4 로 끊기던 문제 — 앞뒤와 함께 올린다
+        seq = [(0, 54), (4, 56), (8, 56), (12, 56), (16, 54), (20, 54), (24, 51), (28, 51),
+               (32, 56), (36, 59), (40, 61), (44, 59), (48, 59), (56, 59), (68, 54), (72, 54), (76, 51), (80, 51), (88, 49), (92, 51)]
+        chorus = [(128 + i * 4, p) for i, p in enumerate([63, 64, 66, 63, 61, 63, 64, 66] * 6)]
+        notes = [dict(c="가", n=[(a, a + 4, p)]) for a, p in seq + chorus]
+        se.normalize_melody_octave(notes, satb=False)
+        ps = [p for o in notes for _, _, p in o["n"]]
+        self.assertEqual(ps[:len(seq)], [p + 12 for _, p in seq])      # 절 전체가 한 덩어리로 +12
+        self.assertEqual(ps[len(seq):], [p for _, p in chorus])        # 후렴은 그대로
+
+    def test_smooth_octave_lift_rules(self):
+        f = lambda ps: [(i * 4, i * 4 + 4, i, 0, p) for i, p in enumerate(ps)]
+        T, F = True, False
+        self.assertEqual(se._smooth_octave_lift(f([54, 56, 59, 61, 54, 51]), [T, T, F, F, T, T]), [T] * 6)            # 끼인 음은 함께 올린다
+        self.assertEqual(se._smooth_octave_lift(f([51, 51, 63, 66, 63, 51]), [T, T, F, F, F, T]), [T, T, F, F, F, T])  # 원래 높은 구간은 그대로
+        self.assertEqual(se._smooth_octave_lift(f([61, 59, 57, 58, 59, 61]), [F, F, T, T, F, F]), [F] * 6)            # 혼자 튀는 올림은 되돌린다
+        self.assertEqual(se._smooth_octave_lift(f([54, 56, 69, 54]), [T, T, F, T]), [T, T, F, T])                     # G5 를 넘으면 올리지 않는다
+
+    def test_verse_chorus_boundary_moves_to_natural_leap(self):
+        f = lambda ps: [(i * 4, i * 4 + 4, i, 0, p) for i, p in enumerate(ps)]
+        T, F = True, False
+        self.assertEqual(se._smooth_octave_lift(f([51, 49, 47, 49, 59, 61, 63, 61, 63]), [T, T, T, T, T, T, F, F, F]), [T] * 4 + [F] * 5)
+        self.assertEqual(se._smooth_octave_lift(f([51, 49, 47, 49, 59, 61, 63, 61, 63]), [T, T, T, F, F, F, F, F, F]), [T] * 4 + [F] * 5)
 
     def test_geuname_solo_whole_lift_identical_to_56f4c22(self):
         # 04_그이름의_승리_mastered 음높이 분포(391음) — 기존 커밋 56f4c22 의 전체 +1옥타브 결과 그대로(저음 구간 보정은 돌지 않는다)
