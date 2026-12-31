@@ -193,6 +193,10 @@ export function ScoreStudioView() {
       setActiveTrack(null);
       setJobs([]);
       setRunning(false);
+      lyricsSongRef.current = "";
+      setLyrics("");
+      setLyricsImportState("idle");
+      setTimedLines([]);
       return;
     }
     const s = songs.find((x) => x.id === id);
