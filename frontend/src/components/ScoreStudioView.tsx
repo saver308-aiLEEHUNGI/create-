@@ -93,6 +93,8 @@ export function ScoreStudioView() {
   const editorDirty = useRef(false);
   const lyricsSongRef = useRef<string>("");
   const initialSongRef = useRef(false);
+  /* 음원을 고르기 전에 먼저 적은 가사 — 처음 고른 곡의 가사로 남긴다 */
+  const keepTypedRef = useRef(false);
 
   const lyricsGate = lyricsGateStatus(lyrics, lyricsImportState);
   const lyricsGateDone = lyricsGate.done;
@@ -136,7 +138,8 @@ export function ScoreStudioView() {
         setQuota(q.data.quota);
         // 만드는 중에 화면을 나갔다 와도 진행 상황을 이어서 보여 준다
         const cur = q.data.jobs?.find((j) => j.status === "queued");
-        if (cur) {
+        const wanted = new URLSearchParams(window.location.search).get("songId") || "";
+        if (cur && (!wanted || wanted === cur.track_key)) {
           setActiveTrack({ id: cur.track_key, title: cur.title });
           setJobs(q.data.jobs.filter((j) => j.track_key === cur.track_key));
           setRunning(true);
@@ -160,20 +163,23 @@ export function ScoreStudioView() {
     if (lyricsSongRef.current === songId) return;
     lyricsSongRef.current = songId;
     const saved = loadSongLyrics(songId);
-    if (saved) {
-      setLyrics(saved.lyrics);
-      setLyricsImportState(saved.state);
-    } else {
-      setLyrics("");
-      setLyricsImportState("idle");
-      setTimedLines([]);
-      setLyricsFileMsg("");
-      setLyricsFileErr("");
+    const keepTyped = keepTypedRef.current;
+    keepTypedRef.current = false;
+    if (!saved && keepTyped) {
+      saveSongLyrics(songId, lyrics, lyricsImportState);
+      return;
     }
+    setLyrics(saved?.lyrics ?? "");
+    setLyricsImportState(saved?.state ?? "idle");
+    // 앞 곡의 타임코드가 이 곡의 가사와 섞이지 않게 항상 비운다
+    setTimedLines([]);
+    setLyricsFileMsg("");
+    setLyricsFileErr("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [songId, songs]);
   useEffect(() => {
     if (!lyricsSongRef.current) return;
-    if (lyrics.trim() || lyricsImportState === "no_vocal") saveSongLyrics(lyricsSongRef.current, lyrics, lyricsImportState);
+    saveSongLyrics(lyricsSongRef.current, lyrics, lyricsImportState);
   }, [lyrics, lyricsImportState]);
 
   /* /score?songId=… — 한 번 올린 내 방 곡을 골라 바로 이어서 악보를 만든다(재업로드 0회) */
@@ -201,6 +207,7 @@ export function ScoreStudioView() {
     }
     const s = songs.find((x) => x.id === id);
     if (!s) return;
+    keepTypedRef.current = !songId && !file && (lyrics.trim().length > 0 || lyricsImportState === "no_vocal");
     setFile(null);
     setFileErr("");
     setActiveTrack({ id: s.id, title: s.title });
@@ -217,13 +224,15 @@ export function ScoreStudioView() {
       setActiveTrack(null);
       setJobs([]);
       setRunning(false);
-      /* 새 파일 = 다른 곡 — 앞 곡의 가사가 섞이지 않게 비운다 */
+      /* 새 파일 = 다른 곡 — 앞 곡의 가사가 섞이지 않게 비운다. 단, 아직 곡이 없을 때 먼저 적은 가사는 남긴다 */
       lyricsSongRef.current = "";
-      setLyrics("");
-      setLyricsImportState("idle");
-      setTimedLines([]);
-      setLyricsFileMsg("");
-      setLyricsFileErr("");
+      if (songId || file) {
+        setLyrics("");
+        setLyricsImportState("idle");
+        setTimedLines([]);
+        setLyricsFileMsg("");
+        setLyricsFileErr("");
+      }
       if (!titleTouched || !title.trim()) setTitle(f.name.replace(/\.[^.]+$/, ""));
     }
   }

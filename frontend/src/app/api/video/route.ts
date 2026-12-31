@@ -9,6 +9,7 @@
  *           500MB 상한·MP4/해상도/오디오 검사는 그대로). 스위치: VIDEO_COMPLETE_MONTHLY_EXEMPT.
  * 로그인 확인은 Authorization: Bearer(검증된 Supabase 사용자)만 믿는다.
  */
+import { latestStudioMaster } from "@/lib/studio-master";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getOwnedSong, getUserId } from "@/lib/video/video-adapter";
@@ -190,8 +191,15 @@ export async function GET(req: Request) {
     }),
   );
 
+  // 이 곡을 스튜디오에서 다듬은 완성본이 있으면 알려 준다 — 화면이 믹싱본/원본을 고르게 한다
+  const master = song ? await latestStudioMaster(s, user, song).catch((e) => {
+    console.error("[api/video] master", (e as Error).message);
+    return null;
+  }) : null;
+
   const yt = youtubeConfig();
   return NextResponse.json({
+    studio_master: master ? { finished_at: master.finishedAt, key_shift: master.keyShift } : null,
     quota: q.data,
     jobs,
     running: (run.data ?? []).length > 0,
@@ -231,6 +239,15 @@ export async function POST(req: Request) {
   if (path !== "complete") {
     const durCheck = validateVideoDuration(path, duration);
     if (!durCheck.ok) return NextResponse.json({ code: durCheck.code }, { status: 422 });
+  }
+
+  // 음원 고르기 — 믹싱본(최근 스튜디오 완성본) 또는 처음 올린 원본. 믹싱본을 골랐는데 없으면 원본으로 몰래 바꾸지 않고 알린다.
+  let audioKey = song.wav_key;
+  if (b.audioSource === "master" && path !== "complete") {
+    const master = await latestStudioMaster(db(), user, song.id).catch(() => null);
+    const head = master ? await headVideo(master.key).catch(() => null) : null;
+    if (!master || !head?.exists) return NextResponse.json({ code: "no_master" }, { status: 409 });
+    audioKey = master.key;
   }
 
   const syncMode = b.syncMode === "lrc" || b.syncMode === "manual" || b.syncMode === "even" ? (b.syncMode as SyncMode) : null;
@@ -310,7 +327,7 @@ export async function POST(req: Request) {
             JSON.stringify({
               v: 3,
               song: song.id,
-              wav: song.wav_key,
+              wav: audioKey,
               dur: duration,
               path,
               bg: options.bg,
@@ -384,7 +401,7 @@ export async function POST(req: Request) {
         // 자동 싱크 3단 사다리 — lrc/manual 은 적힌 시각 그대로, even 은 엔진이 노래에 맞춘다
         sync_mode: sched.mode,
         options,
-        audio_url: await presignGetVideo(song.wav_key, 3600),
+        audio_url: await presignGetVideo(audioKey, 3600),
         ...(coverKey ? { cover_url: await presignGetVideo(coverKey, 3600) } : {}),
         ...(path === "bg_video" ? { bg_video_url: await presignGetVideo(sourceKey as string, 3600) } : {}),
         upload_urls,

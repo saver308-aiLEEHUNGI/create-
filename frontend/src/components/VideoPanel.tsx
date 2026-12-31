@@ -78,6 +78,7 @@ const TOS_KO =
 const ERR: Record<string, string> = {
   login: "로그인 후 이용할 수 있습니다.",
   need_consent: "아래 확인란에 체크해 주세요.",
+  no_master: "믹싱본 파일을 찾지 못했습니다. 스튜디오에서 다시 믹싱하거나 처음 올린 원본을 골라 주세요. 횟수는 차감되지 않았습니다.",
   already_running: "지금 만들고 있는 완곡 영상이 있습니다. 끝난 뒤 다시 눌러 주세요.",
   not_found: "내가 올린 곡만 완곡 영상으로 만들 수 있습니다.",
   too_short: "3분(180초) 이상 곡만 완곡 영상으로 만들 수 있습니다. 짧은 홍보 영상은 숏폼 MV 메이커를 이용해 주세요.",
@@ -172,6 +173,9 @@ export default function VideoPanel({
   const [running, setRunning] = useState(false);
   const [yt, setYt] = useState<YoutubeInfo | null>(null);
   const [loadErr, setLoadErr] = useState("");
+  /* 🎛️ 영상에 넣을 음원 — 믹싱본이 있으면 믹싱본이 기본 */
+  const [master, setMaster] = useState<{ finished_at: string | null; key_shift: number } | null>(null);
+  const [audioSource, setAudioSource] = useState<"master" | "original">("master");
 
   const [path, setPath] = useState<"auto" | "bg_video" | "complete">("auto");
   const [bg, setBg] = useState<string>(DEFAULT_BG);
@@ -191,9 +195,15 @@ export default function VideoPanel({
       setLyrics(saved.lyrics);
       setLyricsImportState(saved.state);
     }
-  }, [trackId]);
+  }, [trackId, open]); // 패널을 열 때마다 다시 읽는다 — 악보 쪽에서 방금 넣은 가사도 반영
+  const lyricsReadyRef = useRef(false);
   useEffect(() => {
-    if (lyrics.trim() || lyricsImportState === "no_vocal") saveSongLyrics(trackId, lyrics, lyricsImportState);
+    // 첫 실행(아직 불러오기 전 빈 칸)은 저장하지 않는다. 그 뒤에는 지운 것까지 그대로 기억한다.
+    if (!lyricsReadyRef.current) {
+      lyricsReadyRef.current = true;
+      return;
+    }
+    saveSongLyrics(trackId, lyrics, lyricsImportState);
   }, [trackId, lyrics, lyricsImportState]);
   const [lyricsEn, setLyricsEn] = useState("");
   const [syncMode, setSyncMode] = useState<SyncMode>("even");
@@ -231,6 +241,7 @@ export default function VideoPanel({
     if (r.ok && r.data) {
       setQuota(r.data.quota);
       setJobs(r.data.jobs ?? []);
+      setMaster(r.data.studio_master ?? null);
       setRunning(Boolean(r.data.running));
       if (r.data.youtube) setYt(r.data.youtube);
       setLoadErr("");
@@ -432,6 +443,7 @@ export default function VideoPanel({
       noVocal: lyricsImportState === "no_vocal",
       times: syncMode === "manual" ? times.map((v) => (Number.isFinite(v) ? v : null)) : null,
       syncMode,
+      audioSource: master ? audioSource : "original",
       options: { bg: path === "auto" ? bg : "video", font, lead_sec: leadSec, show_next_line: showNext },
       ...(path !== "auto" && src && src.kind === path ? { sourceKey: src.key, uploadToken: src.token } : {}),
       ...(path === "auto" && bg === "cover" && cover ? { coverKey: cover.key, coverToken: cover.token } : {}),
@@ -604,6 +616,21 @@ export default function VideoPanel({
         </div>
       ) : null}
       {loadErr ? <p role="alert" className="text-[0.74rem] font-semibold text-danger">{loadErr}</p> : null}
+
+      {/* 🎛️ 음원 고르기 — 믹싱본이 있을 때만 */}
+      {master && path !== "complete" ? (
+        <fieldset className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[10px] border border-line bg-surface px-2.5 py-2 text-[0.74rem] font-semibold" data-video-audio-source>
+          <legend className="sr-only">영상에 넣을 음원</legend>
+          <label className="flex items-center gap-1">
+            <input type="radio" name={`audio-${trackId}`} checked={audioSource === "master"} onChange={() => setAudioSource("master")} data-video-audio="master" />
+            🎛️ 방금 믹싱한 곡{master.finished_at ? ` (${new Date(master.finished_at).toLocaleDateString("ko-KR", { month: "numeric", day: "numeric", timeZone: "Asia/Seoul" })})` : ""}
+          </label>
+          <label className="flex items-center gap-1">
+            <input type="radio" name={`audio-${trackId}`} checked={audioSource === "original"} onChange={() => setAudioSource("original")} data-video-audio="original" />
+            처음 올린 원본
+          </label>
+        </fieldset>
+      ) : null}
 
       {/* ① 경로 선택 */}
       <fieldset className="grid gap-1.5">

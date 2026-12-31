@@ -62,8 +62,9 @@ export async function POST(req: Request) {
 
   // 3) 재처리 한도 (곡당 실버 2회·골드 3회, 일반 1회) — songId 가 있는 곡 단위 요청
   if (request.songId && !session.demo && isR2Configured() && isEngineConfigured()) {
-    const retry = await countRetries(session.user.id, request.songId);
-    if (retry > session.user.retriesPerSong) {
+    const retryAdmin = session.user.role === "admin" || Boolean(session.user.admin);
+    const retry = retryAdmin ? 0 : await countRetries(session.user.id, request.songId);
+    if (!retryAdmin && retry > session.user.retriesPerSong) {
       return fail(429, "retry_limit", `이 곡의 재처리 한도(${session.user.retriesPerSong}회)를 모두 사용했습니다. 포인트 상점의 재마스터링(200P)으로 계속할 수 있습니다.`);
     }
   }
@@ -120,6 +121,7 @@ export async function POST(req: Request) {
         .eq("id", request.songId)
         .eq("user_id", session.user.id)
         .neq("status", "draft")
+        .neq("status", "rejected") // 업로드 검사에서 거절된 파일은 처리하지 않는다
         .maybeSingle();
       if (songErr) return serverFail("song_query_failed", songErr);
       if (!songRow?.wav_key) return fail(404, "song_not_found", "내가 올린 곡만 믹싱에 다시 쓸 수 있습니다.");

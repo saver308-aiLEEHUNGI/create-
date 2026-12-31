@@ -118,6 +118,8 @@ export interface YoutubeInfo {
 }
 
 export interface VideoListResponse {
+  /** 이 곡의 최근 스튜디오 완성본(믹싱본) — 없으면 null */
+  studio_master?: { finished_at: string | null; key_shift: number } | null;
   quota: VideoQuota;
   jobs: VideoJobItem[];
   running: boolean;

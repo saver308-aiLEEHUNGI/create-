@@ -248,6 +248,20 @@ export function StudioView() {
     return () => clearInterval(timer);
   }, [job]);
 
+  /* 간편 모드와 전문가(통짜 마스터)는 내 방 곡을 다시 올리지 않고 쓴다. 보컬·반주 2스템 모드는 파일이 필요하다 */
+  const reuseSong = hubSong && ((mode === "simple" && !simpleFile) || (mode === "master_pro" && !masterFile)) ? hubSong : null;
+  const reuseBanner = reuseSong ? (
+    <div className="rounded-2xl border-2 border-primary bg-primary-soft px-3 py-2.5" data-studio-song-reuse={reuseSong.id}>
+      <b className="text-[0.84rem]">🎵 {reuseSong.title}</b>
+      <p className="mt-0.5 text-[0.7rem] font-semibold leading-snug text-muted">
+        내 방에 이미 올린 곡을 그대로 씁니다 — 다시 올리지 않아요 (업로드 횟수 0회 추가)
+      </p>
+      <button type="button" className="btn-sub mt-1.5 px-2 py-1 text-[0.68rem]" onClick={() => setHubSong(null)} data-studio-song-change>
+        다른 파일 올리기
+      </button>
+    </div>
+  ) : null;
+
   const jobActive = !!job && ["queued", "dispatched", "running"].includes(job.status);
   const jobDone = job?.status === "succeeded";
 
@@ -313,7 +327,7 @@ export function StudioView() {
   /** 곡 제목 — 올린 파일명(확장자 제거). 스튜디오 작업·사운드 디렉팅 이력의 곡명으로 기록된다. */
   function sourceTitle(): string {
     const f = mode === "simple" ? simpleFile : mode === "quick_pro" ? vocalFile ?? instFile : masterFile;
-    if (!f && mode === "simple" && hubSong) return hubSong.title.slice(0, 120);
+    if (!f && reuseSong) return reuseSong.title.slice(0, 120);
     const base = f ? f.name.replace(/\.[^.]+$/, "") : "";
     return (base || `${genre} 마스터링`).slice(0, 120);
   }
@@ -419,7 +433,7 @@ export function StudioView() {
     if (mode === "simple" && !simpleFile && !hubSong) need.push("곡 파일");
     if (mode === "quick_pro" && !vocalFile) need.push("보컬 스템");
     if (mode === "quick_pro" && !instFile) need.push("반주 스템");
-    if (mode === "master_pro" && !masterFile) need.push("통짜 마스터");
+    if (mode === "master_pro" && !masterFile && !reuseSong) need.push("통짜 마스터");
     if (need.length) {
       setFileError(`아직 ${need.join(", ")} 파일이 없어요. 1단계에서 곡을 먼저 올려 주세요.`);
       step1Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -446,7 +460,7 @@ export function StudioView() {
       const payload = {
         ...buildRequest(keys),
         /* 한 번 올린 내 방 곡 그대로 — 입력 파일 없이 songId만 보내면 서버가 내 곡 wav_key를 쓴다 */
-        ...(mode === "simple" && hubSong && !simpleFile ? { songId: hubSong.id } : {}),
+        ...(reuseSong ? { songId: reuseSong.id } : {}),
       };
       const res = await apiFetch<{ jobId: string; status: StudioJob["status"]; demo: boolean; message?: string }>(
         "/api/studio/process",
@@ -455,7 +469,7 @@ export function StudioView() {
 
       setJob({
         id: res.jobId,
-        songId: mode === "simple" && hubSong && !simpleFile ? hubSong.id : null,
+        songId: reuseSong?.id ?? null,
         mode,
         status: res.status,
         progress: 0,
@@ -488,7 +502,7 @@ export function StudioView() {
 
   const disabled = busy || (!!user && !entitlement.allowed);
   const quotaBlocked = Boolean(user && quota && !quota.unlimited && (quota.left ?? 0) <= 0);
-  const hasSource = mode === "simple" ? !!(simpleFile || hubSong) : mode === "quick_pro" ? !!(vocalFile && instFile) : !!masterFile;
+  const hasSource = mode === "simple" ? !!(simpleFile || hubSong) : mode === "quick_pro" ? !!(vocalFile && instFile) : !!(masterFile || reuseSong);
   const currentStep: StudioStep = job ? 3 : hasSource ? 2 : 1;
   const betaActive = isFreeBetaActive();
   // 🎛️ 지금 설정으로 기록될 사운드 디렉팅(인간 기여) 미리보기 — 서버와 같은 함수 사용
@@ -640,17 +654,7 @@ export function StudioView() {
 
         {tab === "simple" ? (
           <div className="mt-3 flex flex-col gap-2.5">
-            {hubSong && !simpleFile ? (
-              <div className="rounded-2xl border-2 border-primary bg-primary-soft px-3 py-2.5" data-studio-song-reuse={hubSong.id}>
-                <b className="text-[0.84rem]">🎵 {hubSong.title}</b>
-                <p className="mt-0.5 text-[0.7rem] font-semibold leading-snug text-muted">
-                  내 방에 이미 올린 곡을 그대로 씁니다 — 다시 올리지 않아요 (업로드 횟수 0회 추가)
-                </p>
-                <button type="button" className="btn-sub mt-1.5 px-2 py-1 text-[0.68rem]" onClick={() => setHubSong(null)} data-studio-song-change>
-                  다른 파일 올리기
-                </button>
-              </div>
-            ) : null}
+            {reuseSong ? reuseBanner : null}
             {hubSong && !simpleFile ? null : (
             <DropZone
               file={simpleFile}
@@ -748,6 +752,8 @@ export function StudioView() {
                   }}
                 />
               </div>
+            ) : reuseSong ? (
+              reuseBanner
             ) : (
               <DropZone
                 file={masterFile}

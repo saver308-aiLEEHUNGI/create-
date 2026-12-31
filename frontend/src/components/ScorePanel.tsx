@@ -161,9 +161,15 @@ export default function ScorePanel({
       setLyrics(saved.lyrics);
       setLyricsImportState(saved.state);
     }
-  }, [trackId]);
+  }, [trackId, open]); // 패널을 열 때마다 다시 읽는다 — 영상 쪽에서 방금 넣은 가사도 반영
+  const lyricsReadyRef = useRef(false);
   useEffect(() => {
-    if (lyrics.trim() || lyricsImportState === "no_vocal") saveSongLyrics(trackId, lyrics, lyricsImportState);
+    // 첫 실행(아직 불러오기 전 빈 칸)은 저장하지 않는다. 그 뒤에는 지운 것까지 그대로 기억한다.
+    if (!lyricsReadyRef.current) {
+      lyricsReadyRef.current = true;
+      return;
+    }
+    saveSongLyrics(trackId, lyrics, lyricsImportState);
   }, [trackId, lyrics, lyricsImportState]);
   const lyricsGate = lyricsGateStatus(lyrics, lyricsImportState);
   const lyricsGateDone = lyricsGate.done;

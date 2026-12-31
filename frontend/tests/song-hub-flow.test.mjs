@@ -70,8 +70,8 @@ test("재업로드 0회 — /score 새 음원은 한 번만 올리고, /score?so
   assert.equal((score.match(/"\/api\/songs\/upload"/g) ?? []).length, 2);
   // /studio: ?songId= 로 내 방 곡을 불러와 파일 없이 그 곡 그대로
   assert.match(studio, /get\("songId"\)/);
-  assert.match(studio, /data-studio-song-reuse=\{hubSong\.id\}/);
-  assert.match(studio, /mode === "simple" && hubSong && !simpleFile \? \{ songId: hubSong\.id \} : \{\}/);
+  assert.match(studio, /data-studio-song-reuse=\{reuseSong\.id\}/);
+  assert.match(studio, /reuseSong \? \{ songId: reuseSong\.id \} : \{\}/);
   assert.match(studio, /if \(mode === "simple" && !simpleFile && !hubSong\) need\.push\("곡 파일"\)/);
   // 서버: inputs 없이 songId만 오면 내 곡(songs.user_id=me, status≠draft) wav_key 를 master 입력으로 — 남의 곡 차단
   assert.match(studioRoute, /reusedSongKey/);
@@ -133,4 +133,25 @@ test("1→2→3 이어가기 — 믹싱(저장 직후) → 영상 → 악보, �
   assert.match(score, /data-score-next-studio/);
   assert.match(score, /data-score-next-video/);
   assert.match(score, /href=\{`\/studio\?songId=\$\{encodeURIComponent\(activeTrack\.id\)\}`\}/);
+});
+
+test("영상은 믹싱본을 기본 음원으로 쓰고, 믹싱본이 없으면 원본으로 몰래 바꾸지 않는다", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
+  const route = src("app/api/video/route.ts");
+  assert.match(route, /latestStudioMaster\(db\(\), user, song\.id\)/);
+  assert.match(route, /code: "no_master"/);
+  assert.match(route, /wav: audioKey/);
+  assert.match(route, /presignGetVideo\(audioKey, 3600\)/);
+  const master = src("lib/studio-master.ts");
+  assert.match(master, /\.eq\("user_id", userId\)/);
+  assert.match(master, /startsWith\(`masters\/\$\{userId\}\/`\)/);
+  assert.match(src("components/VideoPanel.tsx"), /data-video-audio-source/);
+});
+
+test("곡을 바꾸면 앞 곡의 타임코드를 항상 비우고, 거절된 파일은 믹싱하지 않는다", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
+  assert.match(src("components/ScoreStudioView.tsx"), /setLyrics\(saved\?\.lyrics \?\? ""\);[\s\S]{0,200}setTimedLines\(\[\]\);/);
+  assert.match(src("app/api/studio/process/route.ts"), /\.neq\("status", "rejected"\)/);
 });
