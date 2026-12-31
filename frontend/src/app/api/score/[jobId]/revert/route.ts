@@ -5,7 +5,7 @@
  */
 import { NextResponse } from "next/server";
 import { getUserId } from "@/lib/score/score-adapter";
-import { allFiles, db, deleteRevision, renderScore, signedGetUrl, staticKeyOf } from "@/lib/score/score-server";
+import { allFiles, db, deleteRevision, renderScore, signedGetUrl, staticKeyOf, streamFilesFor } from "@/lib/score/score-server";
 import { draftOf, loadOwnedJob, resultFiles } from "@/lib/score/score-jobs";
 
 export const runtime = "nodejs";
@@ -29,7 +29,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ jobId: string 
     console.error("[api/score/revert] load", error.message);
     return NextResponse.json({ code: "server" }, { status: 500 });
   }
-  if (!edit) return NextResponse.json({ ok: true, score: draft, edited: null, files: await allFiles(job.id, resultFiles(job), job.title) });
+  if (!edit) {
+    const files = await allFiles(job.id, resultFiles(job), job.title);
+    return NextResponse.json({ ok: true, score: draft, edited: null, files, streamFiles: streamFilesFor(job.id, files) });
+  }
 
   if (edit.base_dirty) {
     const { data: c } = await s.rpc("score_render_claim", { p_user: user, p_job: job.id });
@@ -53,5 +56,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ jobId: string 
     return NextResponse.json({ code: "server" }, { status: 500 });
   }
   if (edit.file_rev) await deleteRevision(job.id, String(edit.file_rev));
-  return NextResponse.json({ ok: true, score: draft, edited: null, files: await allFiles(job.id, resultFiles(job), job.title) });
+  const files = await allFiles(job.id, resultFiles(job), job.title);
+  return NextResponse.json({ ok: true, score: draft, edited: null, files, streamFiles: streamFilesFor(job.id, files) });
 }

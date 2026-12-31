@@ -8,11 +8,12 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import ScoreEditor from "./ScoreEditor";
+import ScoreResultView, { ScoreFileButton } from "./ScoreResultView";
 import { QuotaBar } from "./QuotaBar";
 import { FULL_LYRICS_GATE_REASON, FullLyricsImportBox } from "./FullLyricsImport";
 import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gate";
 import { loadSongLyrics, saveSongLyrics } from "@/lib/lyrics-memory";
-import { SCORE_FILE_LABEL, scoreFetch, type ScoreDetailResponse, type ScoreListResponse, type ScoreQuota } from "@/lib/score/client";
+import { SCORE_FILE_LABEL, scoreFetch, scoreFileName, type ScoreDetailResponse, type ScoreListResponse, type ScoreQuota } from "@/lib/score/client";
 import type { ScoreEdited } from "@/lib/score/client";
 import {
   KEY_OPTIONS,
@@ -208,6 +209,34 @@ export default function ScorePanel({
     const t = setInterval(() => void load(), 8000);
     return () => clearInterval(t);
   }, [open, running, load]);
+
+  /* 만드는 중 → 완성으로 바뀐 순간: 결과 카드로 부드럽게 내려가 그 자리에서 완성된 악보를 바로 보여 준다 */
+  const prevStatusRef = useRef<Record<string, string>>({});
+  const revealedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const prev = prevStatusRef.current;
+    let justDoneId = "";
+    for (const j of mine) {
+      if (j.status === "done" && prev[j.id] === "queued" && !revealedRef.current.has(j.id)) justDoneId = j.id;
+    }
+    const next: Record<string, string> = {};
+    for (const j of mine) next[j.id] = j.status;
+    prevStatusRef.current = next;
+    if (!justDoneId) return;
+    revealedRef.current.add(justDoneId);
+    const scrollToResult = (tries = 0) => {
+      const el = document.querySelector(`[data-score-job="${justDoneId}"]`) as HTMLElement | null;
+      if (!el) {
+        if (tries < 10) requestAnimationFrame(() => scrollToResult(tries + 1));
+        return;
+      }
+      // 위에 붙는 헤더에 결과 카드가 가리지 않게 헤더 높이만큼 띄우고 부드럽게 내려간다
+      const headerH = document.querySelector("header")?.getBoundingClientRect().height ?? 0;
+      const top = el.getBoundingClientRect().top + window.scrollY - headerH - 8;
+      window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    };
+    requestAnimationFrame(() => requestAnimationFrame(() => scrollToResult()));
+  }, [mine]);
 
   /* ---------------------------------------------- 가사 파일(.txt/.lrc/.srt) */
   async function onLyricsFileChange(f: File) {
@@ -619,11 +648,25 @@ export default function ScorePanel({
               </div>
               {j.status === "done" ? (
                 <>
+                  <ScoreResultView
+                    jobId={j.id}
+                    title={j.title}
+                    files={j.files}
+                    streamFiles={j.streamFiles}
+                    version={j.edited ? `${j.edited.revised}:${j.edited.updated_at}` : 0}
+                  />
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {Object.entries(j.files).map(([k, u]) => (
-                      <a key={k} href={u} className="btn-sub px-2 py-1 text-[0.72rem]" target="_blank" rel="noreferrer" data-score-file={k}>
+                      <ScoreFileButton
+                        key={k}
+                        fileKey={k}
+                        name={scoreFileName(j.title, k)}
+                        url={u}
+                        streamUrl={j.streamFiles?.[k]}
+                        className="btn-sub px-2 py-1 text-[0.72rem]"
+                      >
                         ⬇ {SCORE_FILE_LABEL[k] ?? k}
-                      </a>
+                      </ScoreFileButton>
                     ))}
                     {j.has_score ? (
                       <button

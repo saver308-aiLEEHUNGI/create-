@@ -63,6 +63,8 @@ export interface ScoreJobItem {
   finished_at: string | null;
   warnings: string[];
   files: Record<string, string>;
+  /** 같은 사이트 주소로 파일을 직접 받는 주소(저장 창·사진 변환용 · 6시간 서명) */
+  streamFiles?: Record<string, string>;
   missingFiles?: string[];
   has_score: boolean;
   edited: ScoreEdited | null;
@@ -81,6 +83,8 @@ export interface ScoreDetailResponse {
   score: ScoreJson | null;
   edited: ScoreEdited | null;
   files: Record<string, string>;
+  /** 같은 사이트 주소로 파일을 직접 받는 주소(저장 창·사진 변환용 · 6시간 서명) */
+  streamFiles?: Record<string, string>;
   /** 수정본 폴더에 실제로 없어 목록에서 뺀 파일 키들(예: 예전 수정본의 파트 연습 MP3) — 초안 음원으로 대신 채우지 않는다 */
   missingFiles?: string[];
   warnings: string[];
@@ -116,3 +120,37 @@ export const SCORE_FILE_LABEL: Record<string, string> = {
   satb_T_minus_mp3: "🎤 테너 빼고 MR MP3",
   satb_B_minus_mp3: "🎤 베이스 빼고 MR MP3",
 };
+
+/** 파일 키 → 저장할 때 쓰는 파일 이름(서버 FILES 와 같은 이름 · 제목 + 이 이름으로 저장된다) */
+export const SCORE_FILE_NAME: Record<string, string> = {
+  melody_pdf: "멜로디 악보.pdf",
+  melody_xml: "멜로디 악보 (수정용).musicxml",
+  satb_pdf: "혼성 4부.pdf",
+  satb_xml: "혼성 4부 (수정용).musicxml",
+  duet_pdf: "2부 (S+A).pdf",
+  duet_xml: "2부 (S+A) (수정용).musicxml",
+  duet_midi: "2부 (S+A) MIDI.mid",
+  duet_S_focus_mp3: "2부 소프라노 파트 강조.mp3",
+  duet_A_focus_mp3: "2부 알토 파트 강조.mp3",
+  duet_S_minus_mp3: "2부 소프라노 빼고 MR.mp3",
+  duet_A_minus_mp3: "2부 알토 빼고 MR.mp3",
+  chord_sheet_pdf: "가사·코드 요약 악보.pdf",
+  midi: "멜로디 MIDI.mid",
+  verify_mp3: "L-R 검산 음원 (L=악보·R=보컬).mp3",
+  vocal_mp3: "보컬 스템.mp3",
+  inst_mp3: "반주 스템.mp3",
+  satb_S_focus_mp3: "소프라노 파트 강조.mp3",
+  satb_A_focus_mp3: "알토 파트 강조.mp3",
+  satb_T_focus_mp3: "테너 파트 강조.mp3",
+  satb_B_focus_mp3: "베이스 파트 강조.mp3",
+  satb_S_minus_mp3: "소프라노 빼고 MR.mp3",
+  satb_A_minus_mp3: "알토 빼고 MR.mp3",
+  satb_T_minus_mp3: "테너 빼고 MR.mp3",
+  satb_B_minus_mp3: "베이스 빼고 MR.mp3",
+};
+
+/** 저장 창에 제안할 파일 이름 — "곡 제목 - 멜로디 악보.pdf" */
+export function scoreFileName(title: string, key: string): string {
+  const t = String(title ?? "").trim() || "내 곡";
+  return `${t} - ${SCORE_FILE_NAME[key] ?? key}`;
+}

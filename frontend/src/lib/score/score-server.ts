@@ -191,6 +191,28 @@ export function verifyAudioToken(jobId: string, kind: string, ts: string | null,
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** 악보 파일 저장·미리보기용 같은 주소 스트림 토큰 — 그 작업의 그 파일 하나만 6시간 동안 열어 준다 */
+export function fileToken(jobId: string, key: string, ttlSec = 6 * 3600): { ts: string; sig: string } {
+  const ts = String(Math.floor(Date.now() / 1000) + ttlSec);
+  return { ts, sig: sign(ts, `${jobId}:${key}:file`) };
+}
+export function verifyFileToken(jobId: string, key: string, ts: string | null, sig: string | null): boolean {
+  if (!ts || !sig || !/^\d+$/.test(ts) || Number(ts) < Math.floor(Date.now() / 1000)) return false;
+  const a = Buffer.from(sign(ts, `${jobId}:${key}:file`));
+  const b = Buffer.from(sig);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** 목록·상세 응답에 붙는 같은 주소 파일 주소들 — 브라우저가 파일을 직접 받아 저장 창·사진 변환에 쓴다 */
+export function streamFilesFor(jobId: string, files: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of Object.keys(files)) {
+    const { ts, sig } = fileToken(jobId, k);
+    out[k] = `/api/score/${jobId}/file?key=${encodeURIComponent(k)}&ts=${ts}&sig=${sig}`;
+  }
+  return out;
+}
+
 /** R2 객체 읽기(오디오 스트림 통로에서 사용, Range 요청 지원) */
 export async function r2GetObject(key: string, range?: string | null) {
   return r2().send(new GetObjectCommand({ Bucket: env("R2_BUCKET"), Key: key, ...(range ? { Range: range } : {}) }));

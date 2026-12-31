@@ -6,7 +6,7 @@
  */
 import { NextResponse } from "next/server";
 import { getOwnedAudioKey, getUserId } from "@/lib/score/score-adapter";
-import { allFilesChecked, db, isOwnStemKey, startJob, type StartJobOptions } from "@/lib/score/score-server";
+import { allFilesChecked, db, isOwnStemKey, startJob, streamFilesFor, type StartJobOptions } from "@/lib/score/score-server";
 import { KEY_RE, STYLE_MODES, sanitizeTimedLines } from "@/lib/score/lyrics-file";
 
 export const runtime = "nodejs";
@@ -72,6 +72,7 @@ export async function GET(req: Request) {
         finished_at: row.finished_at,
         warnings: row.warnings ?? [],
         files,
+        streamFiles: streamFilesFor(row.id, files),
         has_score: row.status === "done" && row.score_v === 1,
         edited: edits.has(row.id) ? { revised: edits.get(row.id)!.revised, updated_at: edits.get(row.id)!.updated_at } : null,
       };

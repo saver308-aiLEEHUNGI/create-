@@ -15,6 +15,7 @@ import { QuotaBar } from "@/components/QuotaBar";
 import { SongHub, WorkflowSteps } from "@/components/SongHub";
 import { loadSongLyrics, saveSongLyrics } from "@/lib/lyrics-memory";
 import ScoreEditor from "@/components/ScoreEditor";
+import ScoreResultView, { ScoreFileButton } from "@/components/ScoreResultView";
 import { FullLyricsImportBox } from "@/components/FullLyricsImport";
 import { ScoreNotice, scoreErrMsg } from "@/components/ScorePanel";
 import { DropZone } from "@/components/studio/StudioParts";
@@ -24,6 +25,7 @@ import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gat
 import {
   SCORE_FILE_LABEL,
   scoreFetch,
+  scoreFileName,
   type ScoreDetailResponse,
   type ScoreEdited,
   type ScoreListResponse,
@@ -150,6 +152,35 @@ export function ScoreStudioView() {
       alive = false;
     };
   }, [user]);
+
+  /* 만드는 중 → 완성으로 바뀐 순간: 결과 카드로 부드럽게 내려가 그 자리에서 완성된 악보를 바로 보여 준다 */
+  const prevStatusRef = useRef<Record<string, Job["status"]>>({});
+  const revealedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const prev = prevStatusRef.current;
+    let justDone: Job | null = null;
+    for (const j of jobs) {
+      if (j.status === "done" && prev[j.id] === "queued" && !revealedRef.current.has(j.id)) justDone = j;
+    }
+    const next: Record<string, Job["status"]> = {};
+    for (const j of jobs) next[j.id] = j.status;
+    prevStatusRef.current = next;
+    if (!justDone) return;
+    const doneId = justDone.id;
+    revealedRef.current.add(doneId);
+    const scrollToResult = (tries = 0) => {
+      const el = document.querySelector(`[data-score-job="${doneId}"]`) as HTMLElement | null;
+      if (!el) {
+        if (tries < 10) requestAnimationFrame(() => scrollToResult(tries + 1));
+        return;
+      }
+      // 위에 붙는 헤더에 결과 카드가 가리지 않게 헤더 높이만큼 띄우고 부드럽게 내려간다
+      const headerH = document.querySelector("header")?.getBoundingClientRect().height ?? 0;
+      const top = el.getBoundingClientRect().top + window.scrollY - headerH - 8;
+      window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    };
+    requestAnimationFrame(() => requestAnimationFrame(() => scrollToResult()));
+  }, [jobs]);
 
   useEffect(() => {
     if (!user || !activeTrack || !running) return;
@@ -715,11 +746,25 @@ export function ScoreStudioView() {
                 </div>
                 {j.status === "done" ? (
                   <>
+                    <ScoreResultView
+                      jobId={j.id}
+                      title={j.title}
+                      files={j.files}
+                      streamFiles={j.streamFiles}
+                      version={j.edited ? `${j.edited.revised}:${j.edited.updated_at}` : 0}
+                    />
                     <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
                       {mainFiles(j).map(([k, u]) => (
-                        <a key={k} href={u} className="btn-sub justify-center px-2.5 py-1.5 text-[0.74rem]" target="_blank" rel="noreferrer" data-score-file={k}>
+                        <ScoreFileButton
+                          key={k}
+                          fileKey={k}
+                          name={scoreFileName(j.title, k)}
+                          url={u}
+                          streamUrl={j.streamFiles?.[k]}
+                          className="btn-sub justify-center px-2.5 py-1.5 text-[0.74rem]"
+                        >
                           ⬇ {SCORE_FILE_LABEL[k] ?? k}
-                        </a>
+                        </ScoreFileButton>
                       ))}
                     </div>
                     {otherFiles(j).length > 0 ? (
@@ -727,9 +772,16 @@ export function ScoreStudioView() {
                         <summary className="cursor-pointer text-[0.68rem] font-bold text-muted">📎 MusicXML · MIDI · 파트 연습 MP3 등 모두 보기</summary>
                         <div className="mt-1.5 flex flex-wrap gap-1.5">
                           {otherFiles(j).map(([k, u]) => (
-                            <a key={k} href={u} className="btn-sub px-2 py-1 text-[0.68rem]" target="_blank" rel="noreferrer" data-score-file={k}>
+                            <ScoreFileButton
+                              key={k}
+                              fileKey={k}
+                              name={scoreFileName(j.title, k)}
+                              url={u}
+                              streamUrl={j.streamFiles?.[k]}
+                              className="btn-sub px-2 py-1 text-[0.68rem]"
+                            >
                               ⬇ {SCORE_FILE_LABEL[k] ?? k}
-                            </a>
+                            </ScoreFileButton>
                           ))}
                         </div>
                       </details>

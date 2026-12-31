@@ -35,8 +35,9 @@ import {
   type ScoreEvent,
   type ScoreJson,
 } from "@/lib/score/score-model";
-import { SCORE_FILE_LABEL, scoreFetch, type ScoreDetailResponse, type ScoreEdited } from "@/lib/score/client";
+import { SCORE_FILE_LABEL, scoreFetch, scoreFileName, type ScoreDetailResponse, type ScoreEdited } from "@/lib/score/client";
 import { stretchAudioBuffer, synthVoiceBuffer } from "@/lib/score/score-audio";
+import { ScoreFileButton } from "./ScoreResultView";
 
 type Voice = "melody" | "S" | "A" | "T" | "B";
 type Part = "S" | "A" | "T" | "B";
@@ -230,6 +231,7 @@ export default function ScoreEditor({
   const [score, setScore] = useState<ScoreJson | null>(initial.score);
   const [edited, setEdited] = useState<ScoreEdited | null>(initial.edited);
   const [files, setFiles] = useState<Record<string, string>>(initial.files);
+  const [streamFiles, setStreamFiles] = useState<Record<string, string>>(initial.streamFiles ?? {});
   const [missingFiles, setMissingFiles] = useState<string[]>(initial.missingFiles ?? []);
   const [voice, setVoice] = useState<Voice>("melody");
   const [page, setPage] = useState(0);
@@ -764,7 +766,7 @@ export default function ScoreEditor({
     setSaving(true);
     setErr("");
     setMsg("");
-    const r = await scoreFetch<{ ok?: boolean; code?: string; bar?: number; voice?: string; score?: ScoreJson; edited?: ScoreEdited; files?: Record<string, string>; missingFiles?: string[] }>(
+    const r = await scoreFetch<{ ok?: boolean; code?: string; bar?: number; voice?: string; score?: ScoreJson; edited?: ScoreEdited; files?: Record<string, string>; streamFiles?: Record<string, string>; missingFiles?: string[] }>(
       `/api/score/${jobId}`,
       { method: "PUT", body: JSON.stringify({ score: norm.score }) },
     );
@@ -779,6 +781,7 @@ export default function ScoreEditor({
       setScore(r.data.score ?? norm.score);
       setEdited(r.data.edited ?? null);
       setFiles(r.data.files ?? files);
+      setStreamFiles(r.data.streamFiles ?? streamFiles);
       setMissingFiles(r.data.missingFiles ?? []);
       setDirty(false);
       setMsg(`저장했습니다. 수정본 PDF·MusicXML·검산·파트 연습 음원을 다시 만들었습니다. (수정 ${r.data.edited?.revised ?? 1}회차)`);
@@ -793,13 +796,14 @@ export default function ScoreEditor({
     setReverting(true);
     setErr("");
     setMsg("");
-    const r = await scoreFetch<{ ok?: boolean; code?: string; score?: ScoreJson; files?: Record<string, string> }>(`/api/score/${jobId}/revert`, { method: "POST" });
+    const r = await scoreFetch<{ ok?: boolean; code?: string; score?: ScoreJson; files?: Record<string, string>; streamFiles?: Record<string, string> }>(`/api/score/${jobId}/revert`, { method: "POST" });
     if (!r.ok || !r.data?.ok) {
       setErr(SAVE_ERR[r.data?.code ?? ""] ?? "되돌리지 못했습니다. 잠시 후 다시 시도해 주세요.");
     } else {
       setScore(r.data.score ?? initial.draft);
       setEdited(null);
       setFiles(r.data.files ?? files);
+      setStreamFiles(r.data.streamFiles ?? streamFiles);
       setMissingFiles([]);
       setDirty(false);
       setMsg("처음 초안으로 되돌렸습니다.");
@@ -928,11 +932,11 @@ export default function ScoreEditor({
       {Object.keys(files).length > 0 ? (
         <div className="mt-2 flex flex-wrap items-center gap-1.5" data-score-files>
           {Object.entries(files).map(([k, u]) => (
-            <a key={k} href={u} className="btn-sub px-2.5 py-1 text-[0.74rem]" target="_blank" rel="noreferrer">
+            <ScoreFileButton key={k} fileKey={k} name={scoreFileName(score.title, k)} url={u} streamUrl={streamFiles[k]} className="btn-sub px-2.5 py-1 text-[0.74rem]">
               ⬇ {SCORE_FILE_LABEL[k] ?? k}
-            </a>
+            </ScoreFileButton>
           ))}
-          <span className="text-[0.66rem] text-muted">고친 내용이 반영된 PDF·MusicXML·MIDI·검산·파트 연습 음원입니다.</span>
+          <span className="text-[0.66rem] text-muted">고친 내용이 반영된 PDF·MusicXML·MIDI·검산·파트 연습 음원입니다 — 누르면 원하는 폴더를 골라 저장할 수 있어요.</span>
         </div>
       ) : null}
       {missingFiles.length > 0 ? (
