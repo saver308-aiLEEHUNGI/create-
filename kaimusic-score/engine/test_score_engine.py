@@ -1186,5 +1186,198 @@ class LyricsImportTest(unittest.TestCase):
         self.assertIn('"at": time.time()', src)
 
 
+class AltoSmartUnisonTest(unittest.TestCase):
+    """① 알토 스마트 유니즌 (2027-01-01) — 저음 악구는 소프라노 유니즌, 안정 악구는 화음 복귀 (4부·2부 공통)."""
+
+    def _g(self, tonic=0, minor=False, bpm=100):
+        g = se.Song(beats=4, tonic=tonic, minor=minor, bpm=bpm); g.chords = {}
+        return g
+
+    def _notes(self, seq):
+        # seq: [(start, dur, pitch), ...] → (start, end, pitch) 음표 사전
+        return [dict(c="가", n=[(a, a + d, p)]) for a, d, p in seq]
+
+    def _bar_notes(self, bars, start_bar=0):
+        out = []; B = 16
+        for bi, ps in enumerate(bars):
+            n = len(ps)
+            if not n: continue
+            bounds = [round(i * B / n) for i in range(n + 1)]; base = (start_bar + bi) * B
+            for i, p in enumerate(ps): out.append(dict(c="가", n=[(base + bounds[i], base + bounds[i + 1], int(p))]))
+        return out
+
+    def test_low_phrase_uses_soprano_unison_and_returns_to_harmony(self):
+        # 2마디 저음 악구(쉼표 4칸 뒤 새 악구) → 소프라노 유니즌, 다음 2마디 안정 악구 → 기존 화음 그대로 복귀
+        g = self._g()
+        S = self._notes([(0,4,59),(4,4,61),(8,4,59),(12,4,62),(16,4,59),(20,4,61),(24,4,59),
+                         (32,4,66),(36,4,67),(40,4,69),(44,4,71),(48,4,66),(52,4,67),(56,4,69),(60,4,71)])
+        A = self._notes([(0,4,57),(4,4,56),(8,4,58),(12,4,57),(16,4,56),(20,4,58),(24,4,57),
+                         (32,4,62),(36,4,63),(40,4,64),(44,4,65),(48,4,62),(52,4,63),(56,4,64),(60,4,65)])
+        CH = {i: (0, False) for i in range(16)}
+        A0 = [[tuple(x) for x in o["n"]] for o in A]
+        res = se.apply_alto_smart_unison(S, A, g, 0, 4, CH=CH); A2, info = res["A"], res["info"]
+        self.assertEqual(info["phrases"], 1)
+        self.assertEqual(info["ranges"], [[1, 2]])
+        self.assertEqual(info["notes"], 7)                      # 저음 악구의 소프라노 음 수
+        self.assertGreater(info["before_low_notes"], 0)
+        gS = se._voice_grid(S, 0, 64); gA = se._voice_grid(A, 0, 64); gN = se._voice_grid(A2, 0, 64)
+        for t in range(28): self.assertEqual(gN[t], gS[t], t)    # 저음 악구 = 소프라노 유니즌
+        for t in range(28, 64): self.assertEqual(gN[t], gA[t], t)  # 안정 악구 = 기존 화음 그대로(복귀)
+        self.assertEqual([[tuple(x) for x in o["n"]] for o in A], A0)   # 원본 A 는 그대로
+        self.assertEqual(info["after_issues"]["cross"], 0)
+        self.assertEqual(info["after_issues"]["range"], 0)
+
+    def test_single_low_note_passing_does_not_trigger_unison(self):
+        # 악구 대부분이 안정 음역이면 한 음 스침(56 한 음)만으로는 유니즌으로 바꾸지 않는다
+        g = self._g()
+        S = self._notes([(0,4,66),(4,4,67),(8,4,69),(12,2,57),(14,2,71),(16,4,66),(20,4,67),(24,4,69),(28,4,71)])
+        A = self._notes([(0,4,62),(4,4,63),(8,4,64),(12,2,56),(14,2,65),(16,4,62),(20,4,63),(24,4,64),(28,4,65)])
+        res = se.apply_alto_smart_unison(S, A, g, 0, 2, CH={i: (0, False) for i in range(8)}); A2, info = res["A"], res["info"]
+        self.assertEqual(info["phrases"], 0)
+        self.assertIs(A2, A)
+
+    def test_stable_high_song_keeps_all_harmony(self):
+        # 전 구간 안정적인 고음 곡 → 유니즌 0곳, 기존 화성 100% 보존
+        g = self._g()
+        S = self._notes([(i * 4, 4, 66 + [0, 2, 4, 5, 7, 5, 4, 2][i % 8]) for i in range(16)])
+        A = self._notes([(i * 4, 4, 62 + [0, 2, 4, 5, 7, 5, 4, 2][i % 8]) for i in range(16)])
+        res = se.apply_alto_smart_unison(S, A, g, 0, 4, CH={i: (0, False) for i in range(16)}); A2, info = res["A"], res["info"]
+        self.assertEqual(info["phrases"], 0)
+        self.assertIs(A2, A)
+        self.assertEqual(info["after_issues"], None)
+
+    def test_short_phrase_inherits_previous_state_with_hysteresis(self):
+        # 저음 악구1(유니즌) → 4칸짜리 짧은 저음 악구2(직전 상태 유지: 유니즌) → 안정 악구3(화음 복귀)
+        g = self._g()
+        S = self._notes([(0,4,59),(4,4,61),(8,4,59),(12,4,62),(16,4,59),(20,4,61),(24,4,59),
+                         (36,4,59),
+                         (48,4,66),(52,4,67),(56,4,69),(60,4,71)])
+        A = self._notes([(0,4,56),(4,4,56),(8,4,56),(12,4,56),(16,4,56),(20,4,56),(24,4,56),
+                         (36,4,56),
+                         (48,4,63),(52,4,64),(56,4,65),(60,4,65)])
+        res = se.apply_alto_smart_unison(S, A, g, 0, 4, CH={i: (0, False) for i in range(16)}); A2, info = res["A"], res["info"]
+        self.assertEqual(info["ranges"], [[1, 2], [3, 3]])
+        self.assertEqual(info["notes"], 8)
+        gS = se._voice_grid(S, 0, 64); gA = se._voice_grid(A, 0, 64); gN = se._voice_grid(A2, 0, 64)
+        for t in list(range(28)) + [36, 37, 38, 39]: self.assertEqual(gN[t], gS[t], t)
+        for t in range(48, 64): self.assertEqual(gN[t], gA[t], t)
+
+    JUUI_V = [[47,49],[51,51,51],[51,52,51,49,49,47,47],[47,49,49,51],[51,49,51,54],[54,56,56,56,56,56,54],[56,54,54,47],[51,54,54],[49,54,54],[54,56,56,56,59],[61,59,59],[54,54,51,51],[51,49,51],[51,51,52,52,51,51],[52,51,49,49,47,47,47,49],[49]]
+    JUUI_C = [[59,61],[63,61,63,63,61,63],[64,63,61,61,59],[63,63,63],[61,63],[63,64,63,64,64,63,63],[63,64,63,61,61,61,61],[61],[64,66],[68,59,59,59,59,59,59],[70,70,70,68,66],[66],[61,63],[64,63,64,64,64,63],[63,64,64,56,56,66,66],[66],[59,63],[63,64,64,64,64,63],[63,61,59,59,63,63],[63,61],[59,61],[61,63,63,75,75,63],[63,61,61,59,61,61],[61],[63,66,66],[68,59,59,59,59,59,59],[59,61,63,61,58,59,59],[61,63,66,63,66,63,66,66],[68],[63,66],[66,66,66,66,66,59,59,59],[59,61,61,61,61,66,66],[66,66,66,59,59],[61,61,59,59,63],[61,61,63,61,63,63,63],[63,61,63,61,61,59,59,59],[63,61,63,61,63],[64,63,63,61,61,63,63,66],[66,66,66,66,66,59,59,59]]
+
+    def test_build_harmony_voices_satb_and_duet_apply_and_keep_tenor_bass(self):
+        # 실제 「주의 능력으로 (2)」 앞 55마디(1절 저음 16마디 + 후렴 39마디) 음높이 분포 — 4부·2부 모두 같은 규칙으로 작동
+        g = self._g(tonic=11, bpm=142)
+        S_raw = self._bar_notes(self.JUUI_V + self.JUUI_C, 0); nb = 55
+        hv = se.build_harmony_voices(g, S_raw, 0, nb, satb=True)
+        un = hv["alto_unison"]
+        self.assertGreaterEqual(un["phrases"], 1)
+        self.assertEqual(hv["satb_report"]["alto_unison"]["phrases"], un["phrases"])
+        self.assertTrue(any("알토를 소프라노와 유니즌으로 배치했습니다" in w for w in hv["warnings"]))
+        gS = se._voice_grid(hv["S"], 0, nb * 16); gA = se._voice_grid(hv["A"], 0, nb * 16)
+        for b0_, b1_ in un["ranges"]:
+            for t in range((b0_ - 1) * 16, b1_ * 16):
+                if gS[t] is not None: self.assertEqual(gA[t], gS[t], (b0_, b1_, t))
+        self.assertEqual(un["after_issues"]["cross"], 0)
+        self.assertEqual(un["after_issues"]["range"], 0)
+        # 테너·베이스는 유니즌 적용 전 화성 배치와 100% 동일(건드리지 않는다)
+        g2 = self._g(tonic=11, bpm=142); S2 = [dict(o, n=list(o["n"])) for o in S_raw]
+        se.normalize_melody_octave(S2, satb=True); g2.notes = S2
+        (A0, T0, B0), CH = se.arrange_satb(g2, 0, nb); A1, T1, B1, _ = se.fix_satb_harmony(g2, A0, T0, B0, CH, 0, nb)
+        self.assertEqual([t for o in hv["T"] for t in o["n"]], [t for o in T1 for t in o["n"]])
+        self.assertEqual([t for o in hv["B"] for t in o["n"]], [t for o in B1 for t in o["n"]])
+        # 2부(S+A) 단독도 같은 규칙으로 유니즌 전환
+        hv2 = se.build_harmony_voices(g, S_raw, 0, nb, satb=False, duet=True)
+        un2 = hv2["alto_unison"]
+        self.assertGreaterEqual(un2["phrases"], 1)
+        self.assertEqual(hv2["duet_report"]["alto_unison"]["phrases"], un2["phrases"])
+        gS2 = se._voice_grid(hv2["S"], 0, nb * 16); gA2 = se._voice_grid(hv2["A"], 0, nb * 16)
+        for b0_, b1_ in un2["ranges"]:
+            for t in range((b0_ - 1) * 16, b1_ * 16):
+                if gS2[t] is not None: self.assertEqual(gA2[t], gS2[t], (b0_, b1_, t))
+
+
+class SoloLowSectionTest(unittest.TestCase):
+    """② 솔로 멜로디 저음 구간 +1옥타브 보정 (2027-01-01) — 전체 이조에 안 걸린 곡의 저음 악구/절만 보수적으로."""
+
+    V = AltoSmartUnisonTest.JUUI_V
+    C = AltoSmartUnisonTest.JUUI_C
+
+    def _notes_from_bars(self, bar_pitches, start_bar=0):
+        notes = []; B = 16
+        for bi, ps in enumerate(bar_pitches):
+            n = len(ps)
+            if not n: continue
+            bounds = [round(i * B / n) for i in range(n + 1)]; base = (start_bar + bi) * B
+            for i, p in enumerate(ps): notes.append(dict(c="가", n=[(base + bounds[i], base + bounds[i + 1], int(p))]))
+        return notes
+
+    def test_juui_chapter1_lifted_chorus_kept(self):
+        # 「주의 능력으로 (2)」 실제 분포 — 1절(1~16마디) B2~C#4(47~61), 후렴(17~55마디) B4~D#5(71~75 중심, 중앙값 63), 전체 중앙값 61(C#4)
+        notes = self._notes_from_bars(self.V) + self._notes_from_bars(self.C, 16)
+        before = [t for o in notes for t in o["n"]]
+        self.assertEqual(len(before), 251)
+        self.assertEqual(float(np.median([p for _, _, p in before])), 61.0)   # 전체 이조 조건(<=60)에서 딱 1반음 위 — 기존 코드가 놓치던 곡
+        info = se.normalize_melody_octave(notes, satb=False)
+        after = [t for o in notes for t in o["n"]]
+        self.assertEqual(info["octaves"], 0)                 # 전체 곡 이조는 아니다
+        self.assertEqual(info["section_notes"], 67)          # 1절 67음만
+        self.assertEqual(info["before_median"], 61.0)
+        self.assertEqual(info["after_median"], 63.0)
+        self.assertEqual(info["warnings"], ["저음 악구(절)의 주선율 67음을 높은음자리표 가독성에 맞게 +1옥타브 올렸습니다."])
+        self.assertEqual([p for _, _, p in after[:67]], [p + 12 for _, _, p in before[:67]])   # 1~16마디 +12 → B3~C#5(59~73)
+        self.assertEqual(after[67:], before[67:])                                               # 17~55마디 후렴은 그대로
+        v = [p for a, e, p in after if a < 16 * 16]
+        self.assertEqual((min(v), max(v)), (59, 73))
+        self.assertEqual(min(p for _, _, p in after), 56)        # 후렴의 낮은 음(56/58)도 건드리지 않는다
+        self.assertEqual(max(p for _, _, p in after), 75)
+
+    def test_geuname_solo_whole_lift_identical_to_56f4c22(self):
+        # 04_그이름의_승리_mastered 음높이 분포(391음) — 기존 커밋 56f4c22 의 전체 +1옥타브 결과 그대로(저음 구간 보정은 돌지 않는다)
+        cnt = {48: 4, 50: 12, 52: 19, 53: 8, 55: 26, 57: 21, 59: 27, 60: 91, 62: 89, 64: 53, 65: 17, 67: 23, 69: 1}
+        pitches = [p for p in sorted(cnt) for _ in range(cnt[p])]
+        notes = [dict(c="가", n=[(i * 4, i * 4 + 4, p)]) for i, p in enumerate(pitches)]
+        info = se.normalize_melody_octave(notes, satb=False)
+        ps = [p for o in notes for _, _, p in o["n"]]
+        self.assertEqual(info["octaves"], 1)
+        self.assertEqual((info["section_notes"], info["outlier_notes"]), (0, 0))
+        self.assertEqual(info["warnings"], [se.SOLO_OCTAVE_WARNING])
+        self.assertEqual(ps, [p + 12 for p in pitches])
+
+    def test_female_mid_with_single_low_note_unchanged(self):
+        # 여성/중음 곡(이미 오선 안) + 한 음 스침 — 변경 0 (회귀 방지)
+        pitches = [64, 66, 67, 69, 71, 72, 74, 76, 74, 72, 71, 69, 67, 66, 64, 62,
+                   64, 66, 67, 57, 71, 72, 74, 76, 74, 72, 71, 69, 67, 66, 64, 62]
+        notes = [dict(c="가", n=[(i * 4, i * 4 + 4, p)]) for i, p in enumerate(pitches)]
+        before = [t for o in notes for t in o["n"]]
+        info = se.normalize_melody_octave(notes, satb=False)
+        self.assertEqual(info["octaves"], 0)
+        self.assertEqual(info["section_notes"], 0)
+        self.assertEqual([t for o in notes for t in o["n"]], before)
+        self.assertEqual(info["warnings"], [])
+
+    def test_section_hysteresis_short_phrase_inherits_and_returns(self):
+        # 저음 악구(0~32칸, 47~51) → +1옥타브; 4칸 짧은 저음 악구는 직전 상태 유지로 +1옥타브; 안정 악구(63~66) → 그대로
+        notes = []
+        for a, p in ((0, 47), (8, 49), (16, 51), (24, 51)): notes.append(dict(c="가", n=[(a, a + 8, p)]))
+        notes.append(dict(c="가", n=[(36, 40, 51)]))                      # 짧은 악구 (반 마디 미만)
+        for a, p in ((44, 63), (48, 66), (52, 64), (56, 66), (60, 63), (64, 66), (68, 64), (72, 66)): notes.append(dict(c="가", n=[(a, a + 4, p)]))
+        info = se.normalize_melody_octave(notes, satb=False)
+        ps = [p for o in notes for _, _, p in o["n"]]
+        self.assertEqual(info["section_notes"], 5)            # 저음 4음 + 짧은 악구 1음
+        self.assertEqual(ps, [59, 61, 63, 63, 63, 63, 66, 64, 66, 63, 66, 64, 66])
+        self.assertEqual(info["warnings"], ["저음 악구(절)의 주선율 5음을 높은음자리표 가독성에 맞게 +1옥타브 올렸습니다."])
+
+    def test_section_lift_skipped_when_high_peak_would_exceed_g5(self):
+        # 고음부(72~79)가 있어 전체 이조·구간 이조 모두 G5(79)를 넘게 되면 올리지 않는다 (기존 고음 가드 회귀 0)
+        pitches = [55, 57, 59, 59, 60] * 6 + [72, 74, 76, 77, 79]
+        notes = [dict(c="가", n=[(i * 4, i * 4 + 4, p)]) for i, p in enumerate(pitches)]
+        info = se.normalize_melody_octave(notes, satb=False)
+        self.assertEqual(info["octaves"], 0)
+        self.assertEqual(info["section_notes"], 0)
+        self.assertEqual([p for o in notes for _, _, p in o["n"]], pitches)
+        self.assertEqual(info["warnings"], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

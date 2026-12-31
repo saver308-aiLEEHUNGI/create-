@@ -820,6 +820,48 @@ OCTAVE_BELOW_BAND = 6         # 테시투라(중앙값)보다 이만큼(반음) 
 OCTAVE_ABOVE_BAND = 10
 OCTAVE_SWITCH_PENALTY = 9.0   # 구간 옥타브 전환 벌점 (동적 계획법)
 SOLO_OCTAVE_WARNING = "낮은 남성 보컬 음역을 높은음자리표 가독성에 맞게 +1옥타브 올렸습니다."
+# ② 단선(솔로) 멜로디 저음 구간 +1옥타브 — 전체 곡 이조(위 SOLO_OCTAVE_WARNING)에 안 걸린 곡에서
+#    덧줄 2~3개 이상으로 낮은 악구/절만 보수적으로 올린다 (예: 「주의 능력으로 (2)」 1절 B2~C#4).
+SOLO_SECTION_FLOOR = 59        # B3 — 이 미만 음이 '저음' (실측: B3=59 로 두면 주의 능력으로 (2)·그 이름의 승리 양쪽 저음 악구가 잡히고 A3=57 은 놓친다)
+SOLO_SECTION_LOW_SHARE = 0.5   # 악구 슬롯의 절반 이상이 하한 미만이면 그 악구를 +1옥타브
+SOLO_SECTION_KEEP_SHARE = 0.25 # 이미 올린 구간을 이어 갈 최소 저음 비율 (히스테리시스 — 들쑥날쑥 방지)
+SOLO_SECTION_GAP = 4           # 1박(16분음표 4칸) 이상 쉬면 악구 경계
+SOLO_SECTION_MAX_LEN = 32      # 2마디(32칸)를 넘는 무쉼표 구간은 음 시작점에서 잘라 악구로 판단
+SOLO_SECTION_MIN_LEN = 8       # 반 마디(8칸) 미만 짧은 악구는 판단 보류 — 직전 상태 유지
+SOLO_SECTION_CEIL_MARGIN = 10  # +1옥타브 뒤 악구 중앙값이 곡 중앙값보다 이만큼(반음) 넘게 높으면 올리지 않는다(과잉 이조 방지)
+SOLO_SECTION_WARNING = "저음 악구(절)의 주선율 {n}음을 높은음자리표 가독성에 맞게 +1옥타브 올렸습니다."
+# ① 알토 스마트 유니즌 — 화성 배치 뒤 악구 단위로 알토가 편안한 저음 하한(B3=59) 미만이면 소프라노와 유니즌
+ALTO_UNISON_FLOOR = 59          # B3 — 편안한 알토 저음 하한 (실측: 59 미만=덧줄 2개 저음 악구가 양곡에서 깔끔히 잡힘)
+ALTO_UNISON_LOW_SHARE = 0.5     # 악구 알토 슬롯의 절반 이상이 하한 미만이면 유니즌으로 전환
+ALTO_UNISON_KEEP_SHARE = 0.25   # 유니즌을 이어 갈 최소 저음 비율 (이 미만으로 내려가면 다음 악구부터 화음 복귀)
+ALTO_UNISON_GAP = 4             # 소프라노가 1박(4칸) 이상 쉬면 악구 경계
+ALTO_UNISON_MAX_LEN = 32        # 2마디(32칸)를 넘는 무쉼표 구간은 음 시작점에서 잘라 악구로 판단
+ALTO_UNISON_MIN_LEN = 8         # 반 마디(8칸) 미만 짧은 악구는 판단 보류 — 직전 상태 유지
+ALTO_UNISON_WARNING = "저음 악구 {p}곳(총 {n}음)에서 알토를 소프라노와 유니즌으로 배치했습니다."
+
+
+def _phrase_spans(sound, t0, gap=4, max_len=32, onsets=None):
+    """sound(불리언 목록, index = t - t0)에서 소리가 이어지는 구간을 악구(phrase)로 나눈다.
+    · gap 칸 이상 쉬면 악구 경계 (기본 4칸 = 1박)
+    · max_len 칸을 넘는 무쉼표 구간은 그 안의 마지막 음 시작점(없으면 max_len)에서 잘라 최대 2마디 단위로 판단
+    반환: 절대 시각(16분음표 칸) 기준 [(s, e), ...]. ① 알토 유니즌·② 솔로 저음 구간이 함께 쓴다."""
+    runs = []; s = None; last = None
+    for i, v in enumerate(sound):
+        if not v: continue
+        if s is None: s = i
+        elif i - last - 1 >= gap: runs.append((s, last + 1)); s = i
+        last = i
+    if s is not None: runs.append((s, last + 1))
+    on = sorted(set(int(t) - t0 for t in (onsets or [])))
+    out = []
+    for s, e in runs:
+        while e - s > max_len:
+            cand = [t for t in on if s < t <= s + max_len]
+            cut = max(cand) if cand else s + max_len
+            if cut <= s: cut = s + max_len
+            out.append((s + t0, cut + t0)); s = cut
+        out.append((s + t0, e + t0))
+    return out
 
 
 def normalize_melody_octave(notes, satb=False):
@@ -830,6 +872,11 @@ def normalize_melody_octave(notes, satb=False):
       (2026-12-29 a45dfe7 에서 '원곡 F0 와 대조하면 1절이 한 옥타브 높게 적힌다'며 꺼 두었던 것을 2026-12-31 사용자 지시
        '솔로 멜로디 악보만 남성 저음일 때 자동으로 +1옥타브 올려서(덧줄 없이) 나오게'로 되살림.
        F0 대조 신뢰도(conf·issue)는 find_notes 안에서 이조 전에 이미 계산해 두므로 이 함수가 그것을 왜곡하지 않는다.)
+      전체 곡 이조에 안 걸린 곡(예: 「주의 능력으로 (2)」 — 전체 중앙값 61(C#4)이라 전체 이조는 빠지지만 1절이 덧줄 2~3개 저음)은
+      악구(쉼표·최대 2마디 경계) 단위로 검사해, 그 악구 슬롯의 절반 이상이 B3(59) 미만이고 악구 중앙값도 B3 미만이며
+      +1옥타브 뒤 최고음이 G5 이하이고 올린 중앙값이 곡 전체 중앙값보다 10반음 넘게 높지 않을 때만 그 악구만 +1옥타브 올린다
+      (히스테리시스로 들쑥날쑥 방지).
+      ② 단선 구간 보정은 satb=True 소프라노의 저음 구간 검출(아래 ②)과 달리 훨씬 보수적인 규칙(최소 반 마디·저음 비율 50%·근접도)을 쓴다.
     · 혼성 4부(satb=True): 소프라노 음역(C4~G5)에 맞게 (기존 그대로 — 단선 멜로디 이조와 무관)
       ① 전체 중앙 음높이가 C4(60)보다 낮으면 주선율 전체를 +12 반음 올린다(최고음이 G5(79)를 넘지 않는 만큼만 반복).
       ② 남성 저음 절·F0 옥타브 하향처럼 테시투라보다 한 옥타브 가까이 낮게 이어지는 저음 구간은 동적 계획법(상태 0 / +1옥타브, 전환 벌점)으로 구간째 한 옥타브 올린다.
@@ -848,6 +895,37 @@ def normalize_melody_octave(notes, satb=False):
             for o in notes: o["n"] = [(a, e, p + 12) for a, e, p in o["n"]]
             out["octaves"] = 1
             out["warnings"].append(SOLO_OCTAVE_WARNING)
+            out["after_median"] = float(np.median(pitches()))
+            return out
+        # ② 전체 곡 이조에 안 걸린 곡 — 덧줄 2~3개 이상 저음 악구(절)만 보수적으로 +1옥타브
+        M = float(np.median(ps))
+        flat = sorted(((int(a), int(e), oi, ji, int(p)) for oi, o in enumerate(notes) for ji, (a, e, p) in enumerate(o.get("n") or [])), key=lambda x: x[0])
+        if flat:
+            t0 = flat[0][0]; t1 = max(f[1] for f in flat); n = t1 - t0
+            grid = [None] * n
+            for a, e, oi, ji, p in flat:
+                for t in range(max(a, t0), min(e, t1)): grid[t - t0] = p
+            sound = [x is not None for x in grid]
+            spans = _phrase_spans(sound, t0, gap=SOLO_SECTION_GAP, max_len=SOLO_SECTION_MAX_LEN, onsets=[f[0] for f in flat])
+            state = 0; lifted_spans = []
+            for (s, e) in spans:
+                seg = [grid[t - t0] for t in range(max(s, t0), min(e, t1)) if grid[t - t0] is not None]
+                if not seg: continue
+                length = min(e, t1) - max(s, t0)
+                low = sum(1 for p in seg if p < SOLO_SECTION_FLOOR) / len(seg)
+                med = float(np.median(seg)); ok_peak = max(seg) + 12 <= MELODY_MAX_NOTE
+                good = med < SOLO_SECTION_FLOOR and ok_peak and med + 12 <= M + SOLO_SECTION_CEIL_MARGIN   # 악구가 저음이고, 올린 뒤에도 곡 중앙값 근처
+                if length < SOLO_SECTION_MIN_LEN: dec = state            # 짧은 악구는 판단 보류 — 직전 상태 유지
+                elif state == 0: dec = 1 if (low >= SOLO_SECTION_LOW_SHARE and good) else 0
+                else: dec = 1 if (low >= SOLO_SECTION_KEEP_SHARE and good) else 0
+                state = dec
+                if dec: lifted_spans.append((s, e))
+            if lifted_spans:                                          # 악구 경계에 걸친 음은 절반 이상이 올린 구간에 속하면 통째로 올린다
+                for a, e, oi, ji, p in flat:
+                    covered = sum(max(0, min(e, le) - max(a, ls)) for ls, le in lifted_spans)
+                    if covered * 2 >= (e - a):
+                        old = notes[oi]["n"][ji]; notes[oi]["n"][ji] = (old[0], old[1], int(old[2]) + 12); out["section_notes"] += 1
+                if out["section_notes"]: out["warnings"].append(SOLO_SECTION_WARNING.format(n=out["section_notes"]))
         out["after_median"] = float(np.median(pitches()))
         return out
     min_median = SATB_S_MIN_MEDIAN
@@ -1219,13 +1297,107 @@ def fix_duet_harmony(g, A, CH, b0, b1, max_rounds=3):
     return A, report
 
 
+def _unison_safe_scan(grids, chord_slots, B):
+    """알토 유니즌 배치 뒤 화성 안전 점검 — S-A 가 같은 음(유니즌)일 때의 병행 1도는 허용하고
+    교차·불협화음·그 밖의 병행 5·8도만 센다. grids 는 {'S','A'(,'T','B')} (16분 칸)."""
+    voices = [v for v in ("S", "A", "T", "B") if grids.get(v) is not None]
+    n = len(chord_slots); cnt = {"range": 0, "cross": 0, "clash": 0, "parallel": 0}
+    for t in range(n):
+        p = {v: grids[v][t] for v in voices}; pcs = _chord_pcs(chord_slots[t])
+        for v in ("A", "T", "B"):
+            if p.get(v) is not None and not (SATB_RANGE[v][0] <= p[v] <= SATB_RANGE[v][1]): cnt["range"] += 1
+        for hi_v, lo_v in (("S", "A"), ("A", "T"), ("T", "B")):
+            if p.get(hi_v) is not None and p.get(lo_v) is not None and p[hi_v] < p[lo_v]: cnt["cross"] += 1
+        for i, a in enumerate(voices):
+            for b in voices[i + 1:]:
+                if p.get(a) is None or p.get(b) is None: continue
+                d = abs(p[a] - p[b]) % 12
+                if d in (1, 11) or (d == 6 and (p[a] % 12 not in pcs or p[b] % 12 not in pcs)): cnt["clash"] += 1
+        if t > 0:
+            for i, a in enumerate(voices):
+                for b in voices[i + 1:]:
+                    pa0, pb0, pa1, pb1 = grids[a][t - 1], grids[b][t - 1], grids[a][t], grids[b][t]
+                    if None in (pa0, pb0, pa1, pb1): continue
+                    if (a, b) == ("S", "A") and pa0 == pb0 and pa1 == pb1: continue   # S-A 유니즌 병행 1도는 허용
+                    da, db = pa1 - pa0, pb1 - pb0
+                    if da == 0 or db == 0 or (da > 0) != (db > 0): continue
+                    i0, i1 = abs(pa0 - pb0) % 12, abs(pa1 - pb1) % 12
+                    if (i0 == 7 and i1 == 7) or (i0 == 0 and i1 == 0): cnt["parallel"] += 1
+    return cnt
+
+
+def apply_alto_smart_unison(S_notes, A, g, b0, b1, T=None, B=None, CH=None):
+    """① 알토 스마트 유니즌 — 화성 배치(fix_satb_harmony·fix_duet_harmony)가 끝난 알토 A 를 악구 단위로 검사한다.
+    악구 알토 슬롯의 절반 이상이 편안한 저음 하한(ALTO_UNISON_FLOOR = B3=59) 미만이면(한 음 스침이 아니라 악구 전체가 저음)
+    그 악구 전체의 알토를 소프라노 S 와 같은 음(유니즌)으로 바꾼다. 저음 비율이 25% 미만인 악구(안정 음역)로 돌아오면
+    다음 악구부터 다시 화음(3도/6도)을 낸다. 반 마디(8칸) 미만 짧은 악구는 판단 보류 — 직전 상태를 따른다(히스테리시스).
+    T·B(4부)가 있으면 바꾼 뒤 테너·베이스와의 교차·불협화음·병행 5·8도를 다시 세어 info 에 담는다(S-A 유니즌 병행 1도는 허용).
+    A 원본은 바꾸지 않고 새 알토 목록을 돌려준다. 반환: dict(A, info)."""
+    lo, hi = b0 * g.bar, b1 * g.bar; n = hi - lo
+    info = dict(floor=int(ALTO_UNISON_FLOOR), phrases=0, notes=0, bars=[], ranges=[], before_low_notes=0, before_issues=None, after_issues=None)
+    if n <= 0 or not S_notes or not A: return dict(A=A, info=info)
+    gridS = _voice_grid(S_notes, lo, hi); gridA = _voice_grid(A, lo, hi)
+    onsets = sorted({int(a) for o in S_notes for a, e, p in (o.get("n") or [])})
+    spans = _phrase_spans([gridS[t] is not None for t in range(n)], lo, gap=ALTO_UNISON_GAP, max_len=ALTO_UNISON_MAX_LEN, onsets=onsets)
+    info["before_low_notes"] = int(sum(1 for t in range(n) if gridA[t] is not None and gridA[t] < ALTO_UNISON_FLOOR))
+    state = 0; chosen = []
+    for (s, e) in spans:
+        av = [gridA[t - lo] for t in range(s, e) if gridA[t - lo] is not None]
+        if not av: continue
+        low = sum(1 for p in av if p < ALTO_UNISON_FLOOR) / len(av)
+        if e - s < ALTO_UNISON_MIN_LEN: dec = state
+        elif state == 0: dec = 1 if low >= ALTO_UNISON_LOW_SHARE else 0
+        else: dec = 1 if low >= ALTO_UNISON_KEEP_SHARE else 0
+        state = dec
+        if dec: chosen.append((s, e))
+    if not chosen:                                           # 안정 고음 곡 — 화성 100% 보존
+        return dict(A=A, info=info)
+    merged = []
+    for s, e in chosen:                                      # 맞붙은 유니즌 악구는 한 곳으로 센다
+        if merged and s <= merged[-1][1]: merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else: merged.append((s, e))
+    def clip(notes, a0, a1):
+        ev = []
+        for o in notes:
+            c = o.get("c") or ""; we = bool(o.get("we"))
+            for j, (a, e, p) in enumerate(o.get("n") or []):
+                if e <= a0 or a >= a1: continue
+                s2 = max(int(a), a0); e2 = min(int(e), a1)
+                ev.append((s2, e2, int(p), c if (j == 0 and s2 == int(a)) else "", we if (j == 0 and s2 == int(a)) else False))
+        ev.sort(key=lambda x: (x[0], x[1])); return ev
+    newA = []; cur = lo; copied = 0
+    for (s, e) in merged:
+        if s > cur: newA.extend(clip(A, cur, s))
+        sev = clip(S_notes, s, e); copied += len(sev); newA.extend(sev)
+        cur = e
+    if cur < hi: newA.extend(clip(A, cur, hi))
+    notes_out = []
+    for a, e, p, c, we in newA:
+        d = dict(c=c, n=[(a, e, p)])
+        if we: d["we"] = True
+        notes_out.append(d)
+    info["phrases"] = len(merged); info["notes"] = int(copied)
+    info["bars"] = sorted({(s - lo) // g.bar + 1 for s, e in merged} | {((e - 1) - lo) // g.bar + 1 for s, e in merged})
+    info["ranges"] = [[int((s - lo) // g.bar) + 1, int(((e - 1) - lo) // g.bar) + 1] for s, e in merged]
+    slots = _chord_slot_map(CH, g, b0, b1) if CH is not None else None
+    if slots is not None:                                    # 유니즌으로 바꾼 뒤 성부 교차·불협화음·병행 5·8도
+        grids_after = {"S": gridS, "A": _voice_grid(notes_out, lo, hi)}
+        grids_before = {"S": gridS, "A": gridA}
+        if T is not None: grids_after["T"] = grids_before["T"] = _voice_grid(T, lo, hi)
+        if B is not None: grids_after["B"] = grids_before["B"] = _voice_grid(B, lo, hi)
+        info["before_issues"] = {k: int(v) for k, v in _unison_safe_scan(grids_before, slots, g.bar).items()}
+        info["after_issues"] = {k: int(v) for k, v in _unison_safe_scan(grids_after, slots, g.bar).items()}
+    return dict(A=notes_out, info=info)
+
+
 def build_harmony_voices(g, notes, b0, b1, satb=False, duet=False):
     """주선율 notes 사본으로 화성 성부를 만든다.
     satb=True → 소프라노(S)+알토(A)+테너(T)+베이스(B) 4부, duet=True → 소프라노(S)+알토(A) 2부.
     둘 다 True 면 한 번 편곡한 S/A/T/B 를 4부·2부 결과에 함께 쓴다(2부는 그중 S+A 만).
     소프라노는 normalize_melody_octave(..., satb=True) 로 음역 정규화, A/T/B 는 arrange_satb → fix_satb_harmony(4부 검사·교정)
-    → 2부는 fix_duet_harmony(S+A 전용 재검사). 소프라노의 가사·띄어쓰기 필드(o['c'], o['we'])는 복사로 그대로 보존한다.
-    반환: dict(S, A, T, B, CH, soprano_norm, satb_report, duet_report, warnings)."""
+    → 2부는 fix_duet_harmony(S+A 전용 재검사) → 마지막으로 알토 스마트 유니즌(apply_alto_smart_unison: 저음 악구 알토를 S 와 유니즌으로,
+    안정 악구는 화음 복귀)을 4부·2부 공통 A 에 적용한다. 소프라노의 가사·띄어쓰기 필드(o['c'], o['we'])는 복사로 그대로 보존한다.
+    반환: dict(S, A, T, B, CH, soprano_norm, satb_report, duet_report, alto_unison, warnings)."""
     S_notes = [dict(o, n=list(o["n"])) for o in notes]
     out = dict(S=S_notes, A=None, T=None, B=None, CH=None, soprano_norm=None, satb_report=None, duet_report=None, warnings=[])
     if not (satb or duet): return out
@@ -1251,6 +1423,15 @@ def build_harmony_voices(g, notes, b0, b1, satb=False, duet=False):
             soprano_median=round(float(np.median(sp)), 1) if sp else None,
             alto_median=round(float(np.median(ap)), 1) if ap else None,
             alto_range=[int(min(ap)), int(max(ap))] if ap else None)
+    # 알토 스마트 유니즌 — 화성 교정이 끝난 알토에 악구 단위로 적용 (4부·2부 공용 A)
+    #   4부 검사(T·B)는 satb=True 일 때만 넘긴다 — 2부(S+A) 결과에는 테너·베이스가 없다
+    un = apply_alto_smart_unison(S_notes, A, gs, b0, b1, T=(T if satb else None), B=(Bs if satb else None), CH=CH)
+    out["alto_unison"] = un["info"]
+    out["satb_report"]["alto_unison"] = un["info"]
+    if out["duet_report"] is not None: out["duet_report"]["alto_unison"] = un["info"]
+    if un["info"]["phrases"]:
+        out["A"] = un["A"]
+        out["warnings"].append(ALTO_UNISON_WARNING.format(p=un["info"]["phrases"], n=un["info"]["notes"]))
     return out
 
 
