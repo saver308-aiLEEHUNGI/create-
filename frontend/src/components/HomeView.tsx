@@ -46,11 +46,12 @@ type FlowStep = {
   needLogin?: boolean;
 };
 
-/** 🧭 서비스 이용 7단계 핵심 흐름 — 누르면 그 단계 화면만 열린다 */
+/** 🧭 서비스 이용 7단계 핵심 흐름 — 누르면 그 단계 화면만 열린다.
+ *  ①은 스튜디오로 보낸다: 내 방 업로드는 곧바로 ③ 1차 AI 청음을 실행하므로, ①을 내 방으로 보내면 믹싱 전 원본이 심사된다. */
 const FLOW_STEPS: FlowStep[] = [
-  { n: 1, emoji: "📤", label: "내 곡 올리기", desc: "완성 WAV 업로드", href: "/room", needLogin: true },
+  { n: 1, emoji: "📤", label: "내 곡 올리기", desc: "스튜디오에 Suno 곡 넣기", href: "/studio" },
   { n: 2, emoji: "🎛️", label: "자동 믹싱·마스터링", desc: "AI가 음색·음압을 스트리밍 표준으로", href: "/studio" },
-  { n: 3, emoji: "🤖", label: "AI 자동 테스트", desc: "1차 AI 청음 · 즉시 품질 검사", href: "/room", needLogin: true },
+  { n: 3, emoji: "🤖", label: "AI 자동 테스트", desc: "내 방에 완성곡 접수 · 1차 AI 청음 즉시", href: "/room", needLogin: true },
   { n: 4, emoji: "🎧", label: "블라인드 테스트", desc: "회원 5인이 90초 듣고 채점", href: "/blind" },
   { n: 5, emoji: "🎓", label: "전문가 심사", desc: "기준 통과 곡 전문가 3인 정밀 심사", href: "/expert" },
   { n: 6, emoji: "📊", label: "기준 통과 곡", desc: "공정차트에 올라가는 곡", href: "/chart" },
@@ -223,7 +224,7 @@ export function HomeView() {
           </p>
           <div className="hero-actions">
             {user ? (
-              <Link href="/room" className="btn hero-cta" data-hero-cta="upload">
+              <Link href="/studio" className="btn hero-cta" data-hero-cta="upload">
                 🎵 내 곡 올리고 시작
               </Link>
             ) : (
