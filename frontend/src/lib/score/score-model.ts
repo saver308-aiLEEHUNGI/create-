@@ -557,41 +557,31 @@ export function sameNoteList(a: ScoreEvent[], b: ScoreEvent[]): boolean {
   return true;
 }
 
-/** 고친 마디의 음을 같은 소프라노 자리(4부 S · 2부 S · 1부 멜로디)에 그대로 옮겨 넣는다 — 그 자리의 코드는 그대로 둔다 */
-function copyBarToTwin(prev: ScoreJson, cur: ScoreJson, from: "melody" | "S", to: "satbS" | "duetS" | "melody", bi: number): ScoreJson {
-  const events = from === "melody" ? cur.bars[bi].events : (cur.satb?.S[bi]?.events ?? []);
-  if (to === "melody") {
-    const n = setVoiceBar(cur, "melody", bi, { events, chords: prev.bars[bi].chords });
-    return { ...n, bars: fixTies(n.bars) };
-  }
-  if (to === "satbS") {
-    if (!cur.satb || !prev.satb) return cur;
-    const n = setVoiceBar(cur, "S", bi, { events, chords: prev.satb.S[bi].chords });
-    return n.satb ? { ...n, satb: { ...n.satb, S: fixTies(n.satb.S) } } : n;
-  }
-  if (!cur.duet || !prev.duet) return cur;
-  const n = setVoiceBar(cur, "DS", bi, { events, chords: prev.duet.S[bi].chords });
-  return n.duet ? { ...n, duet: { ...n.duet, S: fixTies(n.duet.S) } } : n;
-}
-
-/** 멜로디와 같았던 소프라노(4부 S·2부 S)에 같은 수정을 자동 반영한다 — 따로 고쳐 둔 소프라노는 건드리지 않는다.
- *  예전에는 기본 ‘멜로디’ 탭에서 가사·음정을 고쳐 저장하면 1부 PDF만 바뀌고 혼성 4부 소프라노는 옛 음·가사 그대로 남았다. */
+/** 같은 소프라노 자리(4부 S · 2부 S · 1부 멜로디)에 바뀐 마디의 음을 그대로 옮긴다 — 그 자리의 코드는 그대로 둔다.
+ *  normalizeBar 를 거치지 않고(입력 중인 멜로디 가사·공백까지 그대로) 옮긴 뒤, 붙임줄은 한 번만 다시 맞춘다
+ *  (마디를 넘는 붙임줄이 한 마디씩 맞추느라 끊기지 않게).
+ *  따로 고쳐 둔 성부(수정 전에 원본과 달랐던 마디)는 건드리지 않는다. */
 export function syncSopranoTwins(prev: ScoreJson, next: ScoreJson, voice: "melody" | "S" | "A" | "T" | "B"): ScoreJson {
+  if (voice !== "melody" && voice !== "S") return next;
+  const src0 = voice === "melody" ? prev.bars : prev.satb?.S;
+  const src1 = voice === "melody" ? next.bars : next.satb?.S;
+  if (!src0 || !src1) return next;
+  const mirror = (before: ScoreBar[] | undefined, after: ScoreBar[] | undefined): ScoreBar[] | undefined => {
+    if (!before || !after) return after;
+    let out: ScoreBar[] | null = null;
+    for (let k = 0; k < src1.length; k += 1) {
+      if (!before[k] || !after[k]) continue;
+      if (sameNoteList(src0[k].events, src1[k].events)) continue; // 이번 수정으로 바뀐 마디만
+      if (!sameNoteList(src0[k].events, before[k].events)) continue; // 따로 고친 성부 보존
+      if (!out) out = after.slice();
+      out[k] = { ...after[k], events: src1[k].events };
+    }
+    return out ? fixTies(out) : after;
+  };
   let out = next;
-  const n = next.bars.length;
-  if (voice === "melody") {
-    for (let k = 0; k < n; k += 1) {
-      if (sameNoteList(prev.bars[k].events, next.bars[k].events)) continue;
-      if (prev.satb && out.satb && sameNoteList(prev.bars[k].events, prev.satb.S[k].events)) out = copyBarToTwin(prev, out, "melody", "satbS", k);
-      if (prev.duet && out.duet && sameNoteList(prev.bars[k].events, prev.duet.S[k].events)) out = copyBarToTwin(prev, out, "melody", "duetS", k);
-    }
-  } else if (voice === "S" && prev.satb && next.satb) {
-    for (let k = 0; k < n; k += 1) {
-      if (sameNoteList(prev.satb.S[k].events, next.satb.S[k].events)) continue;
-      if (sameNoteList(prev.bars[k].events, prev.satb.S[k].events)) out = copyBarToTwin(prev, out, "S", "melody", k);
-      if (prev.duet && out.duet && sameNoteList(prev.satb.S[k].events, prev.duet.S[k].events)) out = copyBarToTwin(prev, out, "S", "duetS", k);
-    }
-  }
+  if (voice === "S") out = { ...out, bars: mirror(prev.bars, out.bars) ?? out.bars };
+  if (voice === "melody" && out.satb) out = { ...out, satb: { ...out.satb, S: mirror(prev.satb?.S, out.satb.S) ?? out.satb.S } };
+  if (out.duet) out = { ...out, duet: { ...out.duet, S: mirror(prev.duet?.S, out.duet.S) ?? out.duet.S } };
   return out;
 }
 

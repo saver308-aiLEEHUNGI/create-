@@ -348,7 +348,7 @@ export async function renderScore(
     method: "POST",
     body,
     headers: { "content-type": "application/json", "x-score-ts": ts, "x-score-sig": sign(ts, body) },
-    signal: AbortSignal.timeout(52_000), // 함수 한도(60초)보다 먼저 끝나야 한다 — 큰 악보(164마디) 저장 실측에서 45초가 빡빡해 7초 늘림
+    signal: AbortSignal.timeout(45_000), // 함수 한도(60초)보다 먼저 끝나야 한다 (렌더 21초 실측 — 함수가 60초에 잘려 저장됐는데 실패로 보이는 일이 없게 45초 유지)
   }).catch((e) => {
     console.error("[score/render] fetch", (e as Error).message);
     return null;

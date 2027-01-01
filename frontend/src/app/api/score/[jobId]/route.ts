@@ -117,6 +117,8 @@ export async function PUT(req: Request, ctx: { params: Promise<{ jobId: string }
   if (!rendered.ok) {
     console.error("[api/score/job] render failed", rendered.error);
     await s.rpc("score_render_end", { p_render: rev, p_ok: false });
+    // 실패·시간 초과로 끝난 렌더가 저장소에 일부 올려 둔 파일이 있으면 정리한다(보이지 않는 고아 파일 방지)
+    await deleteRevision(job.id, rev).catch(() => {});
     return NextResponse.json({ code: "render_failed" }, { status: 502 });
   }
   const { data: d, error: upErr } = await s.rpc("score_render_commit", { p_render: rev, p_score: score });

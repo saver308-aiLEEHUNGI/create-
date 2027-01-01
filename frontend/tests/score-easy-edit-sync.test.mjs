@@ -12,6 +12,7 @@ import { normalizeScore, setVoiceBar, patchPitch, syncSopranoTwins, sameNoteList
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), "utf8");
 const editor = read("../src/components/ScoreEditor.tsx");
 const route = read("../src/app/api/score/[jobId]/route.ts");
+const server = read("../src/lib/score/score-server.ts");
 const resultView = read("../src/components/ScoreResultView.tsx");
 
 const bar = (events, chords = []) => ({ events, chords });
@@ -169,4 +170,88 @@ test("편집기 — 쉬운 악보 고치기 화면(3단계 안내·큰 버튼·�
   assert.match(resultView, /min-h-\[48px\]/);
   assert.match(resultView, /data-score-save-doc/);
   assert.match(resultView, /min-h-\[46px\]/);
+});
+
+/* ------------------------------------------------------------ 클로드 1차 검증(필수 3건) 뒤 추가 시험 */
+
+test("마디를 넘는 붙임줄 음을 반음 올려도 4부 S 의 붙임줄이 유지된다", () => {
+  const raw = {
+    v: 1, title: "붙임줄 시험", bpm: 100, beats: 4, key: "B", tonic: 11, minor: false, fifths: 5,
+    bars: [
+      bar([rest(0, 8), { ...ev(47, 8, 8, "어"), tie: "start" }], [{ beat: 0, symbol: "B" }]),
+      bar([{ ...ev(47, 0, 8, "둠"), tie: "stop" }, rest(8, 8)], [{ beat: 0, symbol: "F#" }]),
+    ],
+    satb: {
+      S: [
+        bar([rest(0, 8), { ...ev(47, 8, 8, "어"), tie: "start" }], []),
+        bar([{ ...ev(47, 0, 8, "둠"), tie: "stop" }, rest(8, 8)], []),
+      ],
+      A: [bar([rest(0, 16)], []), bar([rest(0, 16)], [])],
+      T: [bar([rest(0, 16)], []), bar([rest(0, 16)], [])],
+      B: [bar([rest(0, 16)], []), bar([rest(0, 16)], [])],
+    },
+  };
+  const n = normalizeScore(raw);
+  assert.equal(n.ok, true);
+  const prev = n.score;
+  assert.equal(prev.satb.S[0].events[1].tie, "start");
+  assert.equal(prev.satb.S[1].events[0].tie, "stop");
+  const shifted = patchPitch(prev.bars, 0, 1, (e) => ({ ...e, step: "C", alter: 0, octave: 3, midi: 48 }));
+  assert.equal(shifted[1].events[0].midi, 48, "붙임줄로 이어진 다음 마디 음도 함께 올라간다");
+  const next = syncSopranoTwins(prev, { ...prev, bars: shifted }, "melody");
+  assert.equal(next.satb.S[0].events[1].midi, 48);
+  assert.equal(next.satb.S[1].events[0].midi, 48);
+  assert.equal(next.satb.S[0].events[1].tie, "start", "붙임줄이 끊기지 않는다");
+  assert.equal(next.satb.S[1].events[0].tie, "stop", "붙임줄이 끊기지 않는다");
+  assert.equal(next.satb.A[0].events[0].rest, true);
+});
+
+test("가사 입력 중 공백이 있어도 소프라노가 멜로디와 함께 바뀐다 ('아' → '아 ' → '아 멘')", () => {
+  let prev = draft();
+  for (const txt of ["아", "아 ", "아 멘"]) {
+    const next = { ...prev, bars: prev.bars.slice() };
+    next.bars[0] = { events: prev.bars[0].events.map((e, i) => (i === 1 ? { ...e, lyric: txt } : e)), chords: prev.bars[0].chords };
+    const out = syncSopranoTwins(prev, next, "melody");
+    assert.equal(out.bars[0].events[1].lyric, txt);
+    assert.equal(out.satb.S[0].events[1].lyric, txt, `입력 "${txt}" 중 소프라노도 같아야 한다`);
+    assert.equal(out.duet.S[0].events[1].lyric, txt);
+    prev = out;
+  }
+});
+
+test("되돌리기가 옥타브 버튼 상태(octaveUsed)까지 함께 되돌린다 — 옥타브 +1 → 되돌리기 → 다시 +1 이 정확히 한 번만 올라간다", () => {
+  assert.match(editor, /historyRef = useRef<\{ score: ScoreJson; octaveUsed: -1 \| 0 \| 1 \}\[\]>\(\[\]\)/);
+  assert.match(editor, /historyRef\.current = \[\.\.\.historyRef\.current\.slice\(-24\), \{ score, octaveUsed \}\]/);
+  assert.match(editor, /setOctaveUsed\(last\.octaveUsed\)/);
+  assert.match(editor, /const delta = target - octaveUsed;/);
+});
+
+test("저장 중에는 편집을 잠근다 — fieldset disabled + 함수 가드 + 안내 문구", () => {
+  assert.match(editor, /const locked = saving \|\| reverting;/);
+  assert.match(editor, /<fieldset disabled=\{locked\} className="m-0 min-w-0 border-0 p-0">/);
+  assert.match(editor, /<fieldset disabled=\{locked\} className="m-0 min-w-0 border-0 px-1 pb-1">/);
+  assert.match(editor, /data-score-locked-note/);
+  assert.match(editor, /저장하는 동안에는 잠시 고칠 수 없어요/);
+  assert.match(editor, /function undoLast\(\) \{\n    if \(locked\) return;/);
+  assert.match(editor, /const setBar = \(bi: number, bar: ScoreBar, renormalize = true, undoKey = ""\) => \{\n    if \(locked\) return;/);
+  assert.match(editor, /const editPitch = \(bi: number, ei: number, fn: \(ev: ScoreEvent\) => ScoreEvent\) => \{\n    if \(locked\) return;/);
+  assert.match(editor, /const applyOctave = \(target: -1 \| 0 \| 1\) => \{\n    if \(locked \|\| !score\) return;/);
+});
+
+test("가사 한 번 입력은 되돌리기 1번으로 묶는다 — undoKeyRef 로 같은 칸 연속 타이핑을 합친다", () => {
+  assert.match(editor, /undoKeyRef/);
+  assert.match(editor, /if \(key && key === undoKeyRef\.current\) return;/);
+  assert.match(editor, /`lyric:\$\{voice\}:\$\{selected\.bi\}:\$\{selected\.ei\}`/);
+});
+
+test("소프라노와 멜로디가 다르면(전역 옥타브 뒤 등) 안내를 띄운다 — twinsSynced", () => {
+  assert.match(editor, /const twinsSynced = useMemo/);
+  assert.match(editor, /data-easy-sync-note="same"/);
+  assert.match(editor, /data-easy-sync-note="diff"/);
+  assert.match(editor, /자동 반영되지 않아요/);
+});
+
+test("큰 악보 저장 — 실패한 렌더가 올린 파일을 정리하고, 웹 대기 45초(실측 렌더 21초) 유지", () => {
+  assert.match(route, /await deleteRevision\(job\.id, rev\)\.catch\(\(\) => \{\}\);/);
+  assert.match(server, /AbortSignal\.timeout\(45_000\)/);
 });

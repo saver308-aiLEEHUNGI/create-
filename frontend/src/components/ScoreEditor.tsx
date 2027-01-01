@@ -27,6 +27,7 @@ import {
   noteGrade,
   parseChord,
   patchPitch,
+  sameNoteList,
   syncSopranoTwins,
   transposeOctave,
   transposeScore,
@@ -256,6 +257,8 @@ export default function ScoreEditor({
   /** 방금 바꾼 음표를 잠깐 강조 표시 */
   const [flash, setFlash] = useState("");
   const [undoCount, setUndoCount] = useState(0);
+  /** 저장·되돌리는 동안에는 악보를 잠근다 — 저장이 끝났을 때 그 사이 고친 내용이 덮여 사라지지 않게 */
+  const locked = saving || reverting;
 
   // --- 재생 상태 ---
   const [playingKind, setPlayingKind] = useState<"off" | PlayKind>("off");
@@ -285,10 +288,13 @@ export default function ScoreEditor({
   const playRef = useRef<{ kind: PlayKind; startCtx: number; startBuf: number; loop: boolean; loopStart: number; loopEnd: number; barDur: number; u: number; totalDur: number; rate: number } | null>(null);
   const rafRef = useRef<number | null>(null);
   const runIdRef = useRef(0);
-  /** 되돌리기(↩)용 지난 악보 — 최근 25개 */
-  const historyRef = useRef<ScoreJson[]>([]);
-  /** 처음 연 악보(또는 마지막 저장본)의 지문 — 되돌리기 뒤 저장할 변경이 남았는지 견주는 데 쓴다 */
-  const baselineRef = useRef<string>(JSON.stringify(initial.score));
+  /** 되돌리기(↩)용 지난 악보 — 최근 25개. 옥타브 버튼 상태(octaveUsed)도 함께 되돌려야 다음 옥타브 조작이 어긋나지 않는다 */
+  const historyRef = useRef<{ score: ScoreJson; octaveUsed: -1 | 0 | 1 }[]>([]);
+  /** 처음 연 악보(또는 마지막 저장본)의 지문 — 되돌리기 뒤 저장할 변경이 남았는지 견주는 데 쓴다(한 번만 계산) */
+  const baselineRef = useRef<string | null>(null);
+  if (baselineRef.current === null) baselineRef.current = JSON.stringify(initial.score);
+  /** 같은 가사 칸에 이어 치는 글자는 되돌리기 1번으로 묶기 위한 열쇠 */
+  const undoKeyRef = useRef<string>("");
   const flashTimer = useRef<number | null>(null);
 
   const hasSatb = Boolean(score?.satb);
@@ -304,6 +310,14 @@ export default function ScoreEditor({
   const visible = bars.slice(start, start + perPage);
 
   const summary = useMemo(() => (score ? score.review_summary ?? { total_notes: 0, ok_count: 0, warn_count: 0, bad_count: 0, review_bars: [], pitch_suspects: 0, rhythm_suspects: 0, lyric_suspects: 0 } : null), [score]);
+  /** 1부 멜로디와 4부·2부 소프라노가 지금 같은지 — 다르면(전역 옥타브를 옮긴 뒤 등) 멜로디 수정이 소프라노에 자동 반영되지 않는다고 안내 */
+  const twinsSynced = useMemo(() => {
+    if (!score) return true;
+    const sameAs = (other?: ScoreBar[] | null) => Boolean(other) && other!.length === score.bars.length && score.bars.every((b, i) => sameNoteList(b.events, other![i].events));
+    if (score.satb && !sameAs(score.satb.S)) return false;
+    if (score.duet && !sameAs(score.duet.S)) return false;
+    return true;
+  }, [score]);
   const hasConf = useMemo(() => Boolean(score?.bars.some((b) => b.events.some((e) => typeof e.confidence === "number"))), [score]);
   const needReview = summary ? summary.warn_count + summary.bad_count : 0;
 
@@ -645,10 +659,12 @@ export default function ScoreEditor({
     );
   }
 
-  /** 되돌리기용으로 지금 악보를 기억해 둔다(최근 25개) */
-  function remember() {
+  /** 되돌리기용으로 지금 악보와 옥타브 버튼 상태를 기억해 둔다(최근 25개). key 가 같으면(같은 가사 칸에 이어 치기) 새로 쌓지 않는다 */
+  function remember(key = "") {
     if (!score) return;
-    historyRef.current = [...historyRef.current.slice(-24), score];
+    if (key && key === undoKeyRef.current) return;
+    undoKeyRef.current = key;
+    historyRef.current = [...historyRef.current.slice(-24), { score, octaveUsed }];
     setUndoCount(historyRef.current.length);
   }
 
@@ -659,21 +675,25 @@ export default function ScoreEditor({
     flashTimer.current = window.setTimeout(() => setFlash(""), 1500);
   }
 
-  /** 방금 한 수정을 되돌린다 — 저장 전이면 몇 번이든 거꾸로 되돌릴 수 있다 */
+  /** 방금 한 수정을 되돌린다 — 저장 전이면 최근 25번까지 거꾸로 되돌릴 수 있다. 옥타브 버튼 상태도 함께 되돌린다 */
   function undoLast() {
+    if (locked) return;
     const h = historyRef.current;
     if (!h.length) return;
-    const prevScore = h[h.length - 1];
+    const last = h[h.length - 1];
     historyRef.current = h.slice(0, -1);
+    undoKeyRef.current = "";
     setUndoCount(historyRef.current.length);
     stopPlayback(true);
-    setScore(prevScore);
+    setScore(last.score);
+    setOctaveUsed(last.octaveUsed);
     setErr("");
     setMsg("방금 한 수정을 되돌렸어요.");
-    setDirty(JSON.stringify(prevScore) !== baselineRef.current);
+    setDirty(JSON.stringify(last.score) !== baselineRef.current);
   }
 
-  const setBar = (bi: number, bar: ScoreBar, renormalize = true) => {
+  const setBar = (bi: number, bar: ScoreBar, renormalize = true, undoKey = "") => {
+    if (locked) return;
     // 한 마디를 넘치게 만드는 편집(길이 늘리기 등)은 적용하지 않고 경고한다 — 뒤 음·가사가 사라지지 않게
     if (renormalize) {
       const ov = barOverflowInfo(bar.events, score.beats);
@@ -683,7 +703,7 @@ export default function ScoreEditor({
         return;
       }
     }
-    remember();
+    remember(undoKey);
     setScore((prev) => {
       if (!prev) return prev;
       let n: ScoreJson;
@@ -708,15 +728,16 @@ export default function ScoreEditor({
     setMsg("");
   };
 
-  const patchEvent = (bi: number, ei: number, fn: (ev: ScoreEvent) => ScoreEvent, renormalize = true) => {
+  const patchEvent = (bi: number, ei: number, fn: (ev: ScoreEvent) => ScoreEvent, renormalize = true, undoKey = "") => {
     const bar = bars[bi];
     const events = bar.events.slice();
     events[ei] = fn(events[ei]);
-    setBar(bi, { events, chords: bar.chords }, renormalize);
+    setBar(bi, { events, chords: bar.chords }, renormalize, undoKey);
   };
 
   /** 음 높이 바꾸기. 붙임줄로 이어진 음은 함께 바뀐다. */
   const editPitch = (bi: number, ei: number, fn: (ev: ScoreEvent) => ScoreEvent) => {
+    if (locked) return;
     remember();
     setScore((prev) => {
       if (!prev) return prev;
@@ -778,7 +799,7 @@ export default function ScoreEditor({
   };
 
   const applyTranspose = () => {
-    if (!score || transposeN === 0) return;
+    if (locked || !score || transposeN === 0) return;
     const r = transposeScore(score, transposeN);
     if (!r.ok) {
       setErr(r.code === "range" ? "옮기면 일부 음이 너무 높거나 낮아져(음역 밖) 조옮김하지 않았습니다. 반음을 줄여 보세요." : "옮길 반음을 확인해 주세요.");
@@ -796,7 +817,7 @@ export default function ScoreEditor({
 
   /** 옥타브 빠른 선택(±1) — 누르면 바로 오선을 한 옥타브 옮긴다(음이름·조·코드는 그대로). [원음]은 처음 연 악보 위치로 되돌리기 */
   const applyOctave = (target: -1 | 0 | 1) => {
-    if (!score) return;
+    if (locked || !score) return;
     const delta = target - octaveUsed;
     if (delta === 0) return;
     stopPlayback(true);
@@ -854,13 +875,13 @@ export default function ScoreEditor({
 
   /* ------------------------------------------------ 쉬운 고치기 — 고른 음표를 한 번에 고친다 */
   function easyShiftPitch(delta: number) {
-    if (!selected) return;
+    if (locked || !selected) return;
     shiftSemitone(selected.bi, selected.ei, delta);
     markFlash(selected.bi, selected.ei);
   }
 
   function easyShiftOctave(delta: number) {
-    if (!selected) return;
+    if (locked || !selected) return;
     const { bi, ei } = selected;
     editPitch(bi, ei, (ev) => {
       if (ev.rest) return ev;
@@ -872,7 +893,7 @@ export default function ScoreEditor({
   }
 
   function easyToggleRest() {
-    if (!selected) return;
+    if (locked || !selected) return;
     toggleRest(selected.bi, selected.ei);
     markFlash(selected.bi, selected.ei);
   }
@@ -904,6 +925,7 @@ export default function ScoreEditor({
       setScore(savedScore);
       baselineRef.current = JSON.stringify(savedScore);
       historyRef.current = [];
+      undoKeyRef.current = "";
       setUndoCount(0);
       setSelected(null);
       setFlash("");
@@ -932,6 +954,7 @@ export default function ScoreEditor({
       setScore(back);
       baselineRef.current = JSON.stringify(back);
       historyRef.current = [];
+      undoKeyRef.current = "";
       setUndoCount(0);
       setSelected(null);
       setFlash("");
@@ -1007,6 +1030,12 @@ export default function ScoreEditor({
 
       {/* ✋ 쉬운 악보 고치기 — 음표 누르기 → 올리기/내리기/가사 고치기 → 저장 */}
       <div className="mt-2 rounded-2xl border-2 border-primary/40 bg-surface p-2.5" data-score-easy>
+        <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0">
+        {locked ? (
+          <p role="status" className="mb-1.5 rounded-[10px] border border-primary/40 bg-primary/5 px-2 py-1 text-[0.78rem] font-bold text-primary" data-score-locked-note>
+            ⏳ 저장하는 동안에는 잠시 고칠 수 없어요. 끝나면 바로 이어서 고칠 수 있어요.
+          </p>
+        ) : null}
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[0.95rem] font-black">✋ 쉬운 악보 고치기</span>
           <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[0.7rem] font-bold text-primary">3단계면 끝</span>
@@ -1016,7 +1045,7 @@ export default function ScoreEditor({
           <li>
             ② <span className="text-primary">▲ 올리기</span> · <span className="text-primary">▼ 내리기</span> · 가사 고치기
           </li>
-          <li>③ [💾 저장] 누르기 — 저장 전까지는 몇 번이든 되돌릴 수 있어요</li>
+          <li>③ [💾 저장] 누르기 — 저장 전까지 최근 25번까지 되돌릴 수 있어요</li>
         </ol>
 
         {hasSatb ? (
@@ -1040,9 +1069,15 @@ export default function ScoreEditor({
                 </button>
               ))}
             </div>
-            <p className="mt-1 text-[0.72rem] leading-snug text-muted">
-              💡 멜로디(1부)를 고치면 4부 소프라노에도 함께 반영돼요(처음 같던 경우). 알토·테너·베이스는 위에서 골라 고치세요.
-            </p>
+            {twinsSynced ? (
+              <p className="mt-1 text-[0.72rem] leading-snug text-muted" data-easy-sync-note="same">
+                💡 멜로디(1부)를 고치면 4부·2부 소프라노에도 함께 반영돼요(지금 같은 음). 알토·테너·베이스는 위에서 골라 고치세요.
+              </p>
+            ) : (
+              <p className="mt-1 rounded-[10px] border border-gold bg-gold/10 px-2 py-1 text-[0.72rem] font-semibold leading-snug text-gold" data-easy-sync-note="diff">
+                ⚠️ 지금은 멜로디(1부)와 4부·2부 소프라노가 달라서, 멜로디를 고쳐도 소프라노에는 자동 반영되지 않아요. 소프라노를 직접 고르거나, ‘솔로 멜로디 옥타브’를 ‘원음’으로 되돌린 뒤 고치세요.
+              </p>
+            )}
           </div>
         ) : null}
 
@@ -1183,7 +1218,7 @@ export default function ScoreEditor({
                     maxLength={16}
                     placeholder="이 음의 가사"
                     value={selEv.lyric ?? ""}
-                    onChange={(e) => patchEvent(selected.bi, selected.ei, (x) => ({ ...x, lyric: e.target.value }), false)}
+                    onChange={(e) => patchEvent(selected.bi, selected.ei, (x) => ({ ...x, lyric: e.target.value }), false, `lyric:${voice}:${selected.bi}:${selected.ei}`)}
                     data-easy-lyric
                   />
                 </label>
@@ -1235,11 +1270,12 @@ export default function ScoreEditor({
             </button>
           ) : null}
         </div>
+        </fieldset>
       </div>
 
       <details className="mt-2 rounded-[12px] border border-line bg-surface" data-score-advanced>
         <summary className="cursor-pointer px-2.5 py-2 text-[0.8rem] font-extrabold">🔧 자세히 고치기 — 음이름·임시표·길이·코드·조옮김·검산 재생·4부 연습·파일</summary>
-        <div className="px-1 pb-1">
+        <fieldset disabled={locked} className="m-0 min-w-0 border-0 px-1 pb-1">
 
       {/* AI 자체 검산 요약 바 */}
       {summary ? (
@@ -1733,8 +1769,8 @@ export default function ScoreEditor({
                             placeholder="가사"
                             maxLength={16}
                             value={ev.lyric ?? ""}
-                            onChange={(e) => patchEvent(bi, ei, (x) => ({ ...x, lyric: e.target.value }), false)}
-                            onBlur={() => setBar(bi, { events: bars[bi].events, chords: bars[bi].chords }, true)}
+                            onChange={(e) => patchEvent(bi, ei, (x) => ({ ...x, lyric: e.target.value }), false, `lyric:${voice}:${bi}:${ei}`)}
+                            onBlur={() => setBar(bi, { events: bars[bi].events, chords: bars[bi].chords }, true, `lyric:${voice}:${bi}:${ei}`)}
                           />
                         ) : null}
                         <button type="button" className="btn-sub ml-auto px-1.5 py-0.5 text-[0.66rem]" onClick={() => toggleRest(bi, ei)}>
@@ -1755,7 +1791,7 @@ export default function ScoreEditor({
       <p className="mt-2 text-[0.68rem] leading-relaxed text-muted">
         고치고 <b>저장</b>을 누르면 수정본으로 PDF·MusicXML·요약 PDF·MIDI·L/R 검산 음원을 다시 만들어 드립니다. 수정·저장은 악보 횟수를 차감하지 않습니다(저장은 1시간 20번, 하루 40번까지). 처음 초안은 그대로 남아 있어 언제든 되돌릴 수 있습니다. MuseScore에서 더 세밀하게 고치려면 MusicXML을 내려받으세요.
       </p>
-        </div>
+        </fieldset>
       </details>
     </div>
   );
