@@ -28,6 +28,7 @@ import { TimedSyncBadge } from "@/components/TimedSyncBadge";
 import { FullLyricsImportBox } from "@/components/FullLyricsImport";
 import { ScoreNotice, scoreErrMsg } from "@/components/ScorePanel";
 import { DropZone } from "@/components/studio/StudioParts";
+import { useSurveyGate } from "@/components/useSurveyGate";
 import { apiFetch, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { ensureWavFile } from "@/lib/audio-wav";
 import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gate";
@@ -365,6 +366,8 @@ export function ScoreStudioView() {
     setJobs((prev) => prev.map((j) => (j.id === editor?.jobId ? { ...j, files, edited, streamFiles: streamFiles ?? j.streamFiles } : j)));
   }
 
+  const { catchSurvey, surveyModal } = useSurveyGate(() => void makeScore());
+
   function onMakeClick() {
     if (!user) {
       openLogin("로그인하면 무료로 악보를 만들어 볼 수 있어요");
@@ -499,7 +502,7 @@ export function ScoreStudioView() {
         await loadTrack(trackId);
       }
     } catch (e) {
-      setErr(errorMessage(e));
+      if (!catchSurvey(e)) setErr(errorMessage(e));
     } finally {
       setBusy(false);
       setBusyMsg("");
@@ -873,6 +876,7 @@ export function ScoreStudioView() {
 
       {/* 접이식 안내 — 설명·한도·미지원 곡·출처 */}
       <ScoreNotice />
+      {surveyModal}
     </div>
   );
 }

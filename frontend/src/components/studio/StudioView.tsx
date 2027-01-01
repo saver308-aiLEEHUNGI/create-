@@ -1158,7 +1158,13 @@ export function StudioView() {
                 </div>
                 <div className="mt-2 text-[1.15rem] font-black tracking-tight">마스터링이 끝났어요. 들어 보세요!</div>
                 <p className="mt-1 text-[0.78rem] leading-relaxed text-cyan-50/75">
-                  아래 A / B 버튼으로 원본과 마스터를 <b>같은 음량</b>으로 번갈아 들으며 차이를 확인하세요.
+                  {job.id === restoredId ? (
+                    <>다시 연 곡이라 이 화면에는 원본이 없어요. 아래에서 마스터를 듣고 저장할 수 있습니다.</>
+                  ) : (
+                    <>
+                      아래 A / B 버튼으로 원본과 마스터를 <b>같은 음량</b>으로 번갈아 들으며 차이를 확인하세요.
+                    </>
+                  )}
                 </p>
 
                 {report?.output ? (
@@ -1205,7 +1211,7 @@ export function StudioView() {
               {/* A/B 플레이어 — Web Audio GainNode 음량 맞춤 + BiquadFilter 4대 환경 청음 */}
               {job.resultUrl ? (
                 <AbEnvPlayer
-                  beforeUrl={beforeUrl}
+                  beforeUrl={job.id === restoredId ? null : beforeUrl}
                   afterUrl={job.resultUrl}
                   beforeLabel={beforeLabel}
                   inputLufs={typeof inLufs === "number" ? inLufs : null}

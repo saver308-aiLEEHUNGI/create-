@@ -8,6 +8,7 @@ import { LinkedAppLinks } from "@/components/LinkedAppLinks";
 import ScorePanel from "@/components/ScorePanel";
 import VideoPanel from "@/components/VideoPanel";
 import { SongHub } from "@/components/SongHub";
+import { useSurveyGate } from "@/components/useSurveyGate";
 import { apiFetch, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { planOf } from "@/lib/plans";
 import { validateVideoDuration } from "@/lib/video/video-limits";
@@ -723,6 +724,8 @@ export function RoomView() {
     if (!open) void loadJobs();
   };
 
+  const { catchSurvey, surveyModal } = useSurveyGate(() => void upload());
+
   async function upload() {
     setError(null);
     setMessage(null);
@@ -801,7 +804,7 @@ export function RoomView() {
       setOpen(false);
       await load();
     } catch (err) {
-      setError(errorMessage(err));
+      if (!catchSurvey(err)) setError(errorMessage(err));
     } finally {
       setUploading(false);
       setUploadPct(0);
@@ -1097,6 +1100,7 @@ export function RoomView() {
         </Card>
       ) : null}
 
+      {surveyModal}
       {error ? <Alert tone="error">{error}</Alert> : null}
       {message ? <Alert tone="good">{message}</Alert> : null}
 
