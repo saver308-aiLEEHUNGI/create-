@@ -10,19 +10,19 @@ import {
   LYRIC_THEMES,
   LYRIC_LANGS,
   lyricLangMeta,
-  lyricLangStyleTags,
   hasTemplateGuide,
   type LyricLang,
   type LyricDraftResult,
   type LyricMoodId,
 } from "./suno-lyrics";
-import { buildPrompt, STYLE_LANG_TAGS, TEMPO_EN } from "./suno-style-prompt";
+import { buildPrompt } from "./suno-style-prompt";
 import {
   buildExternalSunoPrompt,
   EXTERNAL_PROMPT_BUTTON_LABEL,
   EXTERNAL_PROMPT_TITLE_MAX,
   normalizeExternalTitle,
 } from "./suno-external-prompt";
+import { buildSunoExport, buildTxtFile, buildDocxBytes, DOCX_MIME } from "./suno-export";
 
 /* ================================================================== */
 /*  🎹 Suno용 프롬프트 도우미                                           */
@@ -513,7 +513,20 @@ const AUTOSAVE_STORAGE_KEY = "kaim:suno-helper:autosave";
 const KEEP_LYRICS_NOTICE =
   "고친/AI 가사를 유지 중이에요. 예시 가사로 바꾸려면 [↩️ 예시로 되돌리기]를 누르세요.";
 
-type CopyKey = "style" | "exclude" | "structure" | "lyrics" | "lyricstags" | "external";
+type CopyKey = "title" | "style" | "exclude" | "structure" | "lyrics" | "lyricstags" | "external" | "all";
+
+/** 맨 위 제작 과정 4단계 — 누르면 그 단계로 이동한다 */
+const FLOW_STEPS: { n: number; title: string; desc: string }[] = [
+  { n: 1, title: "곡 분위기·주제 고르기", desc: "장르 · 분위기 · 보컬 · 템포 · 주제·줄거리 · 제목" },
+  { n: 2, title: "가사·제목·스타일 프롬프트 만들기", desc: "무료 시적 가사 초안 또는 ✨ AI 맞춤 작사 · 마음껏 고쳐 쓰기" },
+  { n: 3, title: "내 파일로 저장 · 복사", desc: "제목 · 가사 · 스타일을 메모(TXT)·문서(DOCX)·폴더로 저장하거나 1탭 복사" },
+  { n: 4, title: "내 수노(Suno)로 붙여넣기", desc: "본인 아이디로 로그인 → 제목·가사·스타일 붙여넣고 Create!" },
+];
+
+/** 폴더 저장(File System Access API) — 지원 브라우저에서만 쓰는 최소 타입 */
+type WritableLike = { write: (data: Blob) => Promise<void>; close: () => Promise<void> };
+type FileHandleLike = { createWritable: () => Promise<WritableLike> };
+type DirHandleLike = { name: string; getFileHandle: (name: string, opts?: { create?: boolean }) => Promise<FileHandleLike> }; 
 
 interface LyricsUsage {
   month: string;
@@ -594,6 +607,9 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const [saveBusy, setSaveBusy] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  /* 📄 내 파일로 저장(TXT·DOCX·폴더) 결과 안내 */
+  const [fileMsg, setFileMsg] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /* 💾 연속 중복 저장 방지 — 직전에 저장한 서명(title|lyrics|style|exclude) */
   const lastSavedKeyRef = useRef<string | null>(null);
@@ -678,23 +694,6 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const hasAiStylePrompt = aiStylePrompt.length > 0;
   const effectiveStylePrompt = hasAiStylePrompt ? aiStylePrompt : result.stylePrompt;
 
-  const styleSummaryEn = useMemo(() => {
-    const parts = genre.style.split(",").map((s) => s.trim());
-    const head = parts[0];
-    const rest = parts.slice(1, 3).join(", ");
-    const m = mood.en
-      .split(",")
-      .slice(0, 2)
-      .map((s) => s.trim())
-      .join(", ");
-    const isInstrumental = vocal.id === "instrumental";
-    const v = isInstrumental ? vocal.en : `${vocal.en.split(",")[0].trim()}, front-and-center vocal, clear diction, close-mic`;
-    const lt = lyricLangStyleTags(lang);
-    const langTag = isInstrumental ? "" : `${lt.lead}${lt.vocal ? `, ${lt.vocal}` : ""}, `;
-    const tempoPart = tempo !== "genre" ? `, ${TEMPO_EN[tempo]}` : "";
-    return `${langTag}${head}, ~${result.bpm} BPM, ${v}, ${rest}, ${m}${tempoPart}`;
-  }, [genre, mood, vocal, tempo, result.bpm, lang]);
-
   /* 현재 선택된(또는 표시 중인) 주제 칩 id — 접힌 상태에서도 선택된 칩은 놓치지 않게 보여 준다 */
   const activeThemeId = useMemo(() => {
     if (isProtected) {
@@ -735,15 +734,103 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     [genre, mood, vocal, tempo, result.bpm, lang, songTitle, story, cleanMix],
   );
 
-  const storyLabel = aiLyrics
-    ? `✨ ${aiLyrics.title || (story.trim().length > 40 ? `${story.trim().slice(0, 40)}…` : story.trim())}`
-    : draft
-      ? lyricResult && lyricResult.matchedPreset
-        ? lyricResult.themeLabel
-        : draft.story.length > 40
-          ? `${draft.story.slice(0, 40)}…`
-          : draft.story
-      : "";
+  /* 📄 저장·복사 세트 — 곡 제목 · 스타일 프롬프트 · 제외 스타일 · 가사 전체 · 날짜 */
+  const savedTitle = (noteTitle.trim() || normalizeExternalTitle(songTitle) || aiLyrics?.title || "").slice(0, 120);
+  const exportLangLabel = vocal.id === "instrumental" ? undefined : lyricLangMeta(aiLyrics?.lang ?? lyricResult?.lang ?? lang).nativeLabel;
+  const exportSet = useMemo(
+    () =>
+      buildSunoExport({
+        title: savedTitle,
+        lyrics: hasLyricsBox ? (lyricResult?.isInstrumental ? lyricResult.fullText : editedLyrics) : "",
+        stylePrompt: effectiveStylePrompt,
+        excludePrompt: result.excludePrompt,
+        langLabel: exportLangLabel,
+        template: isTemplateOnly,
+        instrumental: Boolean(lyricResult?.isInstrumental),
+      }),
+    [savedTitle, hasLyricsBox, lyricResult, editedLyrics, effectiveStylePrompt, result.excludePrompt, exportLangLabel, isTemplateOnly],
+  );
+
+  function scrollToStep(id: string) {
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function downloadBlob(name: string, blob: Blob) {
+    try {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      a.rel = "noopener";
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 20000);
+    } catch {
+      setFileError("파일을 저장하지 못했어요 — 브라우저의 다운로드 설정을 확인해 주세요.");
+    }
+  }
+
+  function makeTxtBlob(): Blob {
+    return new Blob([buildTxtFile(exportSet)], { type: "text/plain;charset=utf-8" });
+  }
+
+  function makeDocxBlob(): Blob {
+    const bytes = buildDocxBytes(exportSet, {
+      langLabel: exportLangLabel,
+      template: isTemplateOnly,
+      instrumental: Boolean(lyricResult?.isInstrumental),
+    });
+    return new Blob([bytes as unknown as BlobPart], { type: DOCX_MIME });
+  }
+
+  /* 📄 메모(TXT)로 저장 — 어디서나 열리는 가벼운 글 파일 (한글 깨짐 방지 BOM 포함) */
+  function handleSaveTxt() {
+    setFileError(null);
+    const name = `${exportSet.fileBase}.txt`;
+    downloadBlob(name, makeTxtBlob());
+    setFileMsg(`📄 메모(TXT)로 저장했어요 — ‘${name}’ (곡 제목 · 날짜 · 스타일 프롬프트 · 제외 스타일 · 가사 전체)`);
+  }
+
+  /* 📝 문서(DOCX)로 저장 — 워드·한글에서 열리는 문서 파일 */
+  function handleSaveDocx() {
+    setFileError(null);
+    const name = `${exportSet.fileBase}.docx`;
+    downloadBlob(name, makeDocxBlob());
+    setFileMsg(`📝 문서(DOCX)로 저장했어요 — ‘${name}’ (워드·한글에서 열어 편집·인쇄할 수 있어요)`);
+  }
+
+  /* 📁 저장할 폴더 고르기 — TXT + DOCX 두 파일을 고른 폴더에 함께 저장. 미지원 브라우저는 즉시 다운로드 */
+  async function handleSaveFolder() {
+    setFileError(null);
+    const picker = (window as unknown as { showDirectoryPicker?: (opts?: { mode?: string }) => Promise<DirHandleLike> }).showDirectoryPicker;
+    if (typeof picker !== "function") {
+      handleSaveTxt();
+      setFileMsg("이 브라우저는 폴더 고르기를 지원하지 않아 📄 메모(TXT)로 바로 받았어요 — 문서(DOCX)는 [📝 문서(DOCX)로 저장]을 눌러 주세요.");
+      return;
+    }
+    try {
+      const dir = await picker.call(window, { mode: "readwrite" });
+      const files: { name: string; blob: Blob }[] = [
+        { name: `${exportSet.fileBase}.txt`, blob: makeTxtBlob() },
+        { name: `${exportSet.fileBase}.docx`, blob: makeDocxBlob() },
+      ];
+      for (const f of files) {
+        const fh = await dir.getFileHandle(f.name, { create: true });
+        const w = await fh.createWritable();
+        await w.write(f.blob);
+        await w.close();
+      }
+      setFileMsg(`📁 ‘${dir.name}’ 폴더에 2개 파일을 저장했어요 — ${exportSet.fileBase}.txt · ${exportSet.fileBase}.docx`);
+    } catch (err) {
+      if (err && typeof err === "object" && (err as { name?: string }).name === "AbortError") {
+        setFileMsg("폴더 고르기를 취소했어요 — 다시 누르면 폴더를 고를 수 있어요.");
+        return;
+      }
+      setFileError("폴더에 저장하지 못했어요 — [📄 메모(TXT)로 저장]이나 [📝 문서(DOCX)로 저장]으로 받아 주세요.");
+    }
+  }
 
   function notifyKeepLyrics() {
     setKeepNotice(KEEP_LYRICS_NOTICE);
@@ -1165,34 +1252,37 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   }[] = [
     {
       key: "style",
-      title: "🎼 Suno Style Prompt (영문)",
+      title: "🎼 스타일 프롬프트 (Suno Styles 칸에 붙여넣기)",
       hint: hasAiStylePrompt
         ? `${aiLyrics?.providerUsed ? `${PROVIDER_LABEL[aiLyrics.providerUsed]}가 ` : "AI가 "}이 곡의 장르·분위기·줄거리에 맞춰 만든 맞춤 프롬프트예요 · [↩️ 예시로 되돌리기]를 누르면 기본 프롬프트로 돌아가요`
-        : "Suno ‘Style of Music’ 칸에 붙여넣기",
+        : "①에서 고른 장르·분위기·보컬·템포로 만든 영문 프롬프트예요 — 바꿀 때마다 바로 바뀌어요",
       text: effectiveStylePrompt,
       render: <p className="sph-out-text">{effectiveStylePrompt}</p>,
     },
     {
       key: "exclude",
-      title: "🚫 Exclude Styles (피해야 할 태그)",
-      hint: "Suno ‘Exclude Styles’ 칸에 붙여넣기",
+      title: "🚫 제외 스타일 (Suno Exclude Styles 칸에 붙여넣기)",
+      hint: "이런 소리는 빼 달라고 알려 주는 태그예요",
       text: result.excludePrompt,
       render: <p className="sph-out-text">{result.excludePrompt}</p>,
     },
     {
       key: "structure",
-      title: "📝 가사 구조 태그 템플릿",
-      hint: "Suno 가사(Lyrics) 칸에 넣고 구간마다 가사를 채우세요",
+      title: "📝 가사 구조 태그 (참고)",
+      hint: "수노 구간 태그 — 완성 가사에 이미 들어 있어요. 필요할 때만 펼쳐 보세요",
       text: result.structureTemplate,
       render: (
-        <ul className="sph-struct-list">
-          {genre.sections.map((s, i) => (
-            <li key={`${s.tag}-${i}`}>
-              <code>{s.tag}</code>
-              <span>{s.desc}</span>
-            </li>
-          ))}
-        </ul>
+        <details className="sph-struct-details" data-sph="structure-details">
+          <summary>구간 태그 {genre.sections.length}개 보기 (Suno Lyrics 칸에 넣고 구간마다 가사를 채워요)</summary>
+          <ul className="sph-struct-list">
+            {genre.sections.map((s, i) => (
+              <li key={`${s.tag}-${i}`}>
+                <code>{s.tag}</code>
+                <span>{s.desc}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
       ),
     },
   ];
@@ -1200,285 +1290,335 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   return (
     <Card className="sph">
       <div id="suno-prompt-helper" className="scroll-mt-24" />
-      <SectionTitle
-        title="🎹 Suno용 프롬프트 도우미"
-        right={
-          <button type="button" className="sph-close" onClick={onGoStep1}>
-            ↓ 1단계 곡 올리기로
-          </button>
-        }
-      />
-      <p className="mt-1.5 text-[0.78rem] leading-relaxed text-muted">
-        장르를 고르면 히트형 표준 프롬프트(뼈대)가 채워져요. <b className="text-ink">분위기·감정 16종</b>과 <b className="text-ink">주제·줄거리 예시 20종</b> 중에서 고르거나 직접 쓰고 붙여넣은 뒤{" "}
-        <b className="text-ink">노래 제목(선택)</b>을 적으면 스타일 요약과 시적 완편 가사(한국어·English)가 바로 만들어져요. 가사 언어를 <b className="text-ink">7개국어</b>(한국어·English·日本語·Français·हिन्दी·中文·Español) 중에서 고르면 日本語·Français·हिन्दी·中文·Español 은 구조 템플릿으로 보여 주고, [✨ AI 맞춤 작사]·외부 요청문으로 그 언어의 완성 가사를 받아요. 로그인하면 <b className="text-ink">Claude · ChatGPT</b>로 가사뿐만 아니라 곡에 맞는{" "}
-        <b className="text-ink">Suno 스타일 프롬프트</b>도 함께 만들 수 있고, 구독 중인 Claude·ChatGPT에 붙여넣을 요청문도 1탭으로 복사할 수 있어요.
-      </p>
+      <SectionTitle title="🎹 Suno 가사·프롬프트 도우미" />
 
-      {/* ① 장르 */}
-      <div className="mt-3">
-        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
-          <b className="text-[0.84rem]">1️⃣ 장르 표준 뼈대 <span className="text-muted">(13종)</span></b>
-          <span className="text-[0.68rem] text-muted">장르를 바꾸면 뼈대와 추천 분위기·보컬이 함께 바뀌어요</span>
-        </div>
-        <div className="sph-genre-grid" role="group" aria-label="장르 선택">
-          {GENRES.map((g) => {
-            const on = g.id === genre.id;
-            return (
-              <button
-                key={g.id}
-                type="button"
-                aria-pressed={on}
-                data-sph={`genre-${g.id}`}
-                className={`sph-genre ${on ? "on" : ""}`}
-                onClick={() => pickGenre(g)}
-              >
-                <span className="sph-genre-ico" aria-hidden="true">
-                  {g.emoji}
-                </span>
-                <span>{g.name}</span>
-              </button>
-            );
-          })}
+      {/* ============ 제작 순서 4단계 — 맨 위에서 한눈에 ============ */}
+      <div className="sph-flow" data-sph="flow">
+        <p className="sph-flow-lead">가사·프롬프트는 이 4단계 순서로 위에서 아래로 한 번에 끝나요 👇 <span>(누르면 그 단계로 이동)</span></p>
+        <div className="sph-flow-grid" role="group" aria-label="가사·프롬프트 제작 순서 4단계">
+          {FLOW_STEPS.map((s) => (
+            <button
+              key={s.n}
+              type="button"
+              className="sph-flow-step"
+              data-sph={`flow-${s.n}`}
+              onClick={() => scrollToStep(`sph-step-${s.n}`)}
+            >
+              <span className="sph-flow-no" aria-hidden="true">
+                {s.n}
+              </span>
+              <span className="sph-flow-text">
+                <b>{s.title}</b>
+                <small>{s.desc}</small>
+              </span>
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* ② 분위기/감정 */}
-      <div className="mt-3">
-        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
-          <b className="text-[0.84rem]">
-            2️⃣ 가사에 맞는 분위기 · 감정 <span className="text-muted">({MOODS.length}종)</span>
-          </b>
-          <span className="text-[0.68rem] text-muted">가사의 감정을 하나 골라 주세요</span>
-        </div>
-        <div className="sph-chips" role="group" aria-label="분위기·감정 선택">
-          {visibleMoods.map((m) => {
-            const on = m.id === mood.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                aria-pressed={on}
-                data-sph={`mood-${m.id}`}
-                className={`sph-chip ${on ? "on" : ""}`}
-                onClick={() => pickMood(m.id)}
-              >
-                <span aria-hidden="true">{m.emoji}</span> {m.label}
-              </button>
-            );
-          })}
-        </div>
-        <button
-          type="button"
-          className="sph-more-btn"
-          data-sph="mood-more"
-          aria-expanded={moodExpanded}
-          onClick={() => setMoodExpanded((v) => !v)}
-        >
-          {moodExpanded ? "접기 ▲" : `더보기 (${MOODS.length}종) ▼`}
-        </button>
-      </div>
-
-      {/* ③ 보컬 */}
-      <div className="mt-3">
-        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
-          <b className="text-[0.84rem]">3️⃣ 보컬 스타일</b>
-          <span className="text-[0.68rem] text-muted">‘연주곡’을 고르면 보컬 태그가 빠지고 피해야 할 태그에 보컬이 들어가요</span>
-        </div>
-        <div className="sph-chips" role="group" aria-label="보컬 스타일 선택">
-          {VOCALS.map((v) => {
-            const on = v.id === vocal.id;
-            return (
-              <button
-                key={v.id}
-                type="button"
-                aria-pressed={on}
-                data-sph={`vocal-${v.id}`}
-                className={`sph-chip ${on ? "on" : ""}`}
-                onClick={() => pickVocal(v.id)}
-              >
-                <span aria-hidden="true">{v.emoji}</span> {v.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* ④ 템포 */}
-      <div className="mt-3">
-        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
-          <b className="text-[0.84rem]">4️⃣ 템포</b>
-          <span className="text-[0.68rem] text-muted">지금 {genre.name} · 약 {result.bpm} BPM</span>
-        </div>
-        <div className="sph-chips" role="group" aria-label="템포 선택">
-          {(Object.keys(TEMPO_LABEL) as TempoId[]).map((t) => {
-            const on = t === tempo;
-            return (
-              <button
-                key={t}
-                type="button"
-                aria-pressed={on}
-                data-sph={`tempo-${t}`}
-                className={`sph-chip ${on ? "on" : ""}`}
-                onClick={() => setTempo(t)}
-              >
-                {TEMPO_LABEL[t]} <small>~{genre.bpm[t]} BPM</small>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* ⑤ 클린 믹스 */}
-      <label className="sph-clean mt-3">
-        <input type="checkbox" checked={cleanMix} onChange={(e) => setCleanMix(e.target.checked)} data-sph="clean-mix" />
-        <span>
-          <b>🎚️ 마스터링 친화 클린 믹스</b>
-          <small>
-            켜면 Suno 결과물이 덜 뭉개지고 깨지지 않게 ‘clean mix·headroom’ 태그와 피해야 할 태그를 더해요. (권장 · 기본 ON)
-          </small>
-        </span>
-      </label>
-
-      {/* ⑥ 주제 · 줄거리 → 시적 가사 */}
-      <div className="mt-3">
-        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
-          <b className="text-[0.84rem]">
-            6️⃣ 주제 · 줄거리 <span className="text-muted">(예시 {LYRIC_THEMES.length}종 · 자유 입력·붙여넣기)</span>
-          </b>
-          <span className="text-[0.68rem] text-muted">예시를 누르면 스타일 요약과 완편 가사(한국어·English)·구조 템플릿(5개국어)이 바로 보여요 · 얼마든지 고쳐 써도 돼요</span>
-        </div>
-        <div className="sph-chips" role="group" aria-label="주제·줄거리 예시">
-          {visibleThemes.map((t) => {
-            const on = activeThemeId === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                aria-pressed={on}
-                data-sph={`theme-${t.id}`}
-                className={`sph-chip ${on ? "on" : ""}`}
-                onClick={() => pickLyricTheme(t)}
-              >
-                <span aria-hidden="true">{t.emoji}</span> {t.label}
-              </button>
-            );
-          })}
-        </div>
-        <button
-          type="button"
-          className="sph-more-btn"
-          data-sph="theme-more"
-          aria-expanded={themeExpanded}
-          onClick={() => setThemeExpanded((v) => !v)}
-        >
-          {themeExpanded ? "접기 ▲" : `더보기 (${LYRIC_THEMES.length}종) ▼`}
-        </button>
-
-        {/* 🎵 노래 제목 (선택) — 넉넉한 크기의 입력칸 */}
-        <div className="sph-title-field" data-sph="song-title-field">
-          <div className="sph-field-head">
-            <label className="sph-field-label" htmlFor="sph-song-title">
-              🎵 노래 제목 <span className="text-muted">(선택)</span>
-            </label>
-            <span className="sph-field-count" data-sph="song-title-count">
-              {songTitle.length} / {EXTERNAL_PROMPT_TITLE_MAX}
-            </span>
+      {/* ================= ① 곡 분위기·주제 고르기 ================= */}
+      <section id="sph-step-1" className="sph-step" data-sph="step-1">
+        <div className="sph-step-head">
+          <span className="sph-step-no">1</span>
+          <div className="min-w-0">
+            <h3 className="sph-step-title">곡 분위기 · 주제 고르기</h3>
+            <p className="sph-step-sub">
+              고르는 대로 아래 <b>스타일 프롬프트</b>가 바로 바뀌어요 — 나중에 언제든 바꿔도 돼요.
+            </p>
           </div>
-          <textarea
-            id="sph-song-title"
-            className="sph-song-title"
-            data-sph="song-title"
-            value={songTitle}
-            rows={2}
-            maxLength={EXTERNAL_PROMPT_TITLE_MAX}
-            placeholder="예: 비 오는 팽성역, 그 이름의 승리 — 비워두면 AI가 제목을 지어요"
-            aria-label="노래 제목 (선택)"
-            onChange={(e) => {
-              setSongTitle(e.target.value.slice(0, EXTERNAL_PROMPT_TITLE_MAX));
-              if (externalMsg) setExternalMsg(null);
-            }}
-          />
         </div>
 
-        {/* 🎼 주제 · 줄거리 — 넉넉한 자유 입력·붙여넣기 공간 */}
-        <div className="sph-story-tools">
-          <button type="button" className="sph-tool-btn" data-sph="paste-story" onClick={() => void handlePasteStory()}>
-            📋 붙여넣기
-          </button>
+        {/* 장르 */}
+        <div className="sph-sub">
+          <div className="sph-sub-head">
+            <b>
+              장르 <span className="text-muted">({GENRES.length}종)</span>
+            </b>
+            <small>장르를 바꾸면 뼈대와 추천 분위기·보컬이 함께 바뀌어요</small>
+          </div>
+          <div className="sph-genre-grid" role="group" aria-label="장르 선택">
+            {GENRES.map((g) => {
+              const on = g.id === genre.id;
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  aria-pressed={on}
+                  data-sph={`genre-${g.id}`}
+                  className={`sph-genre ${on ? "on" : ""}`}
+                  onClick={() => pickGenre(g)}
+                >
+                  <span className="sph-genre-ico" aria-hidden="true">
+                    {g.emoji}
+                  </span>
+                  <span>{g.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 분위기/감정 */}
+        <div className="sph-sub">
+          <div className="sph-sub-head">
+            <b>
+              가사에 맞는 분위기 · 감정 <span className="text-muted">({MOODS.length}종)</span>
+            </b>
+            <small>가사의 감정을 하나 골라 주세요</small>
+          </div>
+          <div className="sph-chips" role="group" aria-label="분위기·감정 선택">
+            {visibleMoods.map((m) => {
+              const on = m.id === mood.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={on}
+                  data-sph={`mood-${m.id}`}
+                  className={`sph-chip ${on ? "on" : ""}`}
+                  onClick={() => pickMood(m.id)}
+                >
+                  <span aria-hidden="true">{m.emoji}</span> {m.label}
+                </button>
+              );
+            })}
+          </div>
           <button
             type="button"
-            className="sph-tool-btn"
-            data-sph="clear-story"
-            disabled={!story.trim()}
-            onClick={handleClearStory}
+            className="sph-more-btn"
+            data-sph="mood-more"
+            aria-expanded={moodExpanded}
+            onClick={() => setMoodExpanded((v) => !v)}
           >
-            🧹 비우기
+            {moodExpanded ? "접기 ▲" : `더보기 (${MOODS.length}종) ▼`}
           </button>
-          <span className="sph-story-count" data-sph="story-count">
-            {story.length} / {STORY_MAX}자
-          </span>
-          {!story.trim() && lastClearedStory ? (
-            <button type="button" className="sph-tool-btn" data-sph="undo-clear-story" onClick={handleUndoClearStory}>
-              ↩️ 비운 글 되돌리기
-            </button>
-          ) : null}
-          {pasteHint ? (
-            <span className="sph-tool-hint" data-sph="paste-hint" role="status">
-              {pasteHint}
-            </span>
-          ) : null}
         </div>
 
-        <div className="sph-story-row mt-2">
-          <textarea
-            ref={storyRef}
-            className="sph-story"
-            data-sph="story-input"
-            value={story}
-            rows={6}
-            maxLength={STORY_MAX}
-            placeholder="예시 버튼을 고르지 않아도 돼요. 본인이 직접 쓰거나 메모장·카톡에서 복사한 제목·주제·줄거리·장면을 여기에 편하게 붙여넣어 주세요 (길어도 괜찮아요)."
-            aria-label="주제·줄거리 입력"
-            onChange={(e) => {
-              setStory(e.target.value);
-              if (storyHint) setStoryHint(null);
-              if (pasteHint) setPasteHint(null);
-            }}
-          />
-          <div className="sph-story-actions">
-            <div className="sph-chips sph-chips-lang" role="group" aria-label="가사 언어 선택 (7개국어)">
-              {LYRIC_LANGS.map((l) => (
-                <button
-                  key={l.id}
-                  type="button"
-                  aria-pressed={lang === l.id}
-                  data-sph={`lang-${l.id}`}
-                  title={l.label}
-                  className={`sph-chip sph-chip-lang ${lang === l.id ? "on" : ""}`}
-                  onClick={() => pickLang(l.id)}
-                >
-                  {l.chipLabel}
-                </button>
-              ))}
-            </div>
-            <button type="button" className="sph-lyric-gen" data-sph="generate-lyrics" onClick={generateLyricDraft}>
-              📝 시적 가사 초안
-            </button>
+        {/* 보컬 */}
+        <div className="sph-sub">
+          <div className="sph-sub-head">
+            <b>보컬 스타일</b>
+            <small>‘연주곡’을 고르면 보컬 태그가 빠지고 피해야 할 태그에 보컬이 들어가요</small>
           </div>
-          {storyHint ? (
-            <p className="sph-hint-error" data-sph="story-hint">
-              {storyHint}
-            </p>
-          ) : null}
+          <div className="sph-chips" role="group" aria-label="보컬 스타일 선택">
+            {VOCALS.map((v) => {
+              const on = v.id === vocal.id;
+              return (
+                <button
+                  key={v.id}
+                  type="button"
+                  aria-pressed={on}
+                  data-sph={`vocal-${v.id}`}
+                  className={`sph-chip ${on ? "on" : ""}`}
+                  onClick={() => pickVocal(v.id)}
+                >
+                  <span aria-hidden="true">{v.emoji}</span> {v.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {/* ✨ AI 맞춤 작사 — 로그인 회원 전용 (Free 월 5회 · Starter 월 50회 · Pro 월 150회 · 관리자 무제한) */}
-        <div className="sph-ai-panel mt-2" data-sph="ai-panel">
-          <p className="sph-ai-dual-notice" data-sph="ai-dual-notice">
-            ✨ <b>Claude · ChatGPT</b>로 <b>가사뿐만 아니라</b> 곡에 맞는 <b>Suno 스타일 프롬프트</b>도 함께 만들 수 있어요
+        {/* 템포 */}
+        <div className="sph-sub">
+          <div className="sph-sub-head">
+            <b>템포</b>
+            <small>
+              지금 {genre.name} · 약 {result.bpm} BPM
+            </small>
+          </div>
+          <div className="sph-chips" role="group" aria-label="템포 선택">
+            {(Object.keys(TEMPO_LABEL) as TempoId[]).map((t) => {
+              const on = t === tempo;
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  aria-pressed={on}
+                  data-sph={`tempo-${t}`}
+                  className={`sph-chip ${on ? "on" : ""}`}
+                  onClick={() => setTempo(t)}
+                >
+                  {TEMPO_LABEL[t]} <small>~{genre.bpm[t]} BPM</small>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 클린 믹스 */}
+        <label className="sph-clean mt-3">
+          <input type="checkbox" checked={cleanMix} onChange={(e) => setCleanMix(e.target.checked)} data-sph="clean-mix" />
+          <span>
+            <b>🎚️ 마스터링 친화 클린 믹스</b>
+            <small>켜면 수노 결과물이 덜 뭉개지게 ‘clean mix·headroom’ 태그를 더하고 깨짐 태그를 피해야 할 태그에 넣어요 (권장 · 기본 ON)</small>
+          </span>
+        </label>
+
+        {/* 주제 · 줄거리 */}
+        <div className="sph-sub">
+          <div className="sph-sub-head">
+            <b>
+              주제 · 줄거리 <span className="text-muted">(예시 {LYRIC_THEMES.length}종 · 자유 입력·붙여넣기)</span>
+            </b>
+            <small>예시를 누르면 완편 가사(한국어·English)·구조 템플릿(5개국어)이 바로 보여요 · 얼마든지 고쳐 써도 돼요</small>
+          </div>
+          <div className="sph-chips" role="group" aria-label="주제·줄거리 예시">
+            {visibleThemes.map((t) => {
+              const on = activeThemeId === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-pressed={on}
+                  data-sph={`theme-${t.id}`}
+                  className={`sph-chip ${on ? "on" : ""}`}
+                  onClick={() => pickLyricTheme(t)}
+                >
+                  <span aria-hidden="true">{t.emoji}</span> {t.label}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            className="sph-more-btn"
+            data-sph="theme-more"
+            aria-expanded={themeExpanded}
+            onClick={() => setThemeExpanded((v) => !v)}
+          >
+            {themeExpanded ? "접기 ▲" : `더보기 (${LYRIC_THEMES.length}종) ▼`}
+          </button>
+
+          {/* 🎵 노래 제목 (선택) — 넉넉한 크기의 입력칸 */}
+          <div className="sph-title-field" data-sph="song-title-field">
+            <div className="sph-field-head">
+              <label className="sph-field-label" htmlFor="sph-song-title">
+                🎵 노래 제목 <span className="text-muted">(선택)</span>
+              </label>
+              <span className="sph-field-count" data-sph="song-title-count">
+                {songTitle.length} / {EXTERNAL_PROMPT_TITLE_MAX}
+              </span>
+            </div>
+            <textarea
+              id="sph-song-title"
+              className="sph-song-title"
+              data-sph="song-title"
+              value={songTitle}
+              rows={2}
+              maxLength={EXTERNAL_PROMPT_TITLE_MAX}
+              placeholder="예: 비 오는 팽성역, 그 이름의 승리 — 비워두면 AI가 제목을 지어요"
+              aria-label="노래 제목 (선택)"
+              onChange={(e) => {
+                const next = e.target.value.slice(0, EXTERNAL_PROMPT_TITLE_MAX);
+                setSongTitle(next);
+                /* ①에서 직접 제목을 고치면 AI가 지어 둔 저장 제목(noteTitle)은 비워서 내가 쓴 제목이 이기게 한다 */
+                if (noteTitle && noteTitle !== next.trim()) setNoteTitle("");
+                if (externalMsg) setExternalMsg(null);
+              }}
+            />
+          </div>
+
+          {/* 🎼 주제 · 줄거리 — 넉넉한 자유 입력·붙여넣기 공간 */}
+          <div className="sph-story-tools">
+            <button type="button" className="sph-tool-btn" data-sph="paste-story" onClick={() => void handlePasteStory()}>
+              📋 붙여넣기
+            </button>
+            <button
+              type="button"
+              className="sph-tool-btn"
+              data-sph="clear-story"
+              disabled={!story.trim()}
+              onClick={handleClearStory}
+            >
+              🧹 비우기
+            </button>
+            <span className="sph-story-count" data-sph="story-count">
+              {story.length} / {STORY_MAX}자
+            </span>
+            {!story.trim() && lastClearedStory ? (
+              <button type="button" className="sph-tool-btn" data-sph="undo-clear-story" onClick={handleUndoClearStory}>
+                ↩️ 비운 글 되돌리기
+              </button>
+            ) : null}
+            {pasteHint ? (
+              <span className="sph-tool-hint" data-sph="paste-hint" role="status">
+                {pasteHint}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="sph-story-row mt-2">
+            <textarea
+              ref={storyRef}
+              className="sph-story"
+              data-sph="story-input"
+              value={story}
+              rows={6}
+              maxLength={STORY_MAX}
+              placeholder="예시 버튼을 고르지 않아도 돼요. 본인이 직접 쓰거나 메모장·카톡에서 복사한 제목·주제·줄거리·장면을 여기에 편하게 붙여넣어 주세요 (길어도 괜찮아요)."
+              aria-label="주제·줄거리 입력"
+              onChange={(e) => {
+                setStory(e.target.value);
+                if (storyHint) setStoryHint(null);
+                if (pasteHint) setPasteHint(null);
+              }}
+            />
+          </div>
+
+          <div className="sph-sub-head mt-3">
+            <b>
+              가사 언어 <span className="text-muted">(7개국어)</span>
+            </b>
+            <small>한국어·English는 바로 완성 가사 · 日本語·Français·हिन्दी·中文·Español은 구조 템플릿으로 시작해 ✨AI·요청문으로 완성해요</small>
+          </div>
+          <div className="sph-chips sph-chips-lang" role="group" aria-label="가사 언어 선택 (7개국어)">
+            {LYRIC_LANGS.map((l) => (
+              <button
+                key={l.id}
+                type="button"
+                aria-pressed={lang === l.id}
+                data-sph={`lang-${l.id}`}
+                title={l.label}
+                className={`sph-chip sph-chip-lang ${lang === l.id ? "on" : ""}`}
+                onClick={() => pickLang(l.id)}
+              >
+                {l.chipLabel}
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ================= ② 가사·제목·스타일 프롬프트 만들기 ================= */}
+      <section id="sph-step-2" className="sph-step" data-sph="step-2">
+        <div className="sph-step-head">
+          <span className="sph-step-no">2</span>
+          <div className="min-w-0">
+            <h3 className="sph-step-title">가사 · 제목 · 스타일 프롬프트 만들기</h3>
+            <p className="sph-step-sub">
+              아래 <b>세 가지 방법 중 하나</b>면 돼요 — ① 무료 시적 가사 초안(바로) ② ✨ AI 맞춤 작사(로그인) ③ 내 Claude·ChatGPT에 요청문 붙여넣기.
+            </p>
+          </div>
+        </div>
+
+        {/* ① 무료 시적 가사 초안 */}
+        <div className="sph-make-row">
+          <button type="button" className="sph-lyric-gen" data-sph="generate-lyrics" onClick={generateLyricDraft}>
+            📝 시적 가사 초안 <small>무료 · 바로</small>
+          </button>
+          <span className="sph-make-hint">①에서 적은 주제·줄거리와 고른 장르·분위기로 가사를 바로 써 줘요 (로그인 필요 없음)</span>
+        </div>
+        {storyHint ? (
+          <p className="sph-hint-error" data-sph="story-hint">
+            {storyHint}
           </p>
+        ) : null}
+
+        {/* ② ✨ AI 맞춤 작사 — 로그인 회원 전용 (Free 월 5회 · Starter 월 50회 · Pro 월 150회 · 관리자 무제한) */}
+        <div className="sph-ai-panel mt-2" data-sph="ai-panel">
           <div className="sph-provider-row">
-            <span className="sph-provider-label">🎛️ 작사·프롬프트 엔진 선택</span>
+            <span className="sph-provider-label">✨ AI 맞춤 작사 — 가사와 내 곡에 맞는 스타일 프롬프트를 함께</span>
             <div className="sph-provider-toggle" role="group" aria-label="AI 작사 엔진 선택">
               <button
                 type="button"
@@ -1550,11 +1690,11 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
           ) : null}
         </div>
 
-        {/* 💬 외부 Claude · ChatGPT 복사용 요청문 — 서버 AI 한도(횟수)를 쓰지 않는다 */}
+        {/* ③ 💬 외부 Claude · ChatGPT 복사용 요청문 — 서버 AI 한도(횟수)를 쓰지 않는다 */}
         <div className="sph-ext-panel mt-2" data-sph="ext-panel">
           <p className="sph-ext-notice">
-            💬 <b>구독 중인 Claude · ChatGPT</b>에 그대로 붙여넣어 받고 싶다면 — 지금 고른 장르·분위기·보컬·템포·언어·제목·주제·줄거리를 정리한{" "}
-            <b>Suno 요청문</b>을 1탭에 복사해요. <span className="sph-ext-free">이 서버의 AI 작사 횟수는 쓰지 않아요</span>
+            💬 <b>구독 중인 Claude · ChatGPT</b>에 붙여넣을 <b>요청문</b>을 1탭에 복사해요 — 지금 고른 장르·분위기·보컬·템포·언어·제목·주제·줄거리를
+            정리했어요. <span className="sph-ext-free">이 앱의 AI 작사 횟수는 쓰지 않아요</span>
           </p>
           <div className="sph-ext-actions">
             <button
@@ -1645,12 +1785,12 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                 </div>
                 <div className="sph-outhint">
                   {aiLyrics
-                    ? "Suno ‘Lyrics’ 칸에 붙여넣으세요 · 내가 원하는 대로 아래 칸에서 바로 고쳐도 돼요"
+                    ? "완성 가사예요 — 아래 칸에서 원하는 대로 바로 고쳐도 돼요"
                     : lyricResult?.isInstrumental
                       ? "연주곡 모드에서는 가사 대신 연주곡 구조 가이드를 보여줘요"
                       : isTemplateOnly
                         ? "완성 가사가 아니라 구조 템플릿이에요 · [✨ AI 맞춤 작사]나 [📋 Claude·ChatGPT용 요청문 복사]로 완성한 뒤 Suno ‘Lyrics’ 칸에 붙여넣으세요"
-                        : "Suno ‘Lyrics’ 칸에 붙여넣으세요 · 아래 칸에서 단어·문장을 바로 고쳐도 돼요"}
+                        : "완성 가사예요 — 아래 칸에서 단어·문장을 바로 고쳐도 돼요"}
                 </div>
               </div>
               <div className="sph-lyric-btns">
@@ -1676,161 +1816,11 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                     ↩️ 예시로 되돌리기
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  className={`sph-copy ${copied === "lyrics" ? "copied" : ""}`}
-                  data-sph="copy-lyrics"
-                  onClick={() =>
-                    copyLyricsWithAutoSave(lyricResult?.isInstrumental ? lyricResult.fullText : editedLyrics)
-                  }
-                  aria-label={lyricResult?.isInstrumental ? "연주곡 가이드 전체 복사" : isTemplateOnly ? "구조 템플릿 복사" : "가사 전체 복사"}
-                >
-                  {copied === "lyrics"
-                    ? "✅ 복사됨!"
-                    : lyricResult?.isInstrumental
-                      ? "📋 가이드 전체 복사"
-                      : isTemplateOnly
-                        ? "📋 구조 템플릿 복사"
-                        : "📋 가사 전체 복사"}
-                </button>
-                {isTemplateOnly ? null : <button
-                  type="button"
-                  className="sph-suno-open"
-                  data-sph="copy-open-suno"
-                  onClick={() =>
-                    copyLyricsWithAutoSave(lyricResult?.isInstrumental ? lyricResult.fullText : editedLyrics, true)
-                  }
-                  aria-label="가사 복사 후 Suno 새 탭 열기"
-                >
-                  🎵 가사 복사 &amp; Suno 열기 ↗
-                </button>}
                 {lyricResult?.isInstrumental || isTemplateOnly ? null : (
-                  <LinkedAppLinks
-                    lyrics={hasLyricsBox ? editedLyrics : ""}
-                    className="sph-copy sph-copy-linked"
-                    testPrefix="sph"
-                  />
+                  <LinkedAppLinks lyrics={hasLyricsBox ? editedLyrics : ""} className="sph-copy sph-copy-linked" testPrefix="sph" />
                 )}
-                <button
-                  type="button"
-                  className={`sph-copy sph-copy-ghost ${copied === "lyricstags" ? "copied" : ""}`}
-                  data-sph="copy-lyric-tags"
-                  onClick={() =>
-                    void handleCopy(
-                      "lyricstags",
-                      aiLyrics ? (editedLyrics.match(/^\[[^\]]+\]$/gm) ?? []).join("\n") : (lyricResult?.tagsText ?? ""),
-                    )
-                  }
-                  aria-label="구조 태그만 복사"
-                >
-                  {copied === "lyricstags" ? "✅ 복사됨!" : "📋 구조 태그만 복사"}
-                </button>
               </div>
             </div>
-
-            {/* 스타일 프롬프트 요약 */}
-            <div className="sph-style-summary" data-sph="style-summary">
-              <div className="sph-summary-title">
-                🎼 스타일 프롬프트 요약
-                {hasAiStylePrompt ? (
-                  <span className="sph-badge sph-badge-ai" data-sph="summary-ai-badge">
-                    ✨ AI 맞춤 프롬프트 적용 중
-                  </span>
-                ) : null}
-              </div>
-              <div className="sph-summary-pills">
-                <span>
-                  {genre.emoji} {genre.name}
-                </span>
-                <span>
-                  {mood.emoji} {mood.label}
-                </span>
-                <span>
-                  {vocal.emoji} {vocal.label}
-                </span>
-                <span>
-                  ⏱ ~{result.bpm} BPM · {TEMPO_LABEL[tempo]}
-                </span>
-                <span>
-                  {lang === "en"
-                    ? "🇬🇧 English lyrics"
-                    : `${lyricLangMeta(lang).flag} ${lyricLangMeta(lang).nativeLabel} 가사`}
-                </span>
-                <span>📖 {storyLabel}</span>
-              </div>
-              <p className="sph-summary-en" data-sph="style-summary-en">
-                {styleSummaryEn}
-              </p>
-              {hasAiStylePrompt ? (
-                <p className="sph-summary-ai-note" data-sph="style-ai-note">
-                  ✨ 아래 <b>🎼 Suno Style Prompt</b> 칸에는 AI가 이 곡의 장르·분위기·줄거리에 맞춰 만든 맞춤 프롬프트가 적용돼 있어요.
-                </p>
-              ) : null}
-            </div>
-
-            {/* 💾 곡 제목 입력 + 내 방 보관함에 날짜별 저장 */}
-            <div className="sph-save-row" data-sph="save-row">
-              <label className="sph-title-label">
-                <span>곡 제목</span>
-                <input
-                  className="sph-title-input"
-                  data-sph="note-title"
-                  value={noteTitle}
-                  maxLength={120}
-                  placeholder="곡 제목 (AI 작사 시 자동 입력 · 직접 수정 가능)"
-                  onChange={(e) => {
-                    setNoteTitle(e.target.value);
-                    if (saveMsg) setSaveMsg(null);
-                    if (saveError) setSaveError(null);
-                  }}
-                />
-              </label>
-              <button
-                type="button"
-                className="sph-save"
-                data-sph="save-note"
-                disabled={saveBusy}
-                onClick={() => {
-                  if (!canUseAi) {
-                    setSaveError("로그인 후 내 방 보관함에 저장할 수 있어요.");
-                    return;
-                  }
-                  void saveNoteToRoom();
-                }}
-              >
-                {saveBusy ? "💾 저장 중…" : "💾 내 방에 저장"}
-              </button>
-            </div>
-            <label className="sph-autosave" data-sph="autosave-row">
-              <input
-                type="checkbox"
-                checked={autoSave}
-                onChange={(e) => changeAutoSave(e.target.checked)}
-                data-sph="autosave-toggle"
-              />
-              <span>
-                <b>복사 · Suno 열기 시 자동 저장</b>
-                <small>
-                  {autoSave
-                    ? "켜짐 — 복사만 해도 내 방에 자동 저장돼요"
-                    : "꺼짐 — [💾 내 방에 저장]을 눌러야 저장돼요"}
-                </small>
-              </span>
-            </label>
-            <p className="sph-save-guide" data-sph="save-guide">
-              💾 곡 제목을 확인하고 <b>[💾 내 방에 저장]</b>을 누르면 보관함에 날짜별로 저장돼요 ·{" "}
-              <b>복사 또는 Suno 열기 시에도 자동 저장됩니다</b> (로그인 회원 · 아래 체크박스로 끄고 켤 수 있어요)
-            </p>
-            {saveMsg ? (
-              <p className="sph-save-msg" data-sph="save-msg" role="status">
-                {saveMsg}
-              </p>
-            ) : null}
-            {saveError ? (
-              <p className="sph-hint-error" data-sph="save-error" role="alert">
-                {saveError}
-              </p>
-            ) : null}
 
             <div className="sph-outbody sph-lyric-body">
               {keepNotice ? (
@@ -1864,7 +1854,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
                       ) : null}
                       {hasAiStylePrompt ? (
                         <span className="sph-engine-line" data-sph="ai-style-info">
-                          🎼 아래 Suno Style Prompt 칸에 이 곡에 맞는 맞춤 스타일 프롬프트를 함께 만들었어요
+                          🎼 아래 스타일 프롬프트 칸에 이 곡에 맞는 맞춤 스타일 프롬프트를 함께 만들었어요
                         </span>
                       ) : null}
                     </div>
@@ -1892,76 +1882,278 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
               )}
             </div>
           </div>
-        ) : null}
-      </div>
+        ) : (
+          <p className="sph-empty-note" data-sph="lyrics-empty">
+            📝 아직 가사가 없어요 — 위 <b>[📝 시적 가사 초안]</b>이나 <b>[✨ AI 맞춤 작사]</b>를 누르면 바로 여기에 가사가 나타나고, 칸에서 마음껏 고쳐 쓸 수 있어요.
+          </p>
+        )}
 
-      {/* ============ 출력 3종 ============ */}
-      <div className="sph-outputs mt-3">
-        {outputs.map((o) => (
-          <section key={o.key} className="sph-outbox" data-sph={`out-${o.key}`}>
-            <div className="sph-outhead">
-              <div className="min-w-0">
-                <div className="sph-outtitle">
-                  {o.title}
-                  {o.key === "style" ? (
-                    <>
-                      {hasAiStylePrompt ? (
-                        <>
-                          <span className="sph-badge sph-badge-ai" data-sph="style-ai-badge">
-                            ✨ AI 맞춤 프롬프트
-                          </span>
-                          {aiLyrics?.providerUsed ? (
-                            <span
-                              className={`sph-badge sph-badge-engine ${aiLyrics.providerUsed === "claude" ? "claude" : "gpt"}`}
-                              data-sph="style-engine-badge"
-                            >
-                              {aiLyrics.providerUsed === "claude" ? "✨ Claude 작성" : "⚡ GPT 작성"}
+        {/* 만들어진 결과 — 스타일 프롬프트 · 제외 스타일 · 가사 구조 태그 */}
+        <div className="sph-outputs mt-3">
+          {outputs.map((o) => (
+            <section key={o.key} className="sph-outbox" data-sph={`out-${o.key}`}>
+              <div className="sph-outhead">
+                <div className="min-w-0">
+                  <div className="sph-outtitle">
+                    {o.title}
+                    {o.key === "style" ? (
+                      <>
+                        {hasAiStylePrompt ? (
+                          <>
+                            <span className="sph-badge sph-badge-ai" data-sph="style-ai-badge">
+                              ✨ AI 맞춤 프롬프트
                             </span>
-                          ) : null}
-                        </>
-                      ) : null}
-                      <span
-                        className={`sph-count ${
-                          hasAiStylePrompt
-                            ? effectiveStylePrompt.length >= 120 && effectiveStylePrompt.length <= 400
-                              ? "ok"
-                              : "over"
-                            : effectiveStylePrompt.length >= 250 && effectiveStylePrompt.length <= 450
-                              ? "ok"
-                              : "over"
-                        }`}
-                        data-sph="style-count"
-                      >
-                        글자 수 {effectiveStylePrompt.length} / 1000 (권장 {hasAiStylePrompt ? "120~400" : "250~450"}자)
-                      </span>
-                    </>
-                  ) : null}
+                            {aiLyrics?.providerUsed ? (
+                              <span
+                                className={`sph-badge sph-badge-engine ${aiLyrics.providerUsed === "claude" ? "claude" : "gpt"}`}
+                                data-sph="style-engine-badge"
+                              >
+                                {aiLyrics.providerUsed === "claude" ? "✨ Claude 작성" : "⚡ GPT 작성"}
+                              </span>
+                            ) : null}
+                          </>
+                        ) : null}
+                        <span
+                          className={`sph-count ${
+                            hasAiStylePrompt
+                              ? effectiveStylePrompt.length >= 120 && effectiveStylePrompt.length <= 400
+                                ? "ok"
+                                : "over"
+                              : effectiveStylePrompt.length >= 250 && effectiveStylePrompt.length <= 450
+                                ? "ok"
+                                : "over"
+                          }`}
+                          data-sph="style-count"
+                        >
+                          글자 수 {effectiveStylePrompt.length} / 1000 (권장 {hasAiStylePrompt ? "120~400" : "250~450"}자)
+                        </span>
+                      </>
+                    ) : null}
+                  </div>
+                  <div className="sph-outhint">{o.hint}</div>
                 </div>
-                <div className="sph-outhint">{o.hint}</div>
               </div>
-              <button
-                type="button"
-                className={`sph-copy ${copied === o.key ? "copied" : ""}`}
-                data-sph={`copy-${o.key}`}
-                onClick={() => void handleCopy(o.key, o.text)}
-                aria-label={`${o.title} 복사`}
-              >
-                {copied === o.key ? "✅ 복사됨!" : "📋 복사"}
-              </button>
-            </div>
-            <div className="sph-outbody">{o.render}</div>
-          </section>
-        ))}
-      </div>
+              <div className="sph-outbody">{o.render}</div>
+            </section>
+          ))}
+        </div>
+      </section>
+
+      {/* ================= ③ 내 파일로 저장 · 복사 ================= */}
+      <section id="sph-step-3" className="sph-step sph-savepanel" data-sph="step-3">
+        <div className="sph-step-head">
+          <span className="sph-step-no">3</span>
+          <div className="min-w-0">
+            <h3 className="sph-step-title">내 파일로 저장 · 복사</h3>
+            <p className="sph-step-sub">
+              제목 · 가사 · 스타일 프롬프트를 <b>한 세트</b>로 내 컴퓨터·휴대폰에 저장해 두면, 수노에 붙여넣을 때 바로 꺼내 쓸 수 있어요.
+            </p>
+          </div>
+        </div>
+
+        {/* 저장될 곡 제목 */}
+        <div className="sph-save-title" data-sph="save-title-row">
+          <div className="min-w-0">
+            <span className="sph-save-label">🎵 저장될 곡 제목</span>
+            <b className="sph-save-titletext" data-sph="save-title">
+              {savedTitle || `${genre.name} 가사`}
+            </b>
+            <small>
+              ①의 [노래 제목]을 고치면 여기도 함께 바뀌어요 · 비워 두면 ‘{genre.name} 가사’로 저장돼요
+            </small>
+          </div>
+          <button
+            type="button"
+            className="sph-tool-btn"
+            data-sph="edit-title"
+            onClick={() => {
+              const el = document.getElementById("sph-song-title") as HTMLTextAreaElement | null;
+              el?.scrollIntoView({ behavior: "smooth", block: "center" });
+              window.setTimeout(() => el?.focus(), 350);
+            }}
+          >
+            ✏️ 제목 고치기
+          </button>
+        </div>
+
+        {/* 1탭 복사 */}
+        <div className="sph-sub-head mt-3">
+          <b>📋 1탭 복사</b>
+          <small>누르면 바로 복사돼요 — 수노의 해당 칸에 붙여넣기</small>
+        </div>
+        <div className="sph-copy-grid" data-sph="copy-grid">
+          <button
+            type="button"
+            className={`sph-opbtn ${copied === "title" ? "copied" : ""}`}
+            data-sph="copy-title"
+            disabled={!savedTitle}
+            onClick={() => void handleCopy("title", savedTitle)}
+          >
+            {copied === "title" ? "✅ 제목 복사됨!" : "📋 제목 복사"}
+          </button>
+          <button
+            type="button"
+            className={`sph-opbtn ${copied === "lyrics" ? "copied" : ""}`}
+            data-sph="copy-lyrics"
+            disabled={!hasLyricsBox}
+            onClick={() => copyLyricsWithAutoSave(lyricResult?.isInstrumental ? lyricResult.fullText : editedLyrics)}
+          >
+            {copied === "lyrics"
+              ? "✅ 가사 복사됨!"
+              : lyricResult?.isInstrumental
+                ? "📋 연주 가이드 복사"
+                : isTemplateOnly
+                  ? "📋 구조 템플릿 복사"
+                  : "📋 가사 복사"}
+          </button>
+          <button
+            type="button"
+            className={`sph-opbtn ${copied === "style" ? "copied" : ""}`}
+            data-sph="copy-style"
+            onClick={() => void handleCopy("style", effectiveStylePrompt)}
+          >
+            {copied === "style" ? "✅ 스타일 복사됨!" : "📋 스타일 프롬프트 복사"}
+          </button>
+          <button
+            type="button"
+            className={`sph-opbtn ${copied === "exclude" ? "copied" : ""}`}
+            data-sph="copy-exclude"
+            disabled={!result.excludePrompt}
+            onClick={() => void handleCopy("exclude", result.excludePrompt)}
+          >
+            {copied === "exclude" ? "✅ 제외 스타일 복사됨!" : "📋 제외 스타일 복사"}
+          </button>
+          <button
+            type="button"
+            className={`sph-opbtn sph-opbtn-all ${copied === "all" ? "copied" : ""}`}
+            data-sph="copy-all"
+            onClick={() => void handleCopy("all", exportSet.txt)}
+          >
+            {copied === "all" ? "✅ 전체 복사됨!" : "📋 전체 복사 (제목·가사·프롬프트 한 번에)"}
+          </button>
+        </div>
+
+        {/* 파일 저장 */}
+        <div className="sph-sub-head mt-3">
+          <b>💾 내 파일로 저장</b>
+          <small>곡 제목 · 날짜 · 스타일 프롬프트 · 제외 스타일 · 가사 전체가 한 파일에 들어가요</small>
+        </div>
+        <div className="sph-file-grid" data-sph="file-grid">
+          <button type="button" className="sph-filebtn" data-sph="save-txt" onClick={handleSaveTxt}>
+            📄 메모(TXT)로 저장
+            <small>어디서나 열려요 · 가볍고 빨라요</small>
+          </button>
+          <button type="button" className="sph-filebtn" data-sph="save-docx" onClick={handleSaveDocx}>
+            📝 문서(DOCX)로 저장
+            <small>워드·한글에서 열어 편집·인쇄</small>
+          </button>
+          <button type="button" className="sph-filebtn" data-sph="save-folder" onClick={() => void handleSaveFolder()}>
+            📁 저장할 폴더 고르기
+            <small>TXT + DOCX 두 파일을 고른 폴더에 함께</small>
+          </button>
+        </div>
+        {fileMsg ? (
+          <p className="sph-save-msg" data-sph="file-msg" role="status">
+            {fileMsg}
+          </p>
+        ) : null}
+        {fileError ? (
+          <p className="sph-hint-error" data-sph="file-error" role="alert">
+            {fileError}
+          </p>
+        ) : null}
+        <p className="sph-save-guide" data-sph="file-guide">
+          📁 폴더 고르기는 PC 크롬·엣지에서 돼요 — 휴대폰·다른 브라우저에서는 <b>[📄 메모(TXT)로 저장]</b>이나 <b>[📝 문서(DOCX)로 저장]</b>을 누르면 바로 내려받아요.
+        </p>
+
+        {/* 🏠 내 방 보관함에도 보관 */}
+        <div className="sph-room-save" data-sph="room-save">
+          <b>
+            🏠 내 방 보관함에도 보관하기 <span className="text-muted">(로그인 회원)</span>
+          </b>
+          <p>같은 제목·가사·프롬프트를 내 방 보관함에 날짜별로 남겨 두면 나중에 [내 방]에서 다시 꺼내 쓸 수 있어요.</p>
+          <div className="sph-room-save-row">
+            <button
+              type="button"
+              className="sph-save"
+              data-sph="save-note"
+              disabled={saveBusy}
+              onClick={() => {
+                if (!canUseAi) {
+                  setSaveError("로그인 후 내 방 보관함에 저장할 수 있어요.");
+                  return;
+                }
+                void saveNoteToRoom();
+              }}
+            >
+              {saveBusy ? "💾 저장 중…" : "💾 내 방에 저장"}
+            </button>
+            <label className="sph-autosave" data-sph="autosave-row">
+              <input
+                type="checkbox"
+                checked={autoSave}
+                onChange={(e) => changeAutoSave(e.target.checked)}
+                data-sph="autosave-toggle"
+              />
+              <span>
+                <b>가사 복사 시 자동 저장</b>
+                <small>{autoSave ? "켜짐 — [📋 가사 복사]를 누르면 내 방에도 저장돼요" : "꺼짐 — [💾 내 방에 저장]을 눌러야 저장돼요"}</small>
+              </span>
+            </label>
+          </div>
+          {saveMsg ? (
+            <p className="sph-save-msg" data-sph="save-msg" role="status">
+              {saveMsg}
+            </p>
+          ) : null}
+          {saveError ? (
+            <p className="sph-hint-error" data-sph="save-error" role="alert">
+              {saveError}
+            </p>
+          ) : null}
+        </div>
+      </section>
+
+      {/* ================= ④ 내 수노(Suno)로 붙여넣기 ================= */}
+      <section id="sph-step-4" className="sph-step sph-suno-panel" data-sph="step-4">
+        <div className="sph-step-head">
+          <span className="sph-step-no">4</span>
+          <div className="min-w-0">
+            <h3 className="sph-step-title">내 수노(Suno)로 붙여넣기</h3>
+            <p className="sph-step-sub">새 탭에서 수노(Suno)가 열려요 — <b>본인 아이디로</b> 직접 로그인하세요.</p>
+          </div>
+        </div>
+        <a
+          className="sph-suno-big"
+          data-sph="open-suno"
+          href="https://suno.com/create"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          🎵 내 수노(Suno) 열기 (suno.com/create) ↗
+        </a>
+        <ol className="sph-suno-guide" data-sph="suno-guide">
+          <li>
+            <b>①</b> 열린 수노(Suno)에서 <b>본인 아이디로 로그인</b> — 이미 로그인돼 있으면 바로 Create 화면이 열려요.
+          </li>
+          <li>
+            <b>②</b> ③에서 복사·저장한 <b>제목</b> · <b>가사</b> · <b>스타일 프롬프트</b>를 수노의 Title · Lyrics · Styles 칸에 붙여넣고{" "}
+            <b>Create</b>를 누르면 끝!
+          </li>
+        </ol>
+        <p className="sph-suno-safe" data-sph="suno-safe">
+          🔒 K-AI MUSIC은 수노(Suno) 비밀번호를 받지 않아요 — 새 탭에서 본인 아이디로 직접 로그인하면 됩니다.
+        </p>
+      </section>
 
       <div className="sph-guide mt-3">
         <p>
-          Suno에서 곡을 만든 뒤 WAV(또는 MP3)로 받아 아래 <b>1단계 곡 올리기</b>에 넣으면 K-AI MUSIC 스튜디오 마스터링과 차트
-          등록까지 한 번에 진행됩니다.
+          🎵 수노에서 노래가 완성되면 <b>WAV(또는 MP3)</b>로 받아 <b>스튜디오 1단계 곡 올리기</b>에 넣어 주세요 — K-AI MUSIC AI 믹싱·마스터링과 차트
+          등록까지 이어집니다.
         </p>
         {onGoStep1 ? (
-          <button type="button" className="sph-gobtn" onClick={onGoStep1}>
-            ↓ 1단계 곡 올리기로 이동
+          <button type="button" className="sph-gobtn" data-sph="go-studio" onClick={onGoStep1}>
+            ↓ 스튜디오 1단계 곡 올리기로
           </button>
         ) : null}
       </div>

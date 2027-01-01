@@ -51,7 +51,11 @@ test("/pricing — 매장 BGM (B2B) 카드 + 결제 대신 안전한 링크", ()
 test("헤더·모바일·사이드바에 요금제(/pricing) 링크 추가", () => {
   assert.match(shell, /PRICING_NAV = \{ href: "\/pricing"/);
   assert.match(shell, /data-nav-pricing\b/);
-  assert.match(shell, /data-nav-pricing-pill/);
+  // 모바일 보조 메뉴의 💳 요금제 알약은 헤더 오른쪽 요금제 버튼과 겹쳐서 걷어냈다 — 모바일에서도 헤더 버튼(data-nav-pricing)이 늘 보인다
+  assert.ok(!shell.includes("data-nav-pricing-pill"), "헤더 요금제 버튼과 겹치는 모바일 알약은 없어야 한다");
+  assert.match(shell, /<Link[\s\S]{0,220}data-nav-pricing\b[\s\S]{0,200}>\s*💳 요금제/);
   assert.match(shell, /data-nav-pricing-side/);
   assert.match(shell, /prefix: "\/pricing", label: "💳 요금제"/);
+  // 모바일 보조 메뉴(가로 스크롤 알약 줄)는 악보·매장 BGM·전문가 콘솔…을 그대로 담는다
+  assert.match(shell, /data-nav-score-pill/);
 });

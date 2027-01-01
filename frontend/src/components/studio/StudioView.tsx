@@ -85,6 +85,8 @@ export function StudioView() {
 
   const [tab, setTab] = useState<"simple" | "pro">("simple");
   const [promptOpen, setPromptOpen] = useState(false);
+  /* ✍️ /studio?sph=1 — 홈의 ‘가사·프롬프트’ 카드로 들어오면 가사·프롬프트 도우미만 깔끔하게 보여 준다 (스튜디오 화면은 숨김) */
+  const [sphOnly, setSphOnly] = useState(false);
   const [proTier, setProTier] = useState<ProTier>("quick");
   const mode: StudioMode = tab === "simple" ? "simple" : proTier === "quick" ? "quick_pro" : "master_pro";
 
@@ -249,7 +251,9 @@ export function StudioView() {
   useEffect(() => {
     const openFromUrl = () => {
       const params = new URLSearchParams(window.location.search);
-      if (params.get("sph") === "1" || window.location.hash === "#suno-prompt-helper") {
+      const wantsHelper = params.get("sph") === "1";
+      if (wantsHelper) setSphOnly(true);
+      if (wantsHelper || window.location.hash === "#suno-prompt-helper") {
         setPromptOpen(true);
         window.setTimeout(() => {
           document.getElementById("suno-prompt-helper")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -260,6 +264,21 @@ export function StudioView() {
     window.addEventListener("hashchange", openFromUrl);
     return () => window.removeEventListener("hashchange", openFromUrl);
   }, []);
+
+  /* 가사·프롬프트 도우미만 보던 화면에서 스튜디오(곡 올리기)로 넘어갈 때 — 주소를 /studio 로 되돌려 새로고침해도 스튜디오로 열리게 한다 */
+  function leaveSphOnly(scrollToStep1: boolean) {
+    setSphOnly(false);
+    try {
+      window.history.replaceState({}, "", "/studio");
+    } catch {
+      /* 주소를 바꿀 수 없는 환경에서도 화면 전환은 계속된다 */
+    }
+    if (scrollToStep1) {
+      window.setTimeout(() => step1Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 160);
+    } else {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }
 
   const plan = user ? planOf(user.plan) : null;
   const entitlement = user
@@ -609,6 +628,32 @@ export function StudioView() {
       : proTier === "quick"
         ? "보컬·반주 두 파일을 올려 밸런스를 직접 잡아요."
         : "6밴드 EQ·멀티밴드 컴프·6스템 믹서까지 세밀하게 조절해요.";
+
+  /* ✍️ 가사·프롬프트 도우미 전용 진입 화면 (?sph=1) — 믹싱 스튜디오 설명·업로드 칸 없이 도우미만 위에서 아래로 */
+  if (sphOnly) {
+    return (
+      <div className="flex flex-col gap-3" data-studio-sph-only>
+        <Card>
+          <h1 className="text-[1.12rem] font-black leading-tight tracking-tight sm:text-[1.25rem]">✍️ 가사·프롬프트 도우미</h1>
+          <p className="mt-1 text-[0.78rem] leading-relaxed text-muted">
+            수노(Suno)에 넣을 <b className="text-ink">곡 제목 · 가사 · 스타일 프롬프트</b>를 만들어 <b className="text-ink">내 파일(TXT · DOCX)</b>로 저장하고,
+            본인 수노 아이디로 열어 붙여넣으면 끝나요. 아래 <b className="text-ink">1 → 2 → 3 → 4</b> 순서대로만 따라 하세요.
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              className="btn-sub px-3 py-1.5 text-[0.76rem]"
+              data-sph="goto-studio"
+              onClick={() => leaveSphOnly(true)}
+            >
+              🎛️ 곡을 다 만드셨나요? AI 믹싱·마스터링 올리기 ↓
+            </button>
+          </div>
+        </Card>
+        <SunoPromptHelper onGoStep1={() => leaveSphOnly(true)} />
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-3">

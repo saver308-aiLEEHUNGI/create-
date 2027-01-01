@@ -243,15 +243,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 {SCORE_NAV.icon} {SCORE_NAV.label}
               </Link>
-              <Link
-                href={PRICING_NAV.href}
-                className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[0.7rem] font-semibold ${
-                  isActive(pathname, PRICING_NAV.href) ? "border-primary bg-primary-soft text-primary" : "border-line text-muted"
-                }`}
-                data-nav-pricing-pill
-              >
-                {PRICING_NAV.icon} {PRICING_NAV.label}
-              </Link>
+              {/* 💳 요금제는 바로 위 헤더 오른쪽에 늘 보이므로 모바일 보조 메뉴 알약에서는 뺀다 (중복 제거) */}
               {visibleMoreNav().map((item) => (
                 <Link
                   key={item.href}

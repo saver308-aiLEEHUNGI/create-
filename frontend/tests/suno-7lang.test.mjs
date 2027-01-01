@@ -257,10 +257,14 @@ test("buildPrompt — 새 5개국어는 언어 보컬 힌트를 붙이고 ko/en 
   }
   assert.equal(TEMPO_EN.genre, "at the genre's signature tempo");
 
-  // 컴포넌트 배선 — buildPrompt 는 순수 모듈에서, 요약 문구도 같은 언어 태그
-  assert.match(helper, /import \{ buildPrompt, STYLE_LANG_TAGS, TEMPO_EN \} from "\.\/suno-style-prompt";/);
-  assert.match(helper, /const lt = lyricLangStyleTags\(lang\);/);
-  assert.match(helper, /const langTag = isInstrumental \? "" : `\$\{lt\.lead\}\$\{lt\.vocal \? `, \$\{lt\.vocal\}` : ""\}, `;/);
+  // 컴포넌트 배선 — buildPrompt 는 순수 모듈에서, 고른 가사 언어(lang)를 그대로 넘긴다
+  // (2027-01-01 제작 순서 4단계 개편에서 중복이던 ‘스타일 프롬프트 요약’ 상자를 걷어내고,
+  //  언어 보컬 태그는 buildPrompt 한 곳에서만 붙인다 — 위 buildPrompt 전수 시험이 그 값을 검증한다)
+  assert.match(helper, /import \{ buildPrompt \} from "\.\/suno-style-prompt";/);
+  assert.match(helper, /buildPrompt\(genre, mood, vocal, tempo, cleanMix, lang\)/);
+  // 외부 요청문 · AI 요청에도 고른 가사 언어(lang)가 그대로 들어간다
+  assert.match(helper, /buildExternalSunoPrompt\(\{[\s\S]{0,260}?lang,/);
+  assert.match(helper, /lang,\n\s+cleanMix,\n\s+provider,/);
 });
 
 /* ------------------------------------------------------------------ */

@@ -202,6 +202,9 @@ export function VideoHubView() {
             무료 {SHORTFORM_FREE_SEC}초 · 30·60초·곡 전체(1080p)도 베타 기간 무료 체험
           </p>
           <MiniFlow steps={["음원", "가사 붙여넣기", "배경·완성"]} />
+          <p className="text-[0.68rem] font-semibold leading-snug text-muted [word-break:keep-all]" data-shortform-app-note>
+            🎬 K-AI MUSIC 숏폼 MV 메이커(별도 앱) — 새 탭에서 열려요. 아래 완곡 가사 영상은 이 화면 안에서 바로 만들어요.
+          </p>
           <div className="mt-auto pt-1">
             <a
               href={SHORTFORM_MV_URL}
@@ -210,7 +213,7 @@ export function VideoHubView() {
               className="btn w-full"
               data-video-cta="shortform"
             >
-              🎬 바로 만들기 ↗<span className="sr-only"> (새 탭)</span>
+              🎬 숏폼 MV 메이커 열기 (새 탭) ↗
             </a>
           </div>
         </article>

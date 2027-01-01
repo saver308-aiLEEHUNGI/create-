@@ -50,6 +50,8 @@ export function BgmView() {
   const [industry, setIndustry] = useState("cafe");
   const [timeSlot, setTimeSlot] = useState("peak");
   const [genre, setGenre] = useState("all");
+  /* 업종·시간대 편성은 아직 준비 중 — 눌렀을 때 왜 곡이 그대로인지 그 자리에서 알려 준다 */
+  const [filterNotice, setFilterNotice] = useState<string | null>(null);
   const [data, setData] = useState<BgmResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -114,36 +116,9 @@ export function BgmView() {
       </Card>
 
       <Card>
-        <SectionTitle title="업종 · 시간대 · 장르" right="장르 즉시 적용 · 업종·시간대 편성은 준비 중" />
-        <div className="mt-2 flex flex-wrap gap-1">
-          {INDUSTRIES.map((i) => (
-            <button
-              key={i.id}
-              type="button"
-              onClick={() => setIndustry(i.id)}
-              className={`rounded-full border px-2.5 py-0.5 text-[0.72rem] font-bold ${
-                industry === i.id ? "border-primary bg-primary-soft text-primary" : "border-line text-muted"
-              }`}
-            >
-              {i.label}
-            </button>
-          ))}
-        </div>
-        <div className="mt-1.5 flex flex-wrap gap-1">
-          {TIMES.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTimeSlot(t.id)}
-              className={`rounded-full border px-2.5 py-0.5 text-[0.72rem] font-bold ${
-                timeSlot === t.id ? "border-primary bg-primary-soft text-primary" : "border-line text-muted"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-        <div className="mt-1.5 flex flex-wrap gap-1">
+        <SectionTitle title="장르 · 업종 · 시간대" right="장르는 누르는 즉시 적용 · 업종·시간대는 준비 중" />
+        <div className="mt-2 text-[0.68rem] font-bold text-muted">🎵 장르 — 누르면 바로 곡이 바뀌어요</div>
+        <div className="mt-1 flex flex-wrap gap-1">
           {GENRES.map((g) => (
             <button
               key={g}
@@ -157,6 +132,46 @@ export function BgmView() {
             </button>
           ))}
         </div>
+        <div className="mt-2.5 text-[0.68rem] font-bold text-muted">🏪 업종 · ⏰ 시간대 <span className="font-semibold">(준비 중 — 지금은 눌러도 곡이 바뀌지 않아요)</span></div>
+        <div className="mt-1 flex flex-wrap gap-1 opacity-80">
+          {INDUSTRIES.map((i) => (
+            <button
+              key={i.id}
+              type="button"
+              onClick={() => {
+                setIndustry(i.id);
+                setFilterNotice("업종·시간대별 곡 편성은 아직 준비 중이에요 — 지금은 위 [🎵 장르]로 골라 주세요.");
+              }}
+              className={`rounded-full border px-2.5 py-0.5 text-[0.72rem] font-bold ${
+                industry === i.id ? "border-primary bg-primary-soft text-primary" : "border-line text-muted"
+              }`}
+            >
+              {i.label}
+            </button>
+          ))}
+        </div>
+        <div className="mt-1.5 flex flex-wrap gap-1 opacity-80">
+          {TIMES.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => {
+                setTimeSlot(t.id);
+                setFilterNotice("업종·시간대별 곡 편성은 아직 준비 중이에요 — 지금은 위 [🎵 장르]로 골라 주세요.");
+              }}
+              className={`rounded-full border px-2.5 py-0.5 text-[0.72rem] font-bold ${
+                timeSlot === t.id ? "border-primary bg-primary-soft text-primary" : "border-line text-muted"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        {filterNotice ? (
+          <p className="mt-1.5 rounded-lg border border-dashed border-amber-500/50 bg-amber-500/10 px-2.5 py-1.5 text-[0.7rem] font-semibold leading-relaxed" data-bgm-filter-notice role="status">
+            {filterNotice}
+          </p>
+        ) : null}
       </Card>
 
       <Card>

@@ -2640,6 +2640,385 @@ a.sph-copy {
   transform: translateY(-1px);
 }
 
+/* ---------- 🧭 가사·프롬프트 도우미 — 제작 순서 4단계 개편 ---------- */
+.sph-flow {
+  border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent);
+  border-radius: 16px;
+  background: linear-gradient(160deg, var(--primary-soft), color-mix(in srgb, var(--accent) 10%, var(--surface)));
+  padding: 11px 12px;
+}
+.sph-flow-lead {
+  margin: 0 0 8px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.45;
+}
+.sph-flow-lead span {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.sph-flow-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+@media (min-width: 640px) {
+  .sph-flow-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.sph-flow-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 8px 10px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.sph-flow-step:hover {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+.sph-flow-no {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--grad-primary);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.sph-flow-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.sph-flow-text b {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.35;
+}
+.sph-flow-text small {
+  font-size: 0.68rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.sph-step {
+  margin-top: 14px;
+  border-top: 2px dashed var(--border);
+  padding-top: 14px;
+  scroll-margin-top: 92px;
+}
+.sph-step-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-bottom: 8px;
+}
+.sph-step-no {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 10px;
+  background: var(--grad-primary);
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 16px -10px rgba(79, 70, 229, 0.8);
+}
+.sph-step-title {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  line-height: 1.3;
+}
+.sph-step-sub {
+  margin: 2px 0 0;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.sph-step-sub b {
+  color: var(--text);
+}
+.sph-sub {
+  margin-top: 10px;
+}
+.sph-sub-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin-bottom: 6px;
+}
+.sph-sub-head b {
+  font-size: 0.84rem;
+}
+.sph-sub-head small {
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+.sph-make-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sph-make-row .sph-lyric-gen {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.sph-make-row .sph-lyric-gen small {
+  font-size: 0.66rem;
+  font-weight: 700;
+  opacity: 0.9;
+}
+.sph-make-hint {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: 0.7rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.sph-empty-note {
+  margin: 10px 0 0;
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-2);
+  padding: 10px 12px;
+  font-size: 0.76rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.sph-struct-details summary {
+  cursor: pointer;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--primary);
+}
+.sph-struct-details[open] summary {
+  margin-bottom: 6px;
+}
+.sph-save-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, transparent);
+  border-radius: 12px;
+  background: var(--surface-2);
+  padding: 9px 11px;
+}
+.sph-save-title > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.sph-save-label {
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: var(--muted);
+}
+.sph-save-titletext {
+  font-size: 0.9rem;
+  font-weight: 900;
+  color: var(--text);
+  word-break: break-word;
+}
+.sph-save-title small {
+  font-size: 0.66rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.sph-copy-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+@media (min-width: 640px) {
+  .sph-copy-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.sph-opbtn {
+  min-height: 42px;
+  border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent);
+  border-radius: 11px;
+  background: var(--surface);
+  padding: 8px 10px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--primary);
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+.sph-opbtn:hover:not(:disabled) {
+  background: var(--primary-soft);
+  transform: translateY(-1px);
+}
+.sph-opbtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.sph-opbtn.copied {
+  background: var(--grad-green);
+  color: #fff;
+  border-color: transparent;
+}
+.sph-opbtn-all {
+  grid-column: 1 / -1;
+  background: var(--grad-primary);
+  color: #fff;
+  border-color: transparent;
+}
+.sph-opbtn-all.copied {
+  background: var(--grad-green);
+}
+.sph-file-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+@media (min-width: 640px) {
+  .sph-file-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.sph-filebtn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-height: 46px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-2);
+  padding: 9px 11px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.sph-filebtn small {
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.sph-filebtn:hover {
+  border-color: var(--primary);
+  background: var(--surface);
+}
+.sph-room-save {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  padding: 10px 11px;
+}
+.sph-room-save > b {
+  font-size: 0.78rem;
+}
+.sph-room-save > p {
+  margin: 2px 0 6px;
+  font-size: 0.7rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.sph-room-save-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.sph-room-save-row .sph-autosave {
+  margin-top: 0;
+  flex: 1 1 200px;
+}
+.sph-suno-big {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 56px;
+  margin-top: 4px;
+  border-radius: 14px;
+  background: var(--grad-warm);
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 900;
+  line-height: 1.3;
+  text-align: center;
+  text-decoration: none;
+  padding: 10px 12px;
+  box-shadow: 0 12px 24px -14px rgba(234, 88, 12, 0.9);
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+.sph-suno-big:hover {
+  transform: translateY(-1px);
+  filter: saturate(1.08);
+}
+.sph-suno-guide {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sph-suno-guide li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: var(--text);
+}
+.sph-suno-guide li > b:first-child {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 0.72rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.sph-suno-safe {
+  margin: 8px 0 0;
+  font-size: 0.7rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
 /* ---------- 📝 내 방 · 내 가사·프롬프트 보관함 ---------- */
 .lyric-note {
   border: 1px solid var(--border);
