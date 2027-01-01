@@ -515,6 +515,8 @@ const HELPER_DRAFT_KEY = "kaim:suno-helper:draft:v1";
 
 interface HelperDraftSnapshot {
   v: 1;
+  /** 초안 주인(로그인 회원 id) — 같은 탭을 다른 사람이 이어 쓸 때 남의 초안을 보여 주지 않는다 */
+  uid?: string;
   genreId?: string;
   moodId?: string;
   vocalId?: string;
@@ -645,7 +647,10 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const [fileError, setFileError] = useState<string | null>(null);
   /* ↩️ 화면을 옮겼다 돌아왔을 때 이어서 불러온 초안이 있는지 */
   const [draftRestored, setDraftRestored] = useState(false);
-  const draftHydratedRef = useRef(false);
+  /* 되살리기가 끝나야(상태에 앉아야) 저장을 시작한다 — 되살리기 전 빈 값으로 덮어쓰지 않게 하는 깃발(상태) */
+  const [draftReady, setDraftReady] = useState(false);
+  const draftUidRef = useRef<string | null>(null);
+  const prevUidRef = useRef<string | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /* 💾 연속 중복 저장 방지 — 직전에 저장한 서명(title|lyrics|style|exclude) */
   const lastSavedKeyRef = useRef<string | null>(null);
@@ -700,21 +705,23 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
           if (d.aiLyrics && typeof d.aiLyrics === "object" && typeof d.aiLyrics.text === "string") setAiLyrics(d.aiLyrics);
           if (typeof d.noteTitle === "string") setNoteTitle(d.noteTitle);
           if (d.provider === "claude" || d.provider === "openai") setProvider(d.provider);
+          draftUidRef.current = typeof d.uid === "string" && d.uid ? d.uid : null;
           setDraftRestored(draftHasContent(d));
         }
       }
     } catch {
       /* 저장소를 쓸 수 없으면 그냥 새로 시작 */
     }
-    draftHydratedRef.current = true;
+    setDraftReady(true);
   }, []);
 
-  /* ✍️ 바뀔 때마다 이 탭에 보관 (되살리기 전 첫 렌더에는 쓰지 않는다 — 빈 값으로 덮어쓰지 않게) */
+  /* ✍️ 바뀔 때마다 이 탭에 보관 — 되살리기가 상태에 앉은 뒤(draftReady)에만 쓴다 (빈 값으로 덮어쓰지 않게) */
   useEffect(() => {
-    if (!draftHydratedRef.current) return;
+    if (!draftReady) return;
     try {
       const snap: HelperDraftSnapshot = {
         v: 1,
+        uid: userId ?? "",
         genreId,
         moodId,
         vocalId,
@@ -734,7 +741,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     } catch {
       /* 저장소를 쓸 수 없으면 이 화면에만 유지 */
     }
-  }, [genreId, moodId, vocalId, tempo, cleanMix, story, songTitle, lang, draft, editedText, frozenLyric, aiLyrics, noteTitle, provider]);
+  }, [draftReady, userId, genreId, moodId, vocalId, tempo, cleanMix, story, songTitle, lang, draft, editedText, frozenLyric, aiLyrics, noteTitle, provider]);
 
   /* 이번 달 AI 작사 사용량 (GET /api/lyrics) */
   const loadUsage = useCallback(async () => {
@@ -879,13 +886,14 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   }
 
   /* 저장 파일에 실제로 들어 있는 항목을 쉬운 말로 — 가사가 아직 없으면 ‘가사 전체’라고 약속하지 않는다 */
+  const titlePart = savedTitle ? "곡 제목 · " : "";
   const exportContentsLabel = isTemplateOnly
-    ? "구조 템플릿(완성 가사 아님) · 스타일 프롬프트 · 제외 스타일"
+    ? `${titlePart}구조 템플릿(완성 가사 아님) · 스타일 프롬프트 · 제외 스타일`
     : hasLyricsBox
       ? lyricResult?.isInstrumental
-        ? "연주 가이드 · 스타일 프롬프트 · 제외 스타일"
-        : "곡 제목 · 스타일 프롬프트 · 제외 스타일 · 가사 전체"
-      : "곡 제목 · 스타일 프롬프트 · 제외 스타일 (가사는 아직 없어요)";
+        ? `${titlePart}연주 가이드 · 스타일 프롬프트 · 제외 스타일`
+        : `${titlePart}스타일 프롬프트 · 제외 스타일 · 가사 전체`
+      : `${titlePart}스타일 프롬프트 · 제외 스타일 (가사는 아직 없어요)`;
 
   const NO_LYRICS_NOTE =
     hasLyricsBox || isTemplateOnly ? "" : " · 아직 가사가 없어 가사는 빠졌어요 — ②에서 가사를 만들면 함께 저장돼요";
@@ -896,7 +904,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     setFileMsg(null);
     const name = `${exportSet.fileBase}.txt`;
     downloadBlob(name, makeTxtBlob());
-    setFileMsg(`📄 메모(TXT)로 저장했어요 — ‘${name}’ (${exportContentsLabel})${NO_LYRICS_NOTE}. 내려받은 파일이 안 보이면 카카오톡 같은 앱 대신 크롬·사파리에서 열어 주세요.`);
+    setFileMsg(`📄 메모(TXT) 내려받기를 시작했어요 — ‘${name}’ (${exportContentsLabel})${NO_LYRICS_NOTE}. 내려받은 파일이 안 보이면 카카오톡 같은 앱 대신 크롬·사파리에서 열어 주세요.`);
   }
 
   /* 📝 문서(DOCX)로 저장 — 워드·한글에서 열리는 문서 파일 */
@@ -905,7 +913,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     setFileMsg(null);
     const name = `${exportSet.fileBase}.docx`;
     downloadBlob(name, makeDocxBlob());
-    setFileMsg(`📝 문서(DOCX)로 저장했어요 — ‘${name}’ (${exportContentsLabel})${NO_LYRICS_NOTE} · 워드·한글에서 열어 편집·인쇄할 수 있어요.`);
+    setFileMsg(`📝 문서(DOCX) 내려받기를 시작했어요 — ‘${name}’ (${exportContentsLabel})${NO_LYRICS_NOTE} · 워드·한글에서 열어 편집·인쇄할 수 있어요.`);
   }
 
   /* 폴더에 같은 이름의 파일이 이미 있으면 덮어쓰지 않고 ‘이름 (2)’ 처럼 빈 이름을 찾는다 — 고쳐 둔 문서를 지키기 위해 */
@@ -957,8 +965,15 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     }
   }
 
-  /* 🆕 새로 시작 — 이어 불러온 초안과 지금 화면의 선택·가사를 모두 비운다 */
+  /* 🆕 새로 시작 — 한 번 더 묻고(실수로 지워지지 않게) 이어 불러온 초안과 지금 화면의 선택·가사를 모두 비운다 */
   function resetDraft() {
+    const hasContent = Boolean(story.trim() || songTitle.trim() || hasLyricsBox || aiLyrics);
+    if (hasContent && !window.confirm("지금 쓰던 제목·줄거리·가사를 모두 지우고 새로 시작할까요? (되돌릴 수 없어요)")) return;
+    clearDraftState();
+  }
+
+  /* 확인 없이 비우기 — 로그아웃·다른 회원으로 바뀔 때 남의 초안을 남기지 않는다 */
+  function clearDraftState() {
     setGenreId(GENRES[0].id);
     setMoodId(GENRES[0].defaultMood);
     setVocalId(GENRES[0].defaultVocal);
@@ -980,12 +995,27 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     setFileMsg(null);
     setFileError(null);
     setDraftRestored(false);
+    draftUidRef.current = null;
     try {
       window.sessionStorage.removeItem(HELPER_DRAFT_KEY);
     } catch {
       /* 저장소를 쓸 수 없으면 화면만 비운다 */
     }
   }
+
+  /* 로그아웃하거나 다른 회원으로 바뀌면 이 탭의 초안을 버린다 */
+  useEffect(() => {
+    const prev = prevUidRef.current;
+    prevUidRef.current = userId;
+    if (prev && !userId) {
+      clearDraftState();
+      return;
+    }
+    if (userId && draftUidRef.current && draftUidRef.current !== userId) {
+      clearDraftState();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
 
   function notifyKeepLyrics() {
     setKeepNotice(KEEP_LYRICS_NOTICE);

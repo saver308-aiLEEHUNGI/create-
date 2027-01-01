@@ -247,7 +247,8 @@ test("③ 내 파일로 저장·복사 — 1탭 개별 복사 4종 + 전체 복�
   assert.match(helper, /function handleSaveTxt\(\) \{\s*\n\s*setFileError\(null\);\s*\n\s*setFileMsg\(null\);/);
   assert.match(helper, /async function handleSaveFolder\(\) \{\s*\n\s*setFileError\(null\);\s*\n\s*setFileMsg\(null\);/);
   // 화면이 약속한 내용과 저장 내용이 같다 — 가사가 없으면 ‘가사는 빠졌어요’라고 정직하게
-  assert.match(helper, /: "곡 제목 · 스타일 프롬프트 · 제외 스타일 \(가사는 아직 없어요\)";/);
+  assert.match(helper, /const titlePart = savedTitle \? "곡 제목 · " : "";/);
+  assert.match(helper, /: `\$\{titlePart\}스타일 프롬프트 · 제외 스타일 \(가사는 아직 없어요\)`;/);
   assert.match(helper, /const NO_LYRICS_NOTE =/);
   assert.match(helper, /data-sph="file-contents"/);
   assert.match(helper, /data-sph="save-title-note"/);
@@ -304,8 +305,9 @@ test("진입 화면 — 홈의 가사·프롬프트(/studio?sph=1)는 도우미�
   assert.ok(!only.includes("AI 믹싱·마스터링 스튜디오"));
   assert.ok(!only.includes("<WorkflowSteps />"));
   assert.ok(!only.includes("data-sph=\"goto-studio\""));
-  // ‘곡 올리러 가기’는 주소를 /studio 로 바꾼다 (router.replace) — sphOnly 가 풀리며 스튜디오가 열린다
-  assert.match(studio, /function leaveSphOnly\(scrollToStep1: boolean\) \{\s*\n\s*router\.replace\("\/studio", \{ scroll: false \}\);/);
+  // ‘곡 올리러 가기’는 주소를 /studio 로 바꾼다 (router.replace) — sphOnly 가 풀리며 스튜디오가 열린다. 도우미는 접고, 스튜디오가 그려진 뒤 1단계로 내려간다
+  assert.match(studio, /function leaveSphOnly\(scrollToStep1: boolean\) \{\s*\n\s*setPromptOpen\(false\);\s*\n\s*scrollStep1OnLeaveRef\.current = scrollToStep1;\s*\n\s*router\.replace\("\/studio", \{ scroll: false \}\);/);
+  assert.match(studio, /if \(!sphOnly && scrollStep1OnLeaveRef\.current\) \{/);
   // 도우미만 보여 주는 화면에서는 맨 위부터 보이게 화면을 내리지 않는다
   assert.match(studio, /if \(wantsHelper\) \{\s*\n\s*\/\* 도우미만 보여 주는 화면[^\n]*\*\/\s*\n\s*setPromptOpen\(true\);\s*\n\s*return;\s*\n\s*\}/);
   // 화면 이름(AppShell)에 알려 주는 신호
@@ -313,7 +315,9 @@ test("진입 화면 — 홈의 가사·프롬프트(/studio?sph=1)는 도우미�
   // /studio 페이지는 useSearchParams 를 쓰므로 Suspense 로 감싼다
   const page = read("../src/app/studio/page.tsx");
   assert.match(page, /import \{ Suspense \} from "react";/);
-  assert.match(page, /<Suspense fallback=\{null\}>\s*\n\s*<StudioView \/>\s*\n\s*<\/Suspense>/);
+  assert.match(page, /<Suspense\s*\n\s*fallback=\{/);
+  assert.match(page, /화면을 불러오는 중…/);
+  assert.match(page, /<StudioView \/>/);
   // 스튜디오 전체 화면은 그대로 남아 있다 (회귀 방지)
   assert.match(studio, /<WorkflowSteps \/>/);
   assert.match(studio, /<SongHub songId=\{hubSong\?\.id\} title=\{hubSong\?\.title\} active="studio"/);
@@ -347,11 +351,17 @@ test("쓰던 내용 이어하기 — 도우미를 옮겼다 돌아와도 제목�
   // 되살리기 — 화면이 뜬 뒤 한 번만, 저장소에 내용이 있을 때만 안내를 띄운다
   assert.match(helper, /window\.sessionStorage\.getItem\(HELPER_DRAFT_KEY\)/);
   assert.match(helper, /setDraftRestored\(draftHasContent\(d\)\);/);
-  assert.match(helper, /draftHydratedRef\.current = true;/);
-  // 저장 — 되살리기 전 첫 렌더에는 빈 값으로 덮어쓰지 않는다
-  assert.match(helper, /if \(!draftHydratedRef\.current\) return;\s*\n\s*try \{\s*\n\s*const snap: HelperDraftSnapshot = \{/);
+  assert.match(helper, /setDraftReady\(true\);/);
+  // 초안 주인(uid) — 같은 탭을 다른 사람이 이어 쓸 때 남의 초안을 보여 주지 않는다
+  assert.match(helper, /uid: userId \?\? "",/);
+  assert.match(helper, /if \(userId && draftUidRef\.current && draftUidRef\.current !== userId\) \{\s*\n\s*clearDraftState\(\);/);
+  // [새로 시작]은 한 번 더 묻는다
+  assert.match(helper, /if \(hasContent && !window\.confirm\("지금 쓰던 제목·줄거리·가사를 모두 지우고 새로 시작할까요\? \(되돌릴 수 없어요\)"\)\) return;/);
+  // 저장 — 되살리기가 상태에 앉은 뒤(draftReady)에만 쓴다: 빈 값으로 덮어쓰지 않게
+  assert.match(helper, /const \[draftReady, setDraftReady\] = useState\(false\);/);
+  assert.match(helper, /if \(!draftReady\) return;\s*\n\s*try \{\s*\n\s*const snap: HelperDraftSnapshot = \{/);
+  assert.match(helper, /\}, \[draftReady, userId, genreId, moodId, vocalId, tempo, cleanMix, story, songTitle, lang, draft, editedText, frozenLyric, aiLyrics, noteTitle, provider\]\);/);
   assert.match(helper, /window\.sessionStorage\.setItem\(HELPER_DRAFT_KEY, JSON\.stringify\(snap\)\);/);
-  assert.match(helper, /\[genreId, moodId, vocalId, tempo, cleanMix, story, songTitle, lang, draft, editedText, frozenLyric, aiLyrics, noteTitle, provider\]/);
   // 안내 + 새로 시작
   assert.match(helper, /data-sph="draft-restored"/);
   assert.match(helper, /data-sph="draft-reset"/);

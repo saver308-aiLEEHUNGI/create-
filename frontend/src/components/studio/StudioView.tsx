@@ -278,14 +278,21 @@ export function StudioView() {
     window.dispatchEvent(new Event("kaim:location-label"));
   }, [sphOnly]);
 
-  /* 가사·프롬프트 도우미만 보던 화면에서 스튜디오(곡 올리기)로 넘어갈 때 — 주소를 /studio 로 바꾸면 sphOnly 가 풀리며 스튜디오 화면이 열린다 */
-  function leaveSphOnly(scrollToStep1: boolean) {
-    router.replace("/studio", { scroll: false });
-    if (scrollToStep1) {
-      window.setTimeout(() => step1Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 220);
-    } else {
-      window.scrollTo({ top: 0, behavior: "smooth" });
+  /* 가사·프롬프트 도우미만 보던 화면에서 스튜디오(곡 올리기)로 넘어갈 때 — 주소를 /studio 로 바꾸면 sphOnly 가 풀리며 스튜디오 화면이 열린다.
+     도우미는 접어 두고(promptOpen=false), 스튜디오가 실제로 그려진 뒤(효과) 1단계로 내려간다 — 느린 기기에서도 빈 화면으로 이동하지 않게 */
+  const scrollStep1OnLeaveRef = useRef(false);
+  useEffect(() => {
+    if (!sphOnly && scrollStep1OnLeaveRef.current) {
+      scrollStep1OnLeaveRef.current = false;
+      window.setTimeout(() => step1Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
     }
+  }, [sphOnly]);
+
+  function leaveSphOnly(scrollToStep1: boolean) {
+    setPromptOpen(false);
+    scrollStep1OnLeaveRef.current = scrollToStep1;
+    router.replace("/studio", { scroll: false });
+    if (!scrollToStep1) window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   const plan = user ? planOf(user.plan) : null;
