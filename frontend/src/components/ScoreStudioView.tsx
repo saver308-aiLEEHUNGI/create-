@@ -3,7 +3,7 @@
  * 🎼 /score — 악보 전용 화면 (초간단 3단계).
  *   ① 음원 올리기 (WAV·MP3 — 로그인하면 이미 올린 내 방 곡도 고를 수 있다)
  *   ② 부수 고르기 — 1부(멜로디) · 2부(S+A) · 4부(혼성 SATB)
- *   ③ 가사 넣기 → [악보 만들기]
+ *   ③ 수노 보컬 스템(필수) · 빠르기(BPM 자동 채우기) · 가사 넣기 → [악보 만들기]
  * 비로그인: 화면 전체가 보이고 [악보 만들기]를 누를 때만 로그인 창(openLogin)을 연다.
  * 로그인: 서버 단일 출처(/api/score quota · /api/songs/upload 권리 서약·월 한도)가 자동으로 한도를 적용한다.
  * 새 음원은 기존 /api/songs/upload → /api/score 경로를 그대로 쓴다(정책 우회 없음).
@@ -28,6 +28,11 @@ import { TimedSyncBadge } from "@/components/TimedSyncBadge";
 import { FullLyricsImportBox } from "@/components/FullLyricsImport";
 import { ScoreNotice, scoreErrMsg } from "@/components/ScorePanel";
 import { DropZone } from "@/components/studio/StudioParts";
+import VocalStemBox, { vocalStemGateNotice, type VocalStemState } from "@/components/VocalStemBox";
+import BpmAutoFields from "@/components/BpmAutoFields";
+import { useBpmAutoFill } from "@/components/useBpmAutoFill";
+import { estimateBpmFromFile } from "@/lib/score/bpm-audio";
+import { VOCAL_STEM_GATE_DONE_HINT, VOCAL_STEM_GATE_NOTICE } from "@/lib/score/vocal-stem-guide";
 import { useSurveyGate } from "@/components/useSurveyGate";
 import { apiFetch, errorMessage, putToSignedUrl } from "@/lib/client-api";
 import { ensureWavFile } from "@/lib/audio-wav";
@@ -92,6 +97,15 @@ export function ScoreStudioView() {
   const [lyricsFileErr, setLyricsFileErr] = useState("");
   const [lyricsImportState, setLyricsImportState] = useState<LyricsImportState>("idle");
 
+  /* 🎵 BPM 자동 채우기 3종 — 도우미 초안 · 프롬프트 추출 (useBpmAutoFill) + 음원 예상 BPM (아래 추정) */
+  const bpmAuto = useBpmAutoFill(user?.id ?? null);
+  const [bpmEst, setBpmEst] = useState<"" | "working" | "done" | "none">("");
+  const [audioGuess, setAudioGuess] = useState<number | null>(null);
+  const estSeqRef = useRef(0);
+  /* 🎤 수노 보컬 스템(필수) — 올리면 악보 서버가 목소리 재분리를 건너뛰고 그 스템으로 음정·가사를 잡는다 */
+  const [stem, setStem] = useState<VocalStemState | null>(null);
+  const [stemSkip, setStemSkip] = useState(false);
+
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [busyMsg, setBusyMsg] = useState("");
@@ -112,6 +126,8 @@ export function ScoreStudioView() {
 
   const lyricsGate = lyricsGateStatus(lyrics, lyricsImportState);
   const lyricsGateDone = lyricsGate.done;
+  /** 🎤 보컬 스템(필수) 게이트 — 스템을 올렸거나 「보컬 스템 없이 진행」을 체크하면 열린다 */
+  const stemGateOpen = stem?.status === "done" || stemSkip;
   const selectedSong = songs.find((s) => s.id === songId) ?? null;
   const currentTrackId = songId || activeTrack?.id || "";
 
@@ -265,12 +281,29 @@ export function ScoreStudioView() {
     void loadTrack(s.id);
   }
 
+  /** 🎧 음원 파일에서 예상 BPM 추정(Web Audio) — 직접 넣었거나 프롬프트에서 뽑은 값이 있으면 덮지 않는다 */
+  async function runBpmEstimate(f: File) {
+    const seq = ++estSeqRef.current;
+    setBpmEst("working");
+    setAudioGuess(null);
+    const bpm = await estimateBpmFromFile(f).catch(() => null);
+    if (seq !== estSeqRef.current) return;
+    if (bpm === null) {
+      setBpmEst("none");
+      return;
+    }
+    setAudioGuess(bpm);
+    setBpmEst("done");
+    bpmAuto.applyAudioEstimate(bpm);
+  }
+
   function pickFile(f: File | null) {
     setFileErr("");
     setErr("");
     setErrCode("");
     setFile(f);
     if (f) {
+      void runBpmEstimate(f);
       setSongId("");
       setActiveTrack(null);
       setJobs([]);
@@ -286,6 +319,10 @@ export function ScoreStudioView() {
         setLyricsFileErr("");
       }
       if (!titleTouched || !title.trim()) setTitle(f.name.replace(/\.[^.]+$/, ""));
+    } else {
+      estSeqRef.current++;
+      setBpmEst("");
+      setAudioGuess(null);
     }
   }
 
@@ -388,6 +425,18 @@ export function ScoreStudioView() {
       setErr("③ 가사를 먼저 넣어 주세요 — 2줄·20자 이상이면 확인됩니다. (연주곡은 '연주곡 / 가사 없음' 선택)");
       return;
     }
+    if (bpmAuto.bpmStr && bpmAuto.bpm === null) {
+      setErr("빠르기(BPM)는 40~240 사이 숫자로 넣어 주시거나 비워 주세요(비우면 자동).");
+      return;
+    }
+    if (stem?.status === "uploading") {
+      setErr("보컬 스템을 올리는 중입니다. 끝난 뒤 다시 눌러 주세요.");
+      return;
+    }
+    if (stem?.status !== "done" && !stemSkip) {
+      setErr(VOCAL_STEM_GATE_NOTICE);
+      return;
+    }
     if (!consent) {
       setErr("아래 권리 확인 한 줄에 체크해 주세요.");
       return;
@@ -487,6 +536,8 @@ export function ScoreStudioView() {
             duet: part === "duet",
             consent: true,
             ...(timedLines.length ? { lyricsTimed: timedLines } : {}),
+            ...(bpmAuto.bpm !== null ? { bpm: bpmAuto.bpm } : {}),
+            ...(stem?.status === "done" ? { vocalStemKey: stem.key } : {}),
           }),
         },
       );
@@ -653,13 +704,20 @@ export function ScoreStudioView() {
         <p className="mt-1.5 text-[0.66rem] text-muted">2부·4부 악보에는 1부 멜로디도 함께 들어 있어요.</p>
       </section>
 
-      {/* ───────── ③ 가사 + 악보 만들기 ───────── */}
+      {/* ───────── ③ 가사 · 보컬 스템 · BPM + 악보 만들기 ───────── */}
       <section className="card p-3 sm:p-4" data-score-step="3">
         <div className="flex items-center gap-2">
           <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-primary text-[0.72rem] font-black text-white">3</span>
-          <h2 className="text-[0.95rem] font-black">가사 넣기</h2>
-          <span className="ml-auto text-[0.66rem] font-semibold text-muted">2줄 · 20자 이상</span>
+          <h2 className="text-[0.95rem] font-black">가사 · 보컬 스템 · BPM</h2>
+          <span className="ml-auto text-[0.66rem] font-semibold text-muted">가사 2줄 · 20자 이상</span>
         </div>
+
+        {/* 🎤 수노 보컬 스템 — 맨 앞 · 필수 (접힘 안에 숨기지 않는다) */}
+        <VocalStemBox value={stem} onChange={setStem} skip={stemSkip} onSkipChange={setStemSkip} idPrefix="score-studio" />
+
+        {/* 🎵 BPM 자동 채우기 — 프롬프트 붙여넣기 추출 · 음원 예상 BPM · 도우미 초안 */}
+        <BpmAutoFields auto={bpmAuto} estimate={bpmEst} audioGuess={audioGuess} idPrefix="score-studio" />
+
         <div className="mt-2">
           <FullLyricsImportBox
             trackId={currentTrackId || "new"}
@@ -724,15 +782,21 @@ export function ScoreStudioView() {
               type="button"
               className="btn btn-lg btn-block mt-2"
               onClick={onMakeClick}
-              disabled={busy || running || !lyricsGateDone}
+              disabled={busy || running || !lyricsGateDone || stem?.status === "uploading" || !stemGateOpen}
               data-score-make
               data-lyrics-gate={lyricsGateDone ? "open" : "locked"}
+              data-stem-gate={stemGateOpen ? "open" : "locked"}
             >
               {running ? "악보 만드는 중… (2~6분)" : busy ? busyMsg || "처리 중…" : `🎼 ${PARTS.find((p) => p.id === part)?.big} 악보 만들기`}
             </button>
             {!lyricsGateDone ? (
               <p className="mt-1.5 text-center text-[0.7rem] text-muted" data-score-lyrics-gate-reason>
                 ③ 가사를 넣으면 [악보 만들기] 버튼이 열려요.
+              </p>
+            ) : null}
+            {lyricsGateDone && !stemGateOpen ? (
+              <p role="note" className="mt-1.5 rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] font-semibold leading-relaxed text-gold" data-score-stem-gate-reason>
+                🔒 {vocalStemGateNotice(stem?.status)} {VOCAL_STEM_GATE_DONE_HINT}
               </p>
             ) : null}
           </>

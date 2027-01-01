@@ -198,7 +198,7 @@ test("순서 게이트 — 가사가 채워지기 전에는 악보 만들기·�
   assert.match(scorePanel, /const \[lyricsImportState, setLyricsImportState\] = useState<LyricsImportState>\("idle"\);/);
   assert.match(scorePanel, /const lyricsGate = lyricsGateStatus\(lyrics, lyricsImportState\);/);
   assert.match(scorePanel, /const lyricsGateDone = lyricsGate\.done;/);
-  assert.match(scorePanel, /disabled=\{busy \|\| running \|\| !ok1 \|\| !ok2 \|\| stem\?\.status === "uploading" \|\| !lyricsGateDone\}/);
+  assert.match(scorePanel, /disabled=\{busy \|\| running \|\| !ok1 \|\| !ok2 \|\| stem\?\.status === "uploading" \|\| !lyricsGateDone \|\| !stemGateOpen\}/);
   assert.match(scorePanel, /data-lyrics-gate=\{lyricsGateDone \? "open" : "locked"\}/);
   assert.match(scorePanel, /data-score-lyrics-gate-reason/);
   assert.match(scorePanel, /if \(!lyricsGateDone\) \{/);

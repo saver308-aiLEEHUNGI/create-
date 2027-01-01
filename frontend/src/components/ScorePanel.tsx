@@ -3,7 +3,10 @@
  * 내 방의 곡 카드 안에 붙는 "악보 만들기" 칸.
  * 전 회원 무료, 한 달에 5곡(score_plans.free.monthly_limit 을 서버가 알려준다).
  * 기본 입력: 가사(텍스트 붙여 넣기 또는 .txt/.lrc/.srt 파일 업로드 — 가사는 기본으로 넣어 주세요).
- * 선택 입력(더 정확하게 만들기): 보컬 스템 직접 업로드(WAV/MP3) · BPM · 박자표 · 조성 · 수노 창법 정리 3모드.
+ * 기본 입력: 가사(텍스트 붙여 넣기 또는 .txt/.lrc/.srt 파일 업로드 — 가사는 기본으로 넣어 주세요).
+ * 필수 입력(맨 앞): 수노 보컬 스템(WAV/MP3 · 80MB 이하) + [📖 받는 법 (모바일 · PC)] 가이드 — 없으면 「보컬 스템 없이 진행」 체크.
+ * 자동 채우기: 빠르기(BPM) — 도우미 최근 초안 · 수노 프롬프트 붙여넣기 · (예상 BPM은 /score 음원 업로드 때).
+ * 선택 입력(더 정확하게 만들기): 박자표 · 조성 · 수노 창법 정리 3모드.
  * 완성되면 사이트 안에서 직접 고치고 저장(ScoreEditor)하거나 PDF·MusicXML·MIDI·검산 음원을 내려받는다.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -12,7 +15,12 @@ import ScoreResultView, { ScoreFileButton } from "./ScoreResultView";
 import { TimedSyncBadge } from "./TimedSyncBadge";
 import { QuotaBar } from "./QuotaBar";
 import { FULL_LYRICS_GATE_REASON, FullLyricsImportBox } from "./FullLyricsImport";
+import { useSession } from "./SessionProvider";
+import VocalStemBox, { vocalStemGateNotice, type VocalStemState } from "./VocalStemBox";
+import BpmAutoFields from "./BpmAutoFields";
+import { useBpmAutoFill } from "./useBpmAutoFill";
 import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gate";
+import { VOCAL_STEM_GATE_DONE_HINT, VOCAL_STEM_GATE_NOTICE } from "@/lib/score/vocal-stem-guide";
 import {
   clearSongTimedLyrics,
   loadSongLyrics,
@@ -36,31 +44,12 @@ import {
 } from "@/lib/score/lyrics-file";
 
 type Job = ScoreListResponse["jobs"][number];
-type StemState =
-  | { status: "uploading"; name: string; progress: number }
-  | { status: "done"; name: string; key: string }
-  | { status: "error"; name: string; msg: string };
-
-const STEM_MAX_BYTES = 80 * 1024 * 1024;
-
-/** R2 presigned PUT — 지정한 content-type 으로 파일을 직접 올린다 */
-function uploadToPutUrl(url: string, file: File, contentType: string, onProgress: (pct: number) => void): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("PUT", url, true);
-    xhr.setRequestHeader("content-type", contentType);
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
-    };
-    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`업로드 실패 (${xhr.status})`)));
-    xhr.onerror = () => reject(new Error("업로드 중 네트워크 오류가 났습니다."));
-    xhr.send(file);
-  });
-}
 
 export const SCORE_NOTICE = {
   title: "AI가 만드는 악보 초안입니다 · 전 회원 무료 (한 달에 5곡)",
   lines: [
+    "🎤 수노 보컬 스템은 필수입니다(맨 앞 · WAV/MP3 · 80MB 이하 · 받는 법은 바로 옆 [📖 받는 법 (모바일 · PC)]) — 올리면 목소리 재분리를 건너뛰고 그 스템으로 음정과 가사 위치를 잡아 더 정확합니다. 수노 Pro가 아니거나 본인 녹음곡이면 작은 「보컬 스템 없이 진행」을 체크하세요(음정 정확도는 낮아질 수 있음).",
+    "🎵 빠르기(BPM)는 저절로 채워집니다 — ✍️ 가사·프롬프트 도우미 최근 초안 · 📋 수노 프롬프트 붙여넣기에서 숫자 추출 · 🎧 음원 예상 BPM(악보 화면 /score). 직접 고쳐도 됩니다.",
     "🎤 ① 전체 가사 가져오기는 필수입니다 — 가사를 붙여넣거나 파일(.txt/.lrc/.srt)로 올리세요(수노 앱·메모장 등 어디서 복사한 가사든 OK). 2줄·20자 이상부터 AI 받아쓰기 없이 바로 확인되고 악보 만들기 버튼이 열립니다. 수노 웹 열기(선택)는 웹 로그인 사용자용이며, 전화번호 로그인 등 다른 방법으로 가입한 분은 수노 앱(보관함)에서 복사해 붙여넣으세요. 원본 가사가 없을 때만 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요(오타 주의 · 1~3분).",
     "음 높이, 박자, 가사 위치, 코드가 조금 틀릴 수 있습니다. 결과 파일: 멜로디·2부(S+A)·혼성 4부 PDF/MusicXML · 가사+코드 요약 PDF · MIDI(.mid) · 🎧 L/R 검산 음원 · 보컬/반주 스템 MP3(2부·4부는 파트별 연습 MP3 포함).",
     "🎧 L/R 검산 음원은 왼쪽 귀(L)=악보 피아노, 오른쪽 귀(R)=원곡 보컬입니다. 이어폰으로 들으면 틀린 마디를 귀로 바로 잡을 수 있습니다.",
@@ -148,12 +137,17 @@ export default function ScorePanel({
   const [feel, setFeel] = useState("");
   const [satb, setSatb] = useState(false);
   const [duet, setDuet] = useState(false);
+  const { user } = useSession();
+  /* 🎵 빠르기(BPM) 자동 채우기 — 도우미 최근 초안 · 수노 프롬프트 붙여넣기 추출 */
+  const bpmAuto = useBpmAutoFill(user?.id ?? null);
+  /* 🎤 수노 보컬 스템(필수 · 맨 앞) — 없으면 「보컬 스템 없이 진행」 체크로 통과 */
+  const [stem, setStem] = useState<VocalStemState | null>(null);
+  const [stemSkip, setStemSkip] = useState(false);
+  const stemGateOpen = stem?.status === "done" || stemSkip;
   // 선택 입력(더 정확하게 만들기)
-  const [bpmStr, setBpmStr] = useState("");
   const [meter, setMeter] = useState("");
   const [keyHint, setKeyHint] = useState("");
   const [styleMode, setStyleMode] = useState<StyleMode>("standard");
-  const [stem, setStem] = useState<StemState | null>(null);
   const [ok1, setOk1] = useState(false);
   const [ok2, setOk2] = useState(false);
   const [running, setRunning] = useState(false);
@@ -306,36 +300,7 @@ export default function ScorePanel({
     }
   }
 
-  /* ---------------------------------------------- 보컬 스템(WAV/MP3) 직접 업로드 */
-  async function onStemFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0];
-    e.target.value = "";
-    if (!f) return;
-    const ext = /\.([A-Za-z0-9]+)\s*$/.exec(f.name)?.[1]?.toLowerCase();
-    if (ext !== "wav" && ext !== "mp3") {
-      setStem({ status: "error", name: f.name, msg: "보컬 스템은 WAV 또는 MP3 파일만 올릴 수 있습니다." });
-      return;
-    }
-    if (f.size > STEM_MAX_BYTES) {
-      setStem({ status: "error", name: f.name, msg: "보컬 스템 파일이 너무 큽니다(80MB 이하)." });
-      return;
-    }
-    setStem({ status: "uploading", name: f.name, progress: 0 });
-    const r = await scoreFetch<{ ok?: boolean; code?: string; key?: string; putUrl?: string; contentType?: string }>("/api/score/stem", {
-      method: "POST",
-      body: JSON.stringify({ name: f.name, size: f.size }),
-    });
-    if (!r.ok || !r.data?.ok || !r.data.putUrl || !r.data.key) {
-      setStem({ status: "error", name: f.name, msg: ERR[r.data?.code ?? ""] ?? "보컬 스템 업로드 준비에 실패했습니다." });
-      return;
-    }
-    try {
-      await uploadToPutUrl(r.data.putUrl, f, r.data.contentType ?? "audio/mpeg", (pct) => setStem({ status: "uploading", name: f.name, progress: pct }));
-      setStem({ status: "done", name: f.name, key: r.data.key });
-    } catch (er) {
-      setStem({ status: "error", name: f.name, msg: (er as Error).message || "업로드에 실패했습니다." });
-    }
-  }
+  /* ---------------------------------------------- 보컬 스템(WAV/MP3)은 VocalStemBox 가 올린다 */
 
   async function submit() {
     setErr("");
@@ -343,9 +308,8 @@ export default function ScorePanel({
       setErr("전체 가사를 먼저 넣어 주세요 — 위 가사 칸에 붙여넣거나(2줄·20자 이상) 가사 파일을 불러오면 악보 만들기가 열립니다.");
       return;
     }
-    if (bpmStr) {
-      const n = Number(bpmStr);
-      if (!(n >= 40 && n <= 240)) {
+    if (bpmAuto.bpmStr) {
+      if (bpmAuto.bpm === null) {
         setErr("빠르기(BPM)는 40~240 사이 숫자로 넣어 주시거나 비워 주세요(비우면 자동).");
         return;
       }
@@ -354,8 +318,12 @@ export default function ScorePanel({
       setErr("보컬 스템을 올리는 중입니다. 끝난 뒤 다시 눌러 주세요.");
       return;
     }
+    if (stem?.status !== "done" && !stemSkip) {
+      setErr(VOCAL_STEM_GATE_NOTICE);
+      return;
+    }
     setBusy(true);
-    const bpmNum = Number(bpmStr);
+    const bpmNum = bpmAuto.bpm ?? NaN;
     const r = await scoreFetch<{ ok?: boolean; code?: string }>("/api/score", {
       method: "POST",
       body: JSON.stringify({
@@ -367,7 +335,7 @@ export default function ScorePanel({
         duet,
         consent: ok1 && ok2,
         styleMode,
-        ...(bpmStr && bpmNum >= 40 && bpmNum <= 240 ? { bpm: bpmNum } : {}),
+        ...(bpmAuto.bpmStr && bpmNum >= 40 && bpmNum <= 240 ? { bpm: bpmNum } : {}),
         ...(meter ? { meter } : {}),
         ...(keyHint ? { key: keyHint } : {}),
         ...(timedLines.length ? { lyricsTimed: timedLines } : {}),
@@ -418,6 +386,12 @@ export default function ScorePanel({
         </button>
       </div>
       <ScoreNotice />
+
+      {/* 🎤 수노 보컬 스템 — 맨 앞 · 필수 (접힘 안에 숨기지 않는다) */}
+      <VocalStemBox value={stem} onChange={setStem} skip={stemSkip} onSkipChange={setStemSkip} idPrefix="score-panel" />
+
+      {/* 🎵 빠르기(BPM) 자동 채우기 — 도우미 최근 초안 · 수노 프롬프트 붙여넣기 추출 */}
+      <BpmAutoFields auto={bpmAuto} idPrefix="score-panel" compact />
 
       {/* 편성 선택 — 1부(멜로디)는 항상 기본 포함, 2부(S+A)·4부(SATB)는 토글 */}
       <div className="grid gap-1" role="group" aria-label="악보 편성 선택" data-score-arrangement>
@@ -535,54 +509,9 @@ export default function ScorePanel({
 
       {/* 선택 입력 — 더 정확하게 만들기 */}
       <details className="rounded-[10px] border border-line bg-surface px-2.5 py-2" data-score-more>
-        <summary className="cursor-pointer text-[0.78rem] font-extrabold">➕ 더 정확하게 만들기 (선택) — 보컬 스템 · 빠르기(BPM) · 박자표 · 조성 · 수노 창법 정리</summary>
+        <summary className="cursor-pointer text-[0.78rem] font-extrabold">➕ 더 정확하게 만들기 (선택) — 박자표 · 조성 · 수노 창법 정리</summary>
         <div className="mt-2 grid gap-2">
-          <div className="grid gap-1 text-[0.76rem]">
-            <span className="font-semibold">
-              보컬 스템 직접 올리기 <span className="font-normal text-muted">(이미 목소리를 분리해 두셨다면 올려 주세요 · WAV/MP3 · 80MB 이하 · 올리면 목소리 재분리를 건너뜁니다)</span>
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <label className="btn-sub cursor-pointer px-2.5 py-1 text-[0.72rem]">
-                🎤 보컬 스템 파일 고르기
-                <input type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" className="hidden" onChange={(e) => void onStemFileChange(e)} data-score-stem-file />
-              </label>
-              {stem?.status === "uploading" ? (
-                <span className="text-[0.7rem] text-primary">
-                  업로드 중… {stem.progress}% ({stem.name})
-                </span>
-              ) : null}
-              {stem?.status === "done" ? (
-                <>
-                  <span className="text-[0.7rem] font-semibold text-good" data-score-stem-done>
-                    ✅ {stem.name} 올림 — 악보 만들기 때 함께 씁니다
-                  </span>
-                  <button type="button" className="btn-sub px-2 py-0.5 text-[0.66rem]" onClick={() => setStem(null)}>
-                    빼기
-                  </button>
-                </>
-              ) : null}
-              {stem?.status === "error" ? (
-                <span className="text-[0.7rem] text-danger" role="alert">
-                  {stem.msg}
-                </span>
-              ) : null}
-            </div>
-          </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <label className="flex items-center gap-1 text-[0.76rem] font-semibold">
-              빠르기(BPM)
-              <input
-                className="score-ctl text-[0.76rem]"
-                style={{ width: 64 }}
-                inputMode="numeric"
-                placeholder="자동"
-                value={bpmStr}
-                onChange={(e) => setBpmStr(e.target.value.replace(/[^0-9]/g, "").slice(0, 3))}
-                aria-label="빠르기 BPM"
-                data-score-bpm
-              />
-              <span className="text-[0.64rem] font-normal text-muted">40~240 · 비우면 자동</span>
-            </label>
             <label className="flex items-center gap-1 text-[0.76rem] font-semibold">
               박자표
               <select className="score-ctl text-[0.76rem]" value={meter} onChange={(e) => setMeter(e.target.value)} aria-label="박자표" data-score-meter>
@@ -640,16 +569,22 @@ export default function ScorePanel({
         type="button"
         className="btn w-full sm:w-auto"
         onClick={() => void submit()}
-        disabled={busy || running || !ok1 || !ok2 || stem?.status === "uploading" || !lyricsGateDone}
-        aria-disabled={!lyricsGateDone}
+        disabled={busy || running || !ok1 || !ok2 || stem?.status === "uploading" || !lyricsGateDone || !stemGateOpen}
+        aria-disabled={!lyricsGateDone || !stemGateOpen}
         data-score-submit
         data-lyrics-gate={lyricsGateDone ? "open" : "locked"}
+        data-stem-gate={stemGateOpen ? "open" : "locked"}
       >
         {running ? "악보 만드는 중… (보통 2~6분 걸립니다)" : busy ? "접수 중…" : "악보 만들기"}
       </button>
       {!lyricsGateDone ? (
         <p role="note" className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] font-semibold text-gold" data-score-lyrics-gate-reason>
           🔒 {FULL_LYRICS_GATE_REASON} 위 ① 가사 칸에 붙여넣거나 가사 파일로 올리면 이 버튼이 열립니다. (2줄 이상 · 공백 제외 20자 이상이면 확인됨)
+        </p>
+      ) : null}
+      {lyricsGateDone && !stemGateOpen ? (
+        <p role="note" className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] font-semibold leading-relaxed text-gold" data-score-stem-gate-reason>
+          🔒 {vocalStemGateNotice(stem?.status)} {VOCAL_STEM_GATE_DONE_HINT}
         </p>
       ) : null}
       {err ? (
