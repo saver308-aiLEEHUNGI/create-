@@ -140,6 +140,23 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [router]);
   // 관리자 전용 메뉴는 관리자에게만 노출 (role='admin' 또는 ADMIN_EMAILS)
   const isAdminUser = Boolean(user?.admin || user?.role === "admin");
+
+  /* /studio?sph=1 (홈의 ✍️ 가사·프롬프트 카드) 은 믹싱 스튜디오가 아니라 도우미만 보여 주는 화면 —
+     데스크톱 오른쪽 화면 이름도 ‘가사·프롬프트 도우미’로 바꾼다. StudioView 가 화면을 바꿀 때 kaim:location-label 로 알려 준다. */
+  const [helperOnlyView, setHelperOnlyView] = useState(false);
+  useEffect(() => {
+    const read = () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        setHelperOnlyView((pathname || "").startsWith("/studio") && params.get("sph") === "1");
+      } catch {
+        setHelperOnlyView(false);
+      }
+    };
+    read();
+    window.addEventListener("kaim:location-label", read);
+    return () => window.removeEventListener("kaim:location-label", read);
+  }, [pathname]);
   const visibleMoreNav = () => MORE_NAV.filter((n) => !n.adminOnly || isAdminUser);
 
   return (
@@ -258,7 +275,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
             {!isHome ? (
               <span className="nav-here hidden lg:block" data-nav-here>
-                {pageLabelOf(pathname || "/")}
+                {helperOnlyView ? "✍️ 가사·프롬프트 도우미" : pageLabelOf(pathname || "/")}
               </span>
             ) : null}
           </div>

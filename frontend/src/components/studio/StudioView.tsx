@@ -270,6 +270,7 @@ export function StudioView() {
     setSphOnly(false);
     try {
       window.history.replaceState({}, "", "/studio");
+      window.dispatchEvent(new Event("kaim:location-label"));
     } catch {
       /* 주소를 바꿀 수 없는 환경에서도 화면 전환은 계속된다 */
     }

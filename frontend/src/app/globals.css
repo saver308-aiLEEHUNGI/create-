@@ -2991,26 +2991,26 @@ a.sph-copy {
   flex-direction: column;
   gap: 6px;
 }
+/* li 를 flex 로 두면 안쪽 <b> 마다 낱개 flex 항목이 되어 글자가 세로로 찢어진다 — 글 흐름은 그대로 두고 번호만 동그라미 */
 .sph-suno-guide li {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
   font-size: 0.78rem;
-  line-height: 1.55;
+  line-height: 1.6;
   color: var(--text);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 .sph-suno-guide li > b:first-child {
-  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 20px;
   height: 20px;
-  margin-top: 1px;
+  margin-right: 5px;
   border-radius: 999px;
   background: var(--primary-soft);
   color: var(--primary);
   font-size: 0.72rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  vertical-align: -4px;
 }
 .sph-suno-safe {
   margin: 8px 0 0;
