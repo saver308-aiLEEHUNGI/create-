@@ -78,7 +78,7 @@ const PANEL_FLOW: { n: number; title: string; desc: string }[] = [
   { n: 2, title: "가사·싱크", desc: "전체 가사 붙여넣기(필수) → 🎯 이 가사로 싱크 맞추기" },
   { n: 3, title: "배경·자막", desc: "배경 80종·커버·글꼴 · 선행 표시·다음 줄 미리보기" },
   { n: 4, title: "만들기", desc: "권리 확인 체크 → 완곡 영상 만들기" },
-  { n: 5, title: "저장·유튜브", desc: "MP4 내 파일로 저장 · 본인 유튜브 비공개 업로드" },
+  { n: 5, title: "저장·유튜브", desc: "MP4 내 파일로 저장 · 유튜브 업로드는 준비 중" },
 ];
 
 /** 번호순 섹션 머리글 — SunoPromptHelper 의 ①·②·③·④ 머리글과 같은 모양 */
@@ -89,7 +89,7 @@ function PanelStepHead({ n, title, sub }: { n: number; title: string; sub: strin
         {n}
       </span>
       <div className="min-w-0">
-        <h4 className="vf-step-title">
+        <h4 className="vf-step-title" tabIndex={-1}>
           {title}
         </h4>
         <p className="vf-step-sub">{sub}</p>
@@ -267,10 +267,13 @@ export default function VideoPanel({
   const initedRef = useRef(false);
   const panelRef = useRef<HTMLElement | null>(null);
   const scrollToPanelStep = (n: number) => {
-    const el = panelRef.current?.querySelector(`[data-vp-step="${n}"]`);
-    if (el && typeof (el as HTMLElement).scrollIntoView === "function") {
-      (el as HTMLElement).scrollIntoView({ behavior: "smooth", block: "start" });
-    }
+    const el = panelRef.current?.querySelector(`[data-vp-step="${n}"]`) as HTMLElement | null;
+    if (!el) return;
+    const reduce = typeof window !== "undefined" && !!window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (typeof el.scrollIntoView === "function") el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+    // 키보드 초점도 그 단계 머리글로 옮긴다
+    const focusEl = el.querySelector(".vf-step-title") as HTMLElement | null;
+    if (focusEl && typeof focusEl.focus === "function") focusEl.focus({ preventScroll: true });
   };
 
   const load = useCallback(async () => {
@@ -726,9 +729,9 @@ export default function VideoPanel({
       {loadErr ? <p role="alert" className="text-[0.74rem] font-semibold text-danger">{loadErr}</p> : null}
 
 
-      {/* ================= ① 음원·방식 — 음원 고르기 · 만드는 방법 3가지 경로 ================= */}
+      {/* ================= 1 음원·방식 — 음원 고르기 · 만드는 방법 3가지 경로 ================= */}
       <div className="grid gap-1.5 vf-step" data-vp-step="1">
-        <PanelStepHead n={1} title="① 음원·방식" sub="영상에 넣을 음원(믹싱본/원본)을 고르고, 만드는 방법 3가지 경로 중 하나를 고르세요." />
+        <PanelStepHead n={1} title="음원·방식" sub="영상에 넣을 음원(믹싱본/원본)을 고르고, 만드는 방법 3가지 경로 중 하나를 고르세요." />
       {master && path !== "complete" ? (
         <fieldset className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[10px] border border-line bg-surface px-2.5 py-2 text-[0.74rem] font-semibold" data-video-audio-source>
           <legend className="sr-only">영상에 넣을 음원</legend>
@@ -780,9 +783,9 @@ export default function VideoPanel({
 
       </div>
 
-      {/* ================= ② 가사·싱크 — 전체 가사 가져오기(필수) → 이 가사로 싱크 맞추기 ================= */}
+      {/* ================= 2 가사·싱크 — 전체 가사 가져오기(필수) → 이 가사로 싱크 맞추기 ================= */}
       <div className="grid gap-1.5 vf-step" data-vp-step="2">
-        <PanelStepHead n={2} title="② 가사·싱크" sub="전체 가사를 붙여넣기(필수) → 「🎯 이 가사로 싱크 맞추기」. 한·영 2줄 자막을 쓸 수 있어요." />
+        <PanelStepHead n={2} title="가사·싱크" sub="전체 가사를 붙여넣기(필수) → 「🎯 이 가사로 싱크 맞추기」. 한·영 2줄 자막을 쓸 수 있어요." />
       <div className="grid gap-1.5" data-video-lyrics-section>
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <span className="text-[0.68rem] text-muted" data-video-lyric-meta>
@@ -930,9 +933,9 @@ export default function VideoPanel({
 
       </div>
 
-      {/* ================= ③ 배경·자막 — 배경 80종·커버·글꼴 · 자막 표시 ================= */}
+      {/* ================= 3 배경·자막 — 배경 80종·커버·글꼴 · 자막 표시 ================= */}
       <div className="grid gap-1.5 vf-step" data-vp-step="3">
-        <PanelStepHead n={3} title="③ 배경·자막" sub="배경 80종·커버 이미지·내 영상을 고르고, 글꼴과 자막 표시(선행 표시·다음 줄 미리보기)를 정하세요." />
+        <PanelStepHead n={3} title="배경·자막" sub="배경 80종·커버 이미지·내 영상을 고르고, 글꼴과 자막 표시(선행 표시·다음 줄 미리보기)를 정하세요." />
       {path === "auto" ? (
         <div className="grid min-w-0 gap-1.5" data-video-bg-picker>
           <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -1110,9 +1113,9 @@ export default function VideoPanel({
           </div>
       </div>
 
-      {/* ================= ④ 만들기 ================= */}
+      {/* ================= 4 만들기 ================= */}
       <div className="grid gap-1.5 vf-step" data-vp-step="4">
-        <PanelStepHead n={4} title="④ 만들기" sub="권리 확인에 체크하고 「영상 만들기」를 누르면 서버가 만들어요 (보통 1~3분 · 창을 닫아도 계속)." />
+        <PanelStepHead n={4} title="만들기" sub="권리 확인에 체크하고 「영상 만들기」를 누르면 서버가 만들어요 (보통 1~3분 · 창을 닫아도 계속)." />
       <div className="grid gap-1.5">
         <label className="flex items-start gap-1.5 text-[0.74rem]">
           <input type="checkbox" className="mt-0.5" checked={consent} onChange={(e) => setConsent(e.target.checked)} data-video-consent />
@@ -1159,9 +1162,9 @@ export default function VideoPanel({
 
       </div>
 
-      {/* ================= ⑤ 저장·유튜브 ================= */}
+      {/* ================= 5 저장·유튜브 ================= */}
       <div className="grid gap-1.5 vf-step" data-vp-step="5">
-        <PanelStepHead n={5} title="⑤ 저장·유튜브" sub="완성된 영상을 MP4 파일로 내려받고, 원하면 본인 유튜브 채널에 비공개로 올리세요." />
+        <PanelStepHead n={5} title="저장·유튜브" sub="완성된 영상을 MP4 파일로 내려받아요. 본인 유튜브 업로드는 준비 중이에요." />
       {jobs.length > 0 ? (
         <div className="grid gap-1.5" data-video-jobs>
           <div className="text-[0.76rem] font-extrabold">💾 이 곡의 완곡 영상 ({jobs.length}) — MP4 저장·썸네일·유튜브 올리기</div>

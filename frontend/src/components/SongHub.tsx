@@ -24,7 +24,7 @@ export function hubHref(key: HubKey, songId: string): string {
 }
 
 /** 곡 1회 업로드 → ① 믹싱(듣기·저장) → ② 영상(보고·저장) → ③ 악보(수정·저장) 한 줄 흐름 */
-export function WorkflowSteps({ className = "" }: { className?: string }) {
+export function WorkflowSteps({ className = "", plain = false }: { className?: string; plain?: boolean }) {
   const steps: { n: string; main: string; sub: string }[] = [
     { n: "1", main: "곡 올리기", sub: "딱 한 번" },
     { n: "①", main: "믹싱", sub: "듣고 💾 저장" },
@@ -49,9 +49,11 @@ export function WorkflowSteps({ className = "" }: { className?: string }) {
                 ›
               </span>
             ) : null}
-            <span className="text-[0.56rem] font-black text-primary">
-              {s.n === "1" ? "1" : s.n}
-            </span>
+            {plain ? null : (
+              <span className="text-[0.56rem] font-black text-primary">
+                {s.n === "1" ? "1" : s.n}
+              </span>
+            )}
             <b className="text-[0.64rem] font-extrabold text-ink">{s.main}</b>
             <span className="text-[0.52rem] font-semibold text-muted">{s.sub}</span>
           </li>

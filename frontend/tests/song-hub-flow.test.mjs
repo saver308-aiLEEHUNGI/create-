@@ -54,10 +54,11 @@ test("곡 카드·/score·/studio·/video 모두 같은 SongHub 와 흐름을 �
   assert.match(studio, /<SongHub songId=\{hubSong\?\.id\} title=\{hubSong\?\.title\} active="studio"/);
   assert.match(studio, /<WorkflowSteps \/>/);
   assert.match(videoHub, /<SongHub songId=\{selectedSongId \|\| undefined\}/);
-  assert.match(videoHub, /<WorkflowSteps \/>/);
+  assert.match(videoHub, /<WorkflowSteps plain \/>/); // v5.9 번호순 개편: 허브에서는 번호를 빼고 흐름만
   assert.match(videoHub, /data-video-song-select/);
-  // 영상 카드 CTA 도 고른 곡이 있으면 그 곡으로
-  assert.match(videoHub, /selectedSongId \? `\/room\?video=1&songId=\$\{encodeURIComponent\(selectedSongId\)\}#video-deeplink`/);
+  // 영상 카드·③·④ CTA 도 고른 곡이 있으면 그 곡으로 (v5.9 longformHref 하나로 모음)
+  assert.match(videoHub, /const longformHref = selectedSongId\s*\n?\s*\? `\/room\?video=1&songId=\$\{encodeURIComponent\(selectedSongId\)\}#video-deeplink`/);
+  assert.ok(videoHub.includes("href={longformHref}"), "① 카드·③·④ 가 같은 longformHref 를 쓴다");
 });
 
 test("재업로드 0회 — /score 새 음원은 한 번만 올리고, /score?songId·/studio?songId·영상은 기존 곡을 재사용", () => {

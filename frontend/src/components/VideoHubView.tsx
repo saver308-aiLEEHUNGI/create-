@@ -47,8 +47,11 @@ const HUB_FLOW: { n: number; title: string; desc: string }[] = [
   { n: 2, title: "음원·곡 준비", desc: "내 방 곡 고르기 또는 스튜디오에서 올리기" },
   { n: 3, title: "전체 가사·싱크", desc: "수노 가사 복사·붙여넣기 → 싱크 맞추기 · 필수" },
   { n: 4, title: "배경·만들기", desc: "배경 80종/커버/내 영상 고르고 만들기" },
-  { n: 5, title: "저장·유튜브", desc: "MP4 내 파일로 저장 · 본인 유튜브 비공개 업로드" },
+  { n: 5, title: "저장·유튜브", desc: "MP4 내 파일로 저장 · 유튜브 업로드는 준비 중" },
 ];
+
+/** 한도표에 쓰는 「완성본은 월 횟수 제외」 문구 — 공용 상수의 ③(경로 번호)을 떼어 단계 번호와 섞이지 않게 한다 */
+const QUOTA_EXEMPT_NOTE = VIDEO_COMPLETE_QUOTA_NOTE.replace(/③\s*/g, "");
 
 const LIMIT_ROWS: { key: string; label: string; value: string; note: string }[] = [
   {
@@ -74,14 +77,14 @@ const LIMIT_ROWS: { key: string; label: string; value: string; note: string }[] 
     label: "가로 완성본 (그대로 올리기)",
     value: "500MB 이하 (길이 제한 없음)",
     note: `MP4·MOV · ${VIDEO_COMPLETE_MIN_SEC}초 이상 · 15분 넘는 영상은 유튜브 채널 인증 필요${
-      VIDEO_COMPLETE_MONTHLY_EXEMPT ? ` · ${VIDEO_COMPLETE_QUOTA_NOTE}` : " · 월 횟수 1회 사용"
+      VIDEO_COMPLETE_MONTHLY_EXEMPT ? ` · ${QUOTA_EXEMPT_NOTE}` : " · 월 횟수 1회 사용"
     }`,
   },
   {
     key: "monthly",
     label: VIDEO_COMPLETE_MONTHLY_EXEMPT ? "가로 영상 만들기 횟수 (자동·내 배경영상 합산 · 완성본은 임시 제외)" : "가로 영상 만들기 횟수 (3가지 경로 합산)",
     value: "—",
-    note: `${VIDEO_COMPLETE_MONTHLY_EXEMPT ? `${VIDEO_COMPLETE_QUOTA_NOTE} · ` : ""}무료는 자동·내 배경영상에 워터마크 · 실패하면 횟수를 돌려받습니다`,
+    note: `${VIDEO_COMPLETE_MONTHLY_EXEMPT ? `${QUOTA_EXEMPT_NOTE} · ` : ""}무료는 자동·내 배경영상에 워터마크 · 실패하면 횟수를 돌려받습니다`,
   },
   {
     key: "cover",
@@ -91,7 +94,7 @@ const LIMIT_ROWS: { key: string; label: string; value: string; note: string }[] 
   },
   {
     key: "lyrics",
-    label: "가사 · ① 전체 가사 가져오기 (필수) → ② 싱크 맞추기",
+    label: "가사 · 전체 가사 가져오기 (필수) → 싱크 맞추기",
     value: "최대 120줄 · 한 줄 160자 · 전체 9,000자",
     note: `🎤 ${FULL_LYRICS_REQUIRED_NOTE} → 2줄·20자 이상이면 AI 받아쓰기 없이 바로 확인됨 · 수노 웹 열기(선택 · 웹 로그인 사용자용, 전화번호 로그인 등은 수노 앱에서 복사) · AI 받아쓰기는 원본 가사가 없을 때만 보조 버튼(오타 주의 · 1~3분) · 한국어 + 영어 병행(선택) 2줄 자막 · .txt/.lrc/.srt 업로드(UTF-8/EUC-KR 자동) · 선행 표시(기본 0.5초) · 다음 줄 미리보기`,
   },
@@ -125,7 +128,7 @@ function HubStepHead({ n, title, sub }: { n: number; title: string; sub: ReactNo
         {n}
       </span>
       <div className="min-w-0">
-        <h2 id={`vh-step-${n}-title`} className="vf-step-title">
+        <h2 id={`vh-step-${n}-title`} tabIndex={-1} className="vf-step-title">
           {title}
         </h2>
         <p className="vf-step-sub">{sub}</p>
@@ -135,10 +138,16 @@ function HubStepHead({ n, title, sub }: { n: number; title: string; sub: ReactNo
 }
 
 function scrollToHubStep(n: number) {
-  const el = document.querySelector(`[data-vh-step="${n}"]`);
-  if (el && typeof (el as HTMLElement).scrollIntoView === "function") {
-    (el as HTMLElement).scrollIntoView({ behavior: "smooth", block: "start" });
-  }
+  const el = document.querySelector(`[data-vh-step="${n}"]`) as HTMLElement | null;
+  if (!el) return;
+  // 접이식(③④⑤)은 내용을 펼친 뒤 그 단계로 이동한다
+  const det = el.querySelector("details");
+  if (det && !det.hasAttribute("open")) det.setAttribute("open", "");
+  const reduce = typeof window !== "undefined" && !!window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (typeof el.scrollIntoView === "function") el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  // 키보드 초점도 그 단계 머리글로 옮긴다
+  const focusEl = el.querySelector(".vf-step-title, summary") as HTMLElement | null;
+  if (focusEl && typeof focusEl.focus === "function") focusEl.focus({ preventScroll: true });
 }
 
 interface VideoTierRow {
@@ -194,6 +203,10 @@ export function VideoHubView() {
     ? limits.tiers.map((t) => `${t.plan === "free" ? "무료" : t.label} ${t.monthlyLimit}`).join(" · ")
     : "한도 불러오는 중…";
   const monthlyValue = limits ? `${tierText}곡${limits.dailyLimit ? ` · 하루 ${limits.dailyLimit}곡` : ""}` : tierText;
+  /* ②에서 고른 곡을 ③「내 방에서 가사 넣기」·④「영상 만들기」까지 그대로 들고 간다 */
+  const longformHref = selectedSongId
+    ? `/room?video=1&songId=${encodeURIComponent(selectedSongId)}#video-deeplink`
+    : "/room?video=1";
 
   return (
     <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-3 sm:gap-4" data-video-hub>
@@ -274,7 +287,7 @@ export function VideoHubView() {
             <div className="mt-auto pt-1">
               {user ? (
                 <Link
-                  href={selectedSongId ? `/room?video=1&songId=${encodeURIComponent(selectedSongId)}#video-deeplink` : "/room?video=1"}
+                  href={longformHref}
                   className="btn w-full"
                   data-video-cta="longform"
                 >
@@ -335,8 +348,8 @@ export function VideoHubView() {
           </div>
         )}
         <SongHub songId={selectedSongId || undefined} title={selectedSong?.title} active="video" compact />
-        {/* 한 번 올리면 세 가지 — 곡 1개 → 믹싱 → 영상 → 악보 (같은 곡으로 재업로드 0회) */}
-        <WorkflowSteps />
+        {/* 한 번 올리면 세 가지 — 곡 1개 → 믹싱 → 영상 → 악보 (같은 곡으로 재업로드 0회 · 허브 번호 ①~⑤ 와 섞이지 않게 번호 없이) */}
+        <WorkflowSteps plain />
       </section>
 
       {/* ───────── ③ 전체 가사·싱크 (필수) ───────── */}
@@ -353,7 +366,7 @@ export function VideoHubView() {
             <span className="rounded-full px-2 py-0.5 text-[0.6rem] font-black text-white" style={{ background: "var(--gold)" }} data-full-lyrics-badge>
               필수
             </span>
-            <span id="video-full-lyrics-title">③ 전체 가사·싱크 — 붙여넣기 · 수노 웹 · AI 받아쓰기</span>
+            <span id="video-full-lyrics-title">전체 가사·싱크 — 붙여넣기 · 수노 웹 · AI 받아쓰기</span>
           </summary>
           <div className="mt-1.5 grid gap-1">
             <p className="text-[0.76rem] font-extrabold [word-break:keep-all]" style={{ color: "var(--gold)" }} data-full-lyrics-required-note>
@@ -368,7 +381,7 @@ export function VideoHubView() {
               ))}
             </ol>
             <div className="mt-1 flex flex-wrap items-center gap-1.5" data-full-lyrics-main-actions>
-              <Link href="/room?video=1" className="btn px-2.5 py-1 text-[0.74rem]">
+              <Link href={longformHref} className="btn px-2.5 py-1 text-[0.74rem]" data-video-go-lyrics>
                 내 방에서 가사 넣기 →
               </Link>
               <span className="text-[0.68rem] font-semibold text-muted [word-break:keep-all]">
@@ -382,9 +395,9 @@ export function VideoHubView() {
               <p className="text-[0.66rem] leading-snug text-muted [word-break:keep-all]" data-full-lyrics-suno-note>{SUNO_WEB_NOTE}</p>
             </div>
             <ul className="flex flex-col gap-1 pl-4 text-[0.7rem] leading-relaxed text-muted [word-break:keep-all]" style={{ listStyle: "disc" }}>
-              <li>내 방에서 곡 카드의 「악보 만들기」 또는 「완곡 영상 만들기」를 열면 맨 위 ② 자리에 이 순서가 그대로 있습니다. 가사를 넣지 않으면 악보 만들기·영상 만들기 버튼이 잠깁니다.</li>
+              <li>내 방에서 곡 카드의 「악보 만들기」 또는 「완곡 영상 만들기」를 열면 맨 위 가사 칸에 이 순서가 그대로 있습니다. 가사를 넣지 않으면 악보 만들기·영상 만들기 버튼이 잠깁니다.</li>
               <li>붙여넣거나 파일(.txt · .lrc · .srt)로 올린 가사는 수정 없이 그대로 확인됩니다(수노 앱 · 메모장 · 어디서 복사한 가사든 OK). 가사는 곡마다 기억돼서 같은 곡으로 악보↔영상을 오가면 자동으로 채워지고, 가사가 없는 다른 곡은 다시 넣어야 합니다.</li>
-              <li>② 그 다음 — 붙여넣은 원본 가사는 그대로 두고 · 영상은 「🎯 이 가사로 싱크 맞추기 (노래에 맞춤)」 모드(기본 켜짐)로 「영상 만들기」를 누르면 서버가 타이밍만 노래에 맞춥니다(싱크 분석은 영상 만들기를 누른 뒤 서버에서 합니다) · 악보는 그 가사로 악보를 만듭니다.</li>
+              <li>그 다음 — 붙여넣은 원본 가사는 그대로 두고 · 영상은 「🎯 이 가사로 싱크 맞추기 (노래에 맞춤)」 모드(기본 켜짐)로 「영상 만들기」를 누르면 서버가 타이밍만 노래에 맞춥니다(싱크 분석은 영상 만들기를 누른 뒤 서버에서 합니다) · 악보는 그 가사로 악보를 만듭니다.</li>
               <li>AI 받아쓰기는 원본 가사가 아예 없을 때만 쓰는 작은 보조 버튼입니다: {FULL_LYRICS_AI_BUTTON}. AI가 받아쓴 글자는 틀릴 수 있습니다(교정에 성공하면 교정본, 실패하면 받아쓰기 원본 그대로).</li>
             </ul>
           </div>
@@ -427,6 +440,20 @@ export function VideoHubView() {
             </div>
           </div>
         </details>
+        {user ? (
+          <Link href={longformHref} className="btn mt-2 w-full" data-video-cta="longform-step4">
+            🎬 {selectedSong ? `「${selectedSong.title}」 영상 만들기` : "바로 만들기"}
+          </Link>
+        ) : (
+          <button
+            type="button"
+            className="btn mt-2 w-full"
+            data-video-cta="longform-step4"
+            onClick={() => openLogin("로그인하면 무료로 완곡 가사 영상을 만들어 볼 수 있어요")}
+          >
+            🎬 바로 만들기
+          </button>
+        )}
       </section>
 
       {/* ───────── ⑤ 저장·유튜브 ───────── */}
@@ -436,7 +463,7 @@ export function VideoHubView() {
           title="저장·유튜브"
           sub={
             <>
-              완성된 영상을 <b>MP4 파일</b>로 내려받고, 원하면 <b>본인 유튜브 채널</b>에 비공개로 올려요.
+              완성된 영상을 <b>MP4 파일</b>로 내려받아요. 본인 유튜브 업로드는 <b>준비 중</b>이에요.
             </>
           }
         />
@@ -478,7 +505,7 @@ export function VideoHubView() {
           </ul>
           <p className="mt-2 text-[0.66rem] leading-relaxed text-muted [word-break:keep-all]">
             ※ 가로 완곡 자동 생성·내 배경영상은 곡 길이가 {VIDEO_AUTO_MIN_SEC}초보다 짧거나 {VIDEO_AUTO_MAX_SEC}초보다 길면 만들 수 없습니다. 완성본은 {VIDEO_COMPLETE_MIN_SEC}초 이상이면 길이 제한이 없습니다.
-            {VIDEO_COMPLETE_MONTHLY_EXEMPT ? ` ${VIDEO_COMPLETE_QUOTA_NOTE}(하루 3곡 한도는 그대로).` : ""}
+            {VIDEO_COMPLETE_MONTHLY_EXEMPT ? ` ${QUOTA_EXEMPT_NOTE}(하루 3곡 한도는 그대로).` : ""}
           </p>
         </div>
       </details>

@@ -115,7 +115,7 @@ test("새 흐름 — 기본은 복사한 가사 붙여넣기·가사 파일·가
   const hMain = videoHub.indexOf("data-full-lyrics-main-actions");
   assert.ok(hMain > 0, "허브 주 영역(data-full-lyrics-main-actions)이 있다");
   const hRest = videoHub.slice(hMain);
-  const hLink = hRest.indexOf('<Link href="/room?video=1" className="btn ');
+  const hLink = hRest.indexOf('<Link href={longformHref} className="btn '); // v5.9: ②에서 고른 곡을 그대로 들고 간다
   const hPaste = hRest.indexOf("FULL_LYRICS_PASTE_LABEL");
   const hFile = hRest.indexOf("FULL_LYRICS_FILE_LABEL");
   const hSuno = hRest.indexOf("data-full-lyrics-suno-link");
