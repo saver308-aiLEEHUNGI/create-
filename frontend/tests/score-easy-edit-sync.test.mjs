@@ -220,8 +220,8 @@ test("가사 입력 중 공백이 있어도 소프라노가 멜로디와 함께 
 });
 
 test("되돌리기가 옥타브 버튼 상태(octaveUsed)까지 함께 되돌린다 — 옥타브 +1 → 되돌리기 → 다시 +1 이 정확히 한 번만 올라간다", () => {
-  assert.match(editor, /historyRef = useRef<\{ score: ScoreJson; octaveUsed: -1 \| 0 \| 1 \}\[\]>\(\[\]\)/);
-  assert.match(editor, /historyRef\.current = \[\.\.\.historyRef\.current\.slice\(-24\), \{ score, octaveUsed \}\]/);
+  assert.match(editor, /historyRef = useRef<\{ score: ScoreJson; octaveUsed: -1 \| 0 \| 1; selected: \{ bi: number; ei: number \} \| null \}\[\]>\(\[\]\)/);
+  assert.match(editor, /historyRef\.current = \[\.\.\.historyRef\.current\.slice\(-24\), \{ score, octaveUsed, selected \}\]/);
   assert.match(editor, /setOctaveUsed\(last\.octaveUsed\)/);
   assert.match(editor, /const delta = target - octaveUsed;/);
 });
@@ -233,7 +233,7 @@ test("저장 중에는 편집을 잠근다 — fieldset disabled + 함수 가드
   assert.match(editor, /data-score-locked-note/);
   assert.match(editor, /저장하는 동안에는 잠시 고칠 수 없어요/);
   assert.match(editor, /function undoLast\(\) \{\n    if \(locked\) return;/);
-  assert.match(editor, /const setBar = \(bi: number, bar: ScoreBar, renormalize = true, undoKey = ""\) => \{\n    if \(locked\) return;/);
+  assert.match(editor, /const setBar = \(bi: number, bar: ScoreBar, renormalize = true, undoKey = ""\): boolean => \{\n    if \(locked\) return false;/);
   assert.match(editor, /const editPitch = \(bi: number, ei: number, fn: \(ev: ScoreEvent\) => ScoreEvent\) => \{\n    if \(locked\) return;/);
   assert.match(editor, /const applyOctave = \(target: -1 \| 0 \| 1\) => \{\n    if \(locked \|\| !score\) return;/);
 });

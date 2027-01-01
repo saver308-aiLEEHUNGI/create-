@@ -410,7 +410,7 @@ export type SplitOutcome = { ok: true; events: ScoreEvent[]; front: number; back
 /**
  * 고른 음표(EVENT 하나)를 같은 높이의 반쪽 음표 둘로 나눈다.
  * 앞 음이 원래 높이·가사·검산 표시를 그대로 갖고, 새로 생기는 뒷음은 같은 높이·빈 가사(""=null)·검산 표시 없음.
- * 붙임줄: start → 앞 start·뒤 continue / stop → 앞 continue·뒤 stop / continue → 둘 다 continue — 나눠도 두 붤이 이어져 한 음처럼 들린다.
+ * 붙임줄: start → 앞 start·뒤 continue / stop → 앞 continue·뒤 stop / continue → 둘 다 continue — 나눠도 두 음이 이어져 한 음처럼 들린다.
  * 쉼표는 normalizeBar 가 남은 자리로 다시 채우므로 나뉜 쉼표가 남지 않는다(편집기에서 안내).
  */
 export function splitEventAt(events: ScoreEvent[], ei: number): SplitOutcome {
@@ -428,7 +428,7 @@ export function splitEventAt(events: ScoreEvent[], ei: number): SplitOutcome {
   const step = ev.step ?? "C";
   const alter = ev.alter ?? 0;
   const octave = ev.octave ?? 4;
-  // 붙임줄이 있던 음을 나누면 두 붤도 서로 붙임줄로 이어 한 음처럼 들리게 한다(앞·뒤 이웃과의 붙임줄도 그대로)
+  // 붙임줄이 있던 음을 나누면 두 음도 서로 붙임줄로 이어 한 음처럼 들리게 한다(앞·뒤 이웃과의 붙임줄도 그대로)
   // start→앞 start·뒤 continue / stop→앞 continue·뒤 stop / continue→둘 다 continue / 없음→둘 다 없음
   const front: ScoreEvent = { ...ev, rest: false, dur: h, pos, type, dots, tie: inTie ? "continue" : outTie ? "start" : null };
   const back: ScoreEvent = {
@@ -498,7 +498,8 @@ export function mergePairAt(events: ScoreEvent[], a: number, keep: "a" | "b" = "
   return { ok: true, events: next, index: a, droppedLyric };
 }
 
-/** 한 마디 안에서 같은 높이 붙임줄(tie)로 나뉜 이웃 음표 쌍 — 합칠 수 있는 것만. 다른 높이 이음줄은 넣지 않는다 */
+/** 한 마디 안에서 같은 높이 붙임줄(tie)로 나뉜 이웃 음표 쌍 — 합칠 수 있는 것만. 다른 높이 이음줄은 넣지 않는다.
+ *  두 음에 서로 다른 가사가 따로 적혀 있으면 자동으로 합치지 않는다(가사가 말없이 지워지지 않게) — sameTieLyricConflicts 가 그 자리를 알려 준다. */
 export function sameTiePairs(events: ScoreEvent[]): Array<{ index: number; dur: number }> {
   const out: Array<{ index: number; dur: number }> = [];
   for (let i = 0; i + 1 < events.length; i += 1) {
@@ -509,7 +510,23 @@ export function sameTiePairs(events: ScoreEvent[]): Array<{ index: number; dur: 
     if (!(A.tie === "start" || A.tie === "continue")) continue;
     if (!(B.tie === "stop" || B.tie === "continue")) continue;
     const r = mergePairAt(events, i, "a");
-    if (r.ok) out.push({ index: i, dur: A.dur + B.dur });
+    if (r.ok && !r.droppedLyric) out.push({ index: i, dur: A.dur + B.dur });
+  }
+  return out;
+}
+
+/** 같은 높이 붙임줄 쌍인데 두 음에 서로 다른 가사가 따로 적혀 있어 자동으로 합치지 않은 자리(앞 음 인덱스) — 사람이 확인해야 한다 */
+export function sameTieLyricConflicts(events: ScoreEvent[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i + 1 < events.length; i += 1) {
+    const A = events[i];
+    const B = events[i + 1];
+    if (A.rest || B.rest) continue;
+    if ((A.midi ?? Number.NaN) !== (B.midi ?? Number.NaN)) continue;
+    if (!(A.tie === "start" || A.tie === "continue")) continue;
+    if (!(B.tie === "stop" || B.tie === "continue")) continue;
+    const r = mergePairAt(events, i, "a");
+    if (r.ok && r.droppedLyric) out.push(i);
   }
   return out;
 }

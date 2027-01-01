@@ -32,7 +32,7 @@ import {
   parseChord,
   patchPitch,
   sameNoteList,
-  sameTiePairs,
+  sameTieLyricConflicts,
   splitEventAt,
   syncSopranoTwins,
   transposeOctave,
@@ -319,8 +319,8 @@ export default function ScoreEditor({
   const playRef = useRef<{ kind: PlayKind; startCtx: number; startBuf: number; loop: boolean; loopStart: number; loopEnd: number; barDur: number; u: number; totalDur: number; rate: number } | null>(null);
   const rafRef = useRef<number | null>(null);
   const runIdRef = useRef(0);
-  /** 되돌리기(↩)용 지난 악보 — 최근 25개. 옥타브 버튼 상태(octaveUsed)도 함께 되돌려야 다음 옥타브 조작이 어긋나지 않는다 */
-  const historyRef = useRef<{ score: ScoreJson; octaveUsed: -1 | 0 | 1 }[]>([]);
+  /** 되돌리기(↩)용 지난 악보 — 최근 25개. 옥타브 버튼 상태(octaveUsed)와 그때 고르고 있던 음표(selected)도 함께 되돌려야 다음 조작이 어긋나지 않는다 */
+  const historyRef = useRef<{ score: ScoreJson; octaveUsed: -1 | 0 | 1; selected: { bi: number; ei: number } | null }[]>([]);
   /** 처음 연 악보(또는 마지막 저장본)의 지문 — 되돌리기 뒤 저장할 변경이 남았는지 견주는 데 쓴다(한 번만 계산) */
   const baselineRef = useRef<string | null>(null);
   if (baselineRef.current === null) baselineRef.current = JSON.stringify(initial.score);
@@ -690,12 +690,12 @@ export default function ScoreEditor({
     );
   }
 
-  /** 되돌리기용으로 지금 악보와 옥타브 버튼 상태를 기억해 둔다(최근 25개). key 가 같으면(같은 가사 칸에 이어 치기) 새로 쌓지 않는다 */
+  /** 되돌리기용으로 지금 악보·옥타브 버튼 상태·고른 음표를 기억해 둔다(최근 25개). key 가 같으면(같은 가사 칸에 이어 치기) 새로 쌓지 않는다 */
   function remember(key = "") {
     if (!score) return;
     if (key && key === undoKeyRef.current) return;
     undoKeyRef.current = key;
-    historyRef.current = [...historyRef.current.slice(-24), { score, octaveUsed }];
+    historyRef.current = [...historyRef.current.slice(-24), { score, octaveUsed, selected }];
     setUndoCount(historyRef.current.length);
   }
 
@@ -706,7 +706,7 @@ export default function ScoreEditor({
     flashTimer.current = window.setTimeout(() => setFlash(""), 1500);
   }
 
-  /** 방금 한 수정을 되돌린다 — 저장 전이면 최근 25번까지 거꾸로 되돌릴 수 있다. 옥타브 버튼 상태도 함께 되돌린다 */
+  /** 방금 한 수정을 되돌린다 — 저장 전이면 최근 25번까지 거꾸로 되돌릴 수 있다. 옥타브 버튼 상태와 고른 음표도 함께 되돌린다 */
   function undoLast() {
     if (locked) return;
     const h = historyRef.current;
@@ -718,26 +718,28 @@ export default function ScoreEditor({
     stopPlayback(true);
     setScore(last.score);
     setOctaveUsed(last.octaveUsed);
-    // 되돌리기로 음표 수가 바뀌면(쪼개기·합치기) 골라 둔 자리가 없어졌을 수 있다 — 없으면 고른 표시를 푼다
+    // 그 수정을 하기 직전에 고르고 있던 음표로 선택을 되돌린다 — 쪼개기·합치기로 음표 수가 바뀐 뒤에도 엉뚱한 음이 골라지지 않는다
     setSelected((s) => {
-      if (!s) return s;
-      const b = getVoiceBars(last.score, voice)[s.bi];
-      return b && b.events[s.ei] ? s : null;
+      const want = last.selected;
+      if (!want) return null;
+      const b = getVoiceBars(last.score, voice)[want.bi];
+      return b && b.events[want.ei] ? want : null;
     });
     setErr("");
     setMsg("방금 한 수정을 되돌렸어요.");
     setDirty(JSON.stringify(last.score) !== baselineRef.current);
   }
 
-  const setBar = (bi: number, bar: ScoreBar, renormalize = true, undoKey = "") => {
-    if (locked) return;
+  /** 한 마디를 고쳐 넣는다. 실제로 넣었으면 true, 잠금·마디 넘침으로 막혔으면 false — 부른 쪽은 true 일 때만 성공 안내문을 띄운다 */
+  const setBar = (bi: number, bar: ScoreBar, renormalize = true, undoKey = ""): boolean => {
+    if (locked) return false;
     // 한 마디를 넘치게 만드는 편집(길이 늘리기 등)은 적용하지 않고 경고한다 — 뒤 음·가사가 사라지지 않게
     if (renormalize) {
       const ov = barOverflowInfo(bar.events, score.beats);
       if (ov.overflow) {
         setErr(overflowMessage(bi, voice, ov.total, ov.limit));
         setMsg("");
-        return;
+        return false;
       }
     }
     remember(undoKey);
@@ -763,13 +765,14 @@ export default function ScoreEditor({
     });
     setDirty(true);
     setMsg("");
+    return true;
   };
 
-  const patchEvent = (bi: number, ei: number, fn: (ev: ScoreEvent) => ScoreEvent, renormalize = true, undoKey = "") => {
+  const patchEvent = (bi: number, ei: number, fn: (ev: ScoreEvent) => ScoreEvent, renormalize = true, undoKey = ""): boolean => {
     const bar = bars[bi];
     const events = bar.events.slice();
     events[ei] = fn(events[ei]);
-    setBar(bi, { events, chords: bar.chords }, renormalize, undoKey);
+    return setBar(bi, { events, chords: bar.chords }, renormalize, undoKey);
   };
 
   /** 음 높이 바꾸기. 붙임줄로 이어진 음은 함께 바뀐다. */
@@ -798,16 +801,15 @@ export default function ScoreEditor({
     return null;
   };
 
-  const toggleRest = (bi: number, ei: number) => {
+  const toggleRest = (bi: number, ei: number): boolean => {
     const ev = bars[bi].events[ei];
     if (ev.rest) {
       const p = defaultPitch(bi, ei);
       const midi = p ? midiOf(p.step ?? "C", p.alter ?? 0, p.octave ?? 4) : 60;
       const n = fromMidi(midi);
-      patchEvent(bi, ei, () => ({ rest: false, step: n.step, alter: n.alter, octave: n.octave, midi, dur: ev.dur, pos: ev.pos ?? 0, lyric: null, tie: null }));
-    } else {
-      patchEvent(bi, ei, () => ({ rest: true, dur: ev.dur, lyric: null, tie: null }));
+      return patchEvent(bi, ei, () => ({ rest: false, step: n.step, alter: n.alter, octave: n.octave, midi, dur: ev.dur, pos: ev.pos ?? 0, lyric: null, tie: null }));
     }
+    return patchEvent(bi, ei, () => ({ rest: true, dur: ev.dur, lyric: null, tie: null }));
   };
 
   const shiftSemitone = (bi: number, ei: number, delta: number) => {
@@ -934,7 +936,7 @@ export default function ScoreEditor({
     const { bi, ei } = selected;
     const wasRest = Boolean(selEv?.rest);
     const dur = selEv?.dur ?? 4;
-    toggleRest(bi, ei);
+    if (!toggleRest(bi, ei)) return;
     setErr("");
     if (wasRest) {
       markFlash(bi, ei);
@@ -961,7 +963,7 @@ export default function ScoreEditor({
     const wasDur = selEv.dur;
     const h = halfDurOf(wasDur) ?? Math.floor(wasDur / 2);
     setErr("");
-    setBar(bi, { events: r.events, chords: bar.chords }, true);
+    if (!setBar(bi, { events: r.events, chords: bar.chords }, true)) return;
     // 앞 음을 고른 채로 둔다 — 새로 생긴 뒷음은 바로 오른쪽(ei+2번째)에 있어 이어서 누를 수 있다
     setSelected({ bi, ei: r.front });
     markFlash(bi, r.front);
@@ -986,7 +988,7 @@ export default function ScoreEditor({
     }
     const merged = r.events[r.index];
     setErr("");
-    setBar(bi, { events: r.events, chords: bar.chords }, true);
+    if (!setBar(bi, { events: r.events, chords: bar.chords }, true)) return;
     // 합친 음을 자동으로 고른다 → 바로 아래 ▲ 반음 올리기·▼ 반음 내리기로 음정을 고칠 수 있다
     setSelected({ bi, ei: r.index });
     markFlash(bi, r.index);
@@ -1004,7 +1006,7 @@ export default function ScoreEditor({
     const r = mergeSameTiePairs(bar.events);
     if (!r.count) return;
     setErr("");
-    setBar(bi, { events: r.events, chords: bar.chords }, true);
+    if (!setBar(bi, { events: r.events, chords: bar.chords }, true)) return;
     if (r.firstIndex !== null) {
       setSelected({ bi, ei: r.firstIndex });
       markFlash(bi, r.firstIndex);
@@ -1012,7 +1014,9 @@ export default function ScoreEditor({
       setSelected(null);
     }
     setMsg(
-      `${bi + 1}번 마디의 같은 높이 붙임줄 ${r.count}곳을 음표 하나로 정리했어요(마디 총 길이는 그대로). 높이가 다른 이음줄은 사람이 정해야 해서 건드리지 않았어요 — 그런 두 음은 하나를 누르고 ◀ 앞 음으로 합치기·뒤 음으로 합치기 ▶로 합치세요.`,
+      `${bi + 1}번 마디의 같은 높이 붙임줄 ${r.count}곳을 음표 하나로 정리했어요(마디 총 길이는 그대로).` +
+        (sameTieLyricConflicts(r.events).length > 0 ? ` 가사가 둘로 나뉜 붙임줄 ${sameTieLyricConflicts(r.events).length}곳은 가사를 지우지 않으려고 자동으로 합치지 않았어요 — ⚠️ 안내를 보고 두 음을 직접 골라 합치세요.` : "") +
+        " 높이가 다른 이음줄은 사람이 정해야 해서 건드리지 않았어요 — 그런 두 음은 하나를 누르고 ◀ 앞 음으로 합치기·뒤 음으로 합치기 ▶로 합치세요.",
     );
   }
 
@@ -1107,6 +1111,8 @@ export default function ScoreEditor({
   const mergePrevTry: MergeOutcome | null = selEv && selected ? mergePairAt(easyEvents, selected.ei - 1, "a") : null;
   const mergeNextTry: MergeOutcome | null = selEv && selected ? mergePairAt(easyEvents, selected.ei, "b") : null;
   const tieCleanInfo = mergeSameTiePairs(easyEvents);
+  /* 같은 높이 붙임줄이지만 두 음 가사가 서로 달라 자동으로 합치지 않은 자리 — 가사를 말없이 지우지 않도록 사람이 확인한다 */
+  const tieConflicts = sameTieLyricConflicts(easyEvents);
   const splitWhy = selEv && selected && splitTry && !splitTry.ok ? splitFailText(splitTry.code, selEv.dur) : "";
   const mergeReasons: string[] = [];
   if (selEv && selected && !selEv.rest) {
@@ -1315,6 +1321,12 @@ export default function ScoreEditor({
           >
             ♩ 같은 음 붙임줄 정리 — 이 마디 {tieCleanInfo.count}곳을 음표 하나로
           </button>
+        ) : null}
+
+        {tieConflicts.length > 0 ? (
+          <p className="mt-1.5 rounded-2xl border border-gold bg-gold/10 px-2 py-1.5 text-[0.78rem] font-semibold leading-snug text-gold [word-break:keep-all]" data-easy-tie-lyric-warn>
+            ⚠️ 붙임줄인데 가사가 둘로 나뉜 곳이 {tieConflicts.length}곳 있어요 — 가사를 지우지 않으려고 자동으로 합치지 않았어요. 두 음 중 하나를 눌러 확인한 뒤 ◀ 앞 음으로 합치기 / 뒤 음으로 합치기 ▶로 골라 합치세요.
+          </p>
         ) : null}
 
         {selEv && selected ? (

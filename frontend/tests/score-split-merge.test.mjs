@@ -18,6 +18,7 @@ import {
   splitEventAt,
   mergePairAt,
   sameTiePairs,
+  sameTieLyricConflicts,
   mergeSameTiePairs,
 } from "../src/lib/score/score-model.ts";
 
@@ -321,6 +322,38 @@ test("♩ 같은 음 붙임줄 정리 — 3/4 한 마디의 붙임줄 3음(4+4+4
   assert.equal(normalizeScore(next).ok, true);
 });
 
+test("♩ 가사가 서로 다른 같은 높이 붙임줄은 자동으로 합치지 않는다(가사를 말없이 지우지 않게) — ⚠️ 충돌로 알린다", () => {
+  // 클로드 최종 검증 필수 1건: [C4 8분 '어' start, C4 8분 '둠' stop] 을 버튼 한 번에 합치면 '둠' 이 안내 없이 사라졌다
+  const events = [ev(60, 0, 2, "어", "start"), ev(60, 2, 2, "둠", "stop")];
+  assert.deepEqual(sameTiePairs(events), [], "가사가 둘 다 있고 다르면 붙임줄 정리 대상에서 빠진다");
+  assert.deepEqual(sameTieLyricConflicts(events), [0], "몇 번째 음 자리인지 알려 준다");
+  const r = mergeSameTiePairs(events);
+  assert.equal(r.count, 0);
+  assert.deepEqual(r.events.map((e) => [e.lyric, e.dur]), [["어", 2], ["둠", 2]], "가사가 그대로 남는다");
+  assert.equal(r.firstIndex, null);
+  // 그래도 사람이 직접 고르면(◀ 앞 음으로 합치기) 합쳐지고 지운 가사를 안내한다
+  const man = mergePairAt(events, 0, "a");
+  assert.equal(man.ok, true);
+  assert.equal(man.droppedLyric, "둠");
+  // 가사가 한쪽만 있거나 같은 가사면 종전처럼 자동으로 정리한다
+  const oneSide = [ev(60, 0, 2, "어", "start"), ev(60, 2, 2, null, "stop")];
+  assert.equal(sameTieLyricConflicts(oneSide).length, 0);
+  assert.equal(mergeSameTiePairs(oneSide).count, 1);
+  const sameLyric = [ev(60, 0, 2, "어", "start"), ev(60, 2, 2, "어", "stop")];
+  assert.equal(sameTieLyricConflicts(sameLyric).length, 0);
+  assert.equal(mergeSameTiePairs(sameLyric).count, 1);
+  // 가사가 둘로 나뉜 3음 연속(가·빈가사·나): 앞의 두 음만 합치고 '나' 는 남긴다(그 뒤 두 음은 가사가 달라 더 안 합침)
+  const three = [ev(60, 0, 4, "가", "start"), ev(60, 4, 4, null, "continue"), ev(60, 8, 4, "나", "stop")];
+  const first = mergeSameTiePairs(three);
+  assert.equal(first.count, 1, "가·빈가사 쌍만 합친다");
+  assert.deepEqual(first.events.map((e) => [e.dur, e.lyric, e.tie]), [[8, "가", "start"], [4, "나", "stop"]]);
+  assert.deepEqual(sameTieLyricConflicts(first.events), [0], "남은 두 음은 가사가 달라 ⚠️ 충돌로 알린다");
+  // 그 합친 8칸과 '나' 도 사람이 직접 고르면(◀ 앞 음으로) 합칠 수 있고 지워지는 가사를 안내한다
+  const man2 = mergePairAt(first.events, 0, "a");
+  assert.equal(man2.ok, true);
+  assert.equal(man2.droppedLyric, "나");
+});
+
 test("♩ 같은 음 붙임줄 정리 — 높이가 다른 이음줄은 자동으로 합치지 않는다(사람이 ◀▶ 로 고른 것만)", () => {
   const events = [ev(59, 0, 8, "가", "start"), ev(62, 8, 8, "나", "stop")];
   assert.deepEqual(sameTiePairs(events), []);
@@ -436,8 +469,11 @@ test("편집기 — 쪼개기·합치기는 모델 함수 → setBar(정규화·
   assert.match(editor, /const r = mergePairAt\(bar\.events, pairStart, keep\);/);
   assert.match(editor, /const r = mergeSameTiePairs\(bar\.events\);/);
   // setBar(bi, …, true) → remember() 로 되돌리기 25단계에 들어가고, fixTies·syncSopranoTwins 가 뒤따른다
-  const hits = editor.match(/setBar\(bi, \{ events: r\.events, chords: bar\.chords \}, true\);/g) ?? [];
-  assert.equal(hits.length, 3, "쪼개기·합치기·붙임줄 정리 모두 setBar(renormalize=true)");
+  // (setBar 는 넣었으면 true — 부른 쪽은 true 일 때만 선택·안내문을 바꾼다: 클로드 권장 반영)
+  const hits = editor.match(/if \(!setBar\(bi, \{ events: r\.events, chords: bar\.chords \}, true\)\) return;/g) ?? [];
+  assert.equal(hits.length, 3, "쪼갰기·합치기·붙임줄 정리 모두 setBar(renormalize=true) 성공일 때만 이어서 안내");
+  assert.match(editor, /const setBar = \(bi: number, bar: ScoreBar, renormalize = true, undoKey = ""\): boolean => \{/);
+  assert.match(editor, /const toggleRest = \(bi: number, ei: number\): boolean => \{/);
   // 되돌리기·저장 중 편집 잠금 가드
   assert.match(editor, /function easySplit\(\) \{\n    if \(locked \|\| !selected \|\| !selEv\) return;/);
   assert.match(editor, /function easyMerge\(side: "prev" \| "next"\) \{\n    if \(locked \|\| !selected \|\| !selEv\) return;/);
@@ -453,8 +489,14 @@ test("편집기 — 쪼개기·합치기는 모델 함수 → setBar(정규화·
 test("편집기 — 합치면 합친 음표를 자동 선택(바로 ▲▼), 쪼개면 앞 음 선택 유지 · 되돌리기로 자리가 사라지면 선택 해제", () => {
   assert.match(editor, /setSelected\(\{ bi, ei: r\.index \}\);\n\s+markFlash\(bi, r\.index\);/);
   assert.match(editor, /setSelected\(\{ bi, ei: r\.front \}\);\n\s+markFlash\(bi, r\.front\);/);
-  // 되돌리기 뒤 골라 둔 자리가 없으면 선택을 푼다(쪼개기·합치기로 음표 수가 바뀐 경우)
-  assert.match(editor, /return b && b\.events\[s\.ei\] \? s : null;/);
+  // 되돌리기 뒤 골라 둔 자리: 되돌리기 기록에 그때 고른 음표를 함께 저장해 되돌린다
+  assert.match(editor, /historyRef = useRef<\{ score: ScoreJson; octaveUsed: -1 \| 0 \| 1; selected: \{ bi: number; ei: number \} \| null \}\[\]>\(\[\]\)/);
+  assert.match(editor, /historyRef\.current = \[\.\.\.historyRef\.current\.slice\(-24\), \{ score, octaveUsed, selected \}\]/);
+  assert.match(editor, /const want = last\.selected;/);
+  // 같은 높이 붙임줄이지만 가사가 둘로 나뉜 자리는 자동으로 합치지 않고 ⚠️ 로 알린다
+  assert.match(editor, /const tieConflicts = sameTieLyricConflicts\(easyEvents\);/);
+  assert.match(editor, /data-easy-tie-lyric-warn/);
+  assert.match(editor, /붙임줄인데 가사가 둘로 나뉜 곳이 \{tieConflicts\.length\}곳 있어요/);
   // 쉼표로 바꾸면 선택 초기화(직전 클로드 권장 반영)
   assert.match(editor, /setSelected\(null\);\n\s+setMsg\(`\$\{easySafeBar \+ 1\}번 마디 \$\{ei \+ 1\}번째 음을 쉼표로 바꿨어요/);
   // 합친 뒤 안내 문구에 음정 고치기 안내가 들어간다
