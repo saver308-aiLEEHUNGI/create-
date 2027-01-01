@@ -399,7 +399,13 @@ export function ScoreStudioView() {
         // 곡을 올리기 전에 악보를 만들 수 있는지 먼저 확인한다 — 안 되는데 올리면 업로드 횟수만 줄어든다.
         setBusyMsg("이번 달 한도 확인 중…");
         const pre = await scoreFetch<ScoreListResponse>("/api/score");
-        const blocked = !pre.ok || !pre.data ? "server" : pre.data.running ? "already_running" : pre.data.quota.left <= 0 ? "no_quota" : "";
+        const blocked = !pre.ok || !pre.data
+          ? "server"
+          : pre.data.running
+            ? "already_running"
+            : !pre.data.quota.unlimited && (pre.data.quota.left ?? 0) <= 0
+              ? "no_quota"
+              : "";
         if (pre.data?.quota) setQuota(pre.data.quota);
         if (blocked) {
           setErrCode(blocked);
@@ -515,7 +521,7 @@ export function ScoreStudioView() {
         </div>
         <QuotaBar
           kind="score"
-          value={quota ? { left: quota.left, limit: quota.limit, used: quota.used, label: quota.label, resetsAt: quota.resets_at } : undefined}
+          value={quota ? { left: quota.left, limit: quota.limit, used: quota.used, label: quota.label, unlimited: quota.unlimited, resetsAt: quota.resets_at } : undefined}
         />
       </header>
 

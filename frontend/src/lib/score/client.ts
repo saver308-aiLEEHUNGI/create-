@@ -41,9 +41,13 @@ export async function scoreFetch<T = unknown>(path: string, init: RequestInit = 
 export interface ScoreQuota {
   plan: string;
   label: string;
-  limit: number;
+  /** 관리자(role='admin')는 null — unlimited=true 와 함께 온다 */
+  limit: number | null;
   used: number;
-  left: number;
+  left: number | null;
+  /** 관리자 무제한 (score_quota RPC) */
+  unlimited?: boolean;
+  admin?: boolean;
   resets_at: string | null;
 }
 

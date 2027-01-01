@@ -115,7 +115,7 @@ export function QuotaBar({
           if (!alive) return;
           if (r.ok && r.data?.quota) {
             const q = r.data.quota;
-            setFetched({ left: q.left, limit: q.limit, used: q.used, label: q.label, resetsAt: q.resets_at });
+            setFetched({ left: q.left, limit: q.limit, used: q.used, label: q.label, unlimited: q.unlimited, resetsAt: q.resets_at });
           } else setFailed(true);
         } else if (kind === "studio") {
           const q = await apiFetch<StudioQuotaResponse>("/api/studio/quota");
@@ -155,9 +155,9 @@ export function QuotaBar({
   } else if (!v) {
     text = failed ? "한도 확인 불가 · 잠시 후 다시 시도해 주세요" : "한도 확인 중…";
   } else if (v.unlimited) {
-    text = "관리자 · 한도 없음";
+    text = "무제한 · 관리자";
     pct = 100;
-    right = v.label ? <span className="shrink-0 text-[0.66rem] font-semibold text-muted">{v.label}</span> : null;
+    right = null;
   } else {
     const left = v.left ?? 0;
     const limit = v.limit ?? 0;

@@ -37,6 +37,13 @@ import { GENRES, type OutputMode, type Song, type StudioJob, type StudioMode } f
 
 type ProTier = "quick" | "master";
 
+/** 비로그인 안내 — 무료 오픈 베타 기간에는 월 5곡(FREE_BETA.monthlyUploads), 베타 후에는 무료 1곡 맛보기 */
+function guestFreeMixMessage(): string {
+  return isFreeBetaActive()
+    ? `로그인하면 무료로 월 ${FREE_BETA.monthlyUploads}곡 믹싱·마스터링을 해 볼 수 있어요`
+    : "로그인하면 무료로 1곡 믹싱·마스터링을 해 볼 수 있어요";
+}
+
 interface UploadResult {
   key: string;
   demo: boolean;
@@ -417,7 +424,7 @@ export function StudioView() {
     setFileError(null);
     setNotice(null);
     if (!user) {
-      openLogin("로그인하면 무료로 1곡 믹싱·마스터링을 해 볼 수 있어요");
+      openLogin(guestFreeMixMessage());
       return;
     }
     if (!entitlement.allowed) {
@@ -1017,7 +1024,7 @@ export function StudioView() {
           </button>
           <p className="text-center text-[0.7rem] leading-relaxed text-muted">
             {!user
-              ? "로그인하면 무료로 1곡 믹싱·마스터링을 해 볼 수 있어요."
+              ? `${guestFreeMixMessage()}.`
               : betaActive
                 ? `무료 베타 기간이라 지금은 월 ${FREE_BETA.monthlyUploads}곡까지 무료예요.`
                 : "시작하면 3단계에서 진행 상황과 결과를 볼 수 있어요."}
