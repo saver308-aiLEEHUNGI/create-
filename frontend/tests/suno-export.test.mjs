@@ -252,6 +252,8 @@ test("③ 내 파일로 저장·복사 — 1탭 개별 복사 4종 + 전체 복�
   assert.match(helper, /data-sph="file-contents"/);
   assert.match(helper, /data-sph="save-title-note"/);
   assert.ok(!helper.includes("비워 두면 ‘{genre.name} 가사’로 저장돼요"));
+  // 제목을 비우면 화면 제목도 ‘제목 없음’ — 파일 이름·문서 첫 줄과 어긋나지 않는다
+  assert.match(helper, /\{savedTitle \|\| "제목 없음"\}/);
 });
 
 test("④ 내 수노(Suno) 열기 — 새 탭 안전 링크(noopener,noreferrer) + 2줄 복붙 안내 · 비밀번호는 받지 않는다", () => {

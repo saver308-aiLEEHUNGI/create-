@@ -2132,7 +2132,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
           <div className="min-w-0">
             <span className="sph-save-label">🎵 저장될 곡 제목</span>
             <b className="sph-save-titletext" data-sph="save-title">
-              {savedTitle || `${genre.name} 가사`}
+              {savedTitle || "제목 없음"}
             </b>
             <small data-sph="save-title-note">
               {savedTitle
