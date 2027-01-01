@@ -1184,10 +1184,6 @@ export default function ScoreEditor({
                     placeholder="이 음의 가사"
                     value={selEv.lyric ?? ""}
                     onChange={(e) => patchEvent(selected.bi, selected.ei, (x) => ({ ...x, lyric: e.target.value }), false)}
-                    onBlur={() => {
-                      setBar(selected.bi, { events: bars[selected.bi].events, chords: bars[selected.bi].chords }, true);
-                      markFlash(selected.bi, selected.ei);
-                    }}
                     data-easy-lyric
                   />
                 </label>
