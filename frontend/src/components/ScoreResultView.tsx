@@ -450,17 +450,17 @@ export default function ScoreResultView({
 
       {/* ───────── 원하는 곳에 저장 ───────── */}
       <div className="flex flex-wrap items-center gap-1.5" data-score-save-bar>
-        <button type="button" className="btn px-3 py-1.5 text-[0.76rem]" onClick={() => void onSaveDoc()} disabled={!docKey || busy !== null} data-score-save-doc>
+        <button type="button" className="btn min-h-[48px] px-3 py-2 text-[0.82rem] font-extrabold" onClick={() => void onSaveDoc()} disabled={!docKey || busy !== null} data-score-save-doc>
           {busy === "doc" ? "저장하는 중…" : "📄 문서(PDF)로 저장"}
         </button>
-        <button type="button" className="btn-sub px-3 py-1.5 text-[0.76rem]" onClick={() => void onSaveImage()} disabled={!score || busy !== null} data-score-save-image>
+        <button type="button" className="btn-sub min-h-[46px] px-3 py-2 text-[0.82rem] font-bold" onClick={() => void onSaveImage()} disabled={!score || busy !== null} data-score-save-image>
           {busy === "image" ? "사진 만드는 중…" : "🖼️ 이미지(사진)로 저장"}
         </button>
-        <button type="button" className="btn-sub px-3 py-1.5 text-[0.76rem]" onClick={() => void onSaveFolder()} disabled={!docKey || busy !== null} data-score-save-folder>
+        <button type="button" className="btn-sub min-h-[46px] px-3 py-2 text-[0.82rem] font-bold" onClick={() => void onSaveFolder()} disabled={!docKey || busy !== null} data-score-save-folder>
           {busy === "folder" ? (progress ? `저장하는 중… ${progress.done}/${progress.total}` : "폴더 고르는 중…") : "📁 저장할 폴더 고르기"}
         </button>
         {onRemake ? (
-          <button type="button" className="btn-sub min-h-[40px] px-3 py-1.5 text-[0.76rem]" onClick={onRemake} data-score-remake>
+          <button type="button" className="btn-sub min-h-[46px] px-3 py-2 text-[0.82rem] font-bold" onClick={onRemake} data-score-remake>
             🔁 다시 만들기
           </button>
         ) : null}

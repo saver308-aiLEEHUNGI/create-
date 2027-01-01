@@ -27,6 +27,7 @@ import {
   noteGrade,
   parseChord,
   patchPitch,
+  syncSopranoTwins,
   transposeOctave,
   transposeScore,
   withNormalizedBar,
@@ -249,6 +250,12 @@ export default function ScoreEditor({
   const [octaveUsed, setOctaveUsed] = useState<-1 | 0 | 1>(0);
   const [suspectIdx, setSuspectIdx] = useState(0);
   const [viewMode, setViewMode] = useState<"part" | "full">("part");
+  /** 쉬운 고치기: 지금 고른 음표(마디·음 순번)와 보고 있는 마디 */
+  const [selected, setSelected] = useState<{ bi: number; ei: number } | null>(null);
+  const [easyBar, setEasyBar] = useState(0);
+  /** 방금 바꾼 음표를 잠깐 강조 표시 */
+  const [flash, setFlash] = useState("");
+  const [undoCount, setUndoCount] = useState(0);
 
   // --- 재생 상태 ---
   const [playingKind, setPlayingKind] = useState<"off" | PlayKind>("off");
@@ -278,6 +285,11 @@ export default function ScoreEditor({
   const playRef = useRef<{ kind: PlayKind; startCtx: number; startBuf: number; loop: boolean; loopStart: number; loopEnd: number; barDur: number; u: number; totalDur: number; rate: number } | null>(null);
   const rafRef = useRef<number | null>(null);
   const runIdRef = useRef(0);
+  /** 되돌리기(↩)용 지난 악보 — 최근 25개 */
+  const historyRef = useRef<ScoreJson[]>([]);
+  /** 처음 연 악보(또는 마지막 저장본)의 지문 — 되돌리기 뒤 저장할 변경이 남았는지 견주는 데 쓴다 */
+  const baselineRef = useRef<string>(JSON.stringify(initial.score));
+  const flashTimer = useRef<number | null>(null);
 
   const hasSatb = Boolean(score?.satb);
   const hasVocal = Boolean(initial.audio?.vocal);
@@ -611,6 +623,7 @@ export default function ScoreEditor({
       const s = loopMode ? 0 : Math.max(0, Math.min(slot, score ? score.beats * 4 - 0.05 : slot));
       setCursor({ bar: clampedBar, slot: s });
       setPlayPos(null);
+      setEasyBar(clampedBar);
       const ppp = perPageRef.current;
       setPage(Math.floor(clampedBar / ppp));
       if (playRef.current) {
@@ -632,6 +645,34 @@ export default function ScoreEditor({
     );
   }
 
+  /** 되돌리기용으로 지금 악보를 기억해 둔다(최근 25개) */
+  function remember() {
+    if (!score) return;
+    historyRef.current = [...historyRef.current.slice(-24), score];
+    setUndoCount(historyRef.current.length);
+  }
+
+  /** 방금 바꾼 음표를 잠깐 강조한다 */
+  function markFlash(bi: number, ei: number) {
+    setFlash(`${bi}-${ei}`);
+    if (flashTimer.current) window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlash(""), 1500);
+  }
+
+  /** 방금 한 수정을 되돌린다 — 저장 전이면 몇 번이든 거꾸로 되돌릴 수 있다 */
+  function undoLast() {
+    const h = historyRef.current;
+    if (!h.length) return;
+    const prevScore = h[h.length - 1];
+    historyRef.current = h.slice(0, -1);
+    setUndoCount(historyRef.current.length);
+    stopPlayback(true);
+    setScore(prevScore);
+    setErr("");
+    setMsg("방금 한 수정을 되돌렸어요.");
+    setDirty(JSON.stringify(prevScore) !== baselineRef.current);
+  }
+
   const setBar = (bi: number, bar: ScoreBar, renormalize = true) => {
     // 한 마디를 넘치게 만드는 편집(길이 늘리기 등)은 적용하지 않고 경고한다 — 뒤 음·가사가 사라지지 않게
     if (renormalize) {
@@ -642,23 +683,26 @@ export default function ScoreEditor({
         return;
       }
     }
+    remember();
     setScore((prev) => {
       if (!prev) return prev;
+      let n: ScoreJson;
       if (renormalize) {
-        const n = withNormalizedBar(prev, voice, bi, bar);
-        if (voice === "melody") return { ...n, bars: fixTies(n.bars) };
-        return n.satb ? { ...n, satb: { ...n.satb, [voice]: fixTies(n.satb[voice]) } } : n;
-      }
-      // 입력 중(가사·코드 글자)에는 정규화하지 않고 그대로 둔다 — 저장할 때 서버가 검증한다
-      if (voice === "melody") {
+        n = withNormalizedBar(prev, voice, bi, bar);
+        if (voice === "melody") n = { ...n, bars: fixTies(n.bars) };
+        else if (n.satb) n = { ...n, satb: { ...n.satb, [voice]: fixTies(n.satb[voice]) } };
+      } else if (voice === "melody") {
+        // 입력 중(가사·코드 글자)에는 정규화하지 않고 그대로 둔다 — 저장할 때 서버가 검증한다
         const next = prev.bars.slice();
         next[bi] = bar;
-        return { ...prev, bars: next };
+        n = { ...prev, bars: next };
+      } else {
+        if (!prev.satb) return prev;
+        const satb = { ...prev.satb, [voice]: prev.satb[voice].slice() };
+        satb[voice][bi] = bar;
+        n = { ...prev, satb };
       }
-      if (!prev.satb) return prev;
-      const satb = { ...prev.satb, [voice]: prev.satb[voice].slice() };
-      satb[voice][bi] = bar;
-      return { ...prev, satb };
+      return syncSopranoTwins(prev, n, voice);
     });
     setDirty(true);
     setMsg("");
@@ -673,11 +717,16 @@ export default function ScoreEditor({
 
   /** 음 높이 바꾸기. 붙임줄로 이어진 음은 함께 바뀐다. */
   const editPitch = (bi: number, ei: number, fn: (ev: ScoreEvent) => ScoreEvent) => {
+    remember();
     setScore((prev) => {
       if (!prev) return prev;
-      const next = patchPitch(getVoiceBars(prev, voice), bi, ei, fn);
-      if (voice === "melody") return { ...prev, bars: next };
-      return prev.satb ? { ...prev, satb: { ...prev.satb, [voice]: next } } : prev;
+      let n: ScoreJson;
+      if (voice === "melody") n = { ...prev, bars: patchPitch(getVoiceBars(prev, voice), bi, ei, fn) };
+      else {
+        if (!prev.satb) return prev;
+        n = { ...prev, satb: { ...prev.satb, [voice]: patchPitch(getVoiceBars(prev, voice), bi, ei, fn) } };
+      }
+      return syncSopranoTwins(prev, n, voice);
     });
     setDirty(true);
     setMsg("");
@@ -736,6 +785,7 @@ export default function ScoreEditor({
       return;
     }
     stopPlayback(true);
+    remember();
     setErr("");
     setScore(r.score);
     setDirty(true);
@@ -750,6 +800,7 @@ export default function ScoreEditor({
     const delta = target - octaveUsed;
     if (delta === 0) return;
     stopPlayback(true);
+    remember();
     setErr("");
     setScore(transposeOctave(score, delta));
     setVoice("melody");
@@ -769,6 +820,20 @@ export default function ScoreEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /* Ctrl+Z(⌘Z) — 입력칸 밖에서 누르면 방금 수정을 되돌린다 */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || (e.key !== "z" && e.key !== "Z")) return;
+      const t = e.target as HTMLElement | null;
+      const tag = t?.tagName ?? "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || t?.isContentEditable) return;
+      e.preventDefault();
+      undoLast();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   const gotoNextSuspect = () => {
     const list = summary?.review_bars ?? [];
     if (!list.length) return;
@@ -786,6 +851,31 @@ export default function ScoreEditor({
     }
     setMix(g);
   };
+
+  /* ------------------------------------------------ 쉬운 고치기 — 고른 음표를 한 번에 고친다 */
+  function easyShiftPitch(delta: number) {
+    if (!selected) return;
+    shiftSemitone(selected.bi, selected.ei, delta);
+    markFlash(selected.bi, selected.ei);
+  }
+
+  function easyShiftOctave(delta: number) {
+    if (!selected) return;
+    const { bi, ei } = selected;
+    editPitch(bi, ei, (ev) => {
+      if (ev.rest) return ev;
+      const octave = (ev.octave ?? 4) + delta;
+      if (octave < 0 || octave > 9) return ev;
+      return { ...ev, octave, midi: midiOf(ev.step ?? "C", ev.alter ?? 0, octave) };
+    });
+    markFlash(bi, ei);
+  }
+
+  function easyToggleRest() {
+    if (!selected) return;
+    toggleRest(selected.bi, selected.ei);
+    markFlash(selected.bi, selected.ei);
+  }
 
   async function save() {
     if (!score) return;
@@ -810,7 +900,13 @@ export default function ScoreEditor({
         setErr(SAVE_ERR[code] ?? (r.status === 401 ? SAVE_ERR.login : "저장하지 못했습니다. 잠시 후 다시 시도해 주세요."));
       }
     } else {
-      setScore(r.data.score ?? norm.score);
+      const savedScore = r.data.score ?? norm.score;
+      setScore(savedScore);
+      baselineRef.current = JSON.stringify(savedScore);
+      historyRef.current = [];
+      setUndoCount(0);
+      setSelected(null);
+      setFlash("");
       setEdited(r.data.edited ?? null);
       setFiles(r.data.files ?? files);
       setStreamFiles(r.data.streamFiles ?? streamFiles);
@@ -832,7 +928,13 @@ export default function ScoreEditor({
     if (!r.ok || !r.data?.ok) {
       setErr(SAVE_ERR[r.data?.code ?? ""] ?? "되돌리지 못했습니다. 잠시 후 다시 시도해 주세요.");
     } else {
-      setScore(r.data.score ?? initial.draft);
+      const back = r.data.score ?? initial.draft;
+      setScore(back);
+      baselineRef.current = JSON.stringify(back);
+      historyRef.current = [];
+      setUndoCount(0);
+      setSelected(null);
+      setFlash("");
       setOctaveUsed(0);
       setEdited(null);
       setFiles(r.data.files ?? files);
@@ -853,6 +955,10 @@ export default function ScoreEditor({
     return null;
   };
   const harmony = score.harmony_report;
+  /* 쉬운 고치기 — 지금 보고 있는 마디와 고른 음표 */
+  const easySafeBar = Math.max(0, Math.min(easyBar, bars.length - 1));
+  const easyEvents = bars[easySafeBar]?.events ?? [];
+  const selEv = selected && selected.bi === easySafeBar ? (easyEvents[selected.ei] ?? null) : null;
 
   return (
     <div className="mt-2 rounded-[14px] border border-line bg-surface2 p-2.5 sm:p-3" data-score-editor>
@@ -865,17 +971,17 @@ export default function ScoreEditor({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <button type="button" className="btn px-3 py-1.5 text-[0.76rem]" onClick={() => void save()} disabled={saving || reverting || !dirty} data-score-save>
+          <button type="button" className="btn min-h-[48px] px-4 py-2 text-[0.9rem] font-extrabold" onClick={() => void save()} disabled={saving || reverting || !dirty} data-score-save>
             {saving ? "저장 중… (악보 다시 그리는 중)" : "💾 저장"}
           </button>
           {edited ? (
-            <button type="button" className="btn-sub px-3 py-1.5 text-[0.74rem]" onClick={() => void revert()} disabled={saving || reverting} data-score-revert>
+            <button type="button" className="btn-sub min-h-[44px] px-3 py-2 text-[0.82rem] font-bold" onClick={() => void revert()} disabled={saving || reverting} data-score-revert>
               {reverting ? "되돌리는 중…" : "↩ 처음 초안으로"}
             </button>
           ) : null}
           <button
             type="button"
-            className="btn-sub px-2.5 py-1.5 text-[0.74rem]"
+            className="btn-sub min-h-[44px] px-3 py-2 text-[0.82rem] font-bold"
             onClick={() => {
               if (!dirty || window.confirm("저장하지 않은 변경이 있습니다. 버리고 닫을까요?")) {
                 stopPlayback(true);
@@ -887,6 +993,257 @@ export default function ScoreEditor({
           </button>
         </div>
       </div>
+
+      {err ? (
+        <p role="alert" className="mt-2 rounded-[10px] border border-danger bg-danger/10 px-2.5 py-1.5 text-[0.8rem] font-semibold text-danger">
+          {err}
+        </p>
+      ) : null}
+      {msg ? (
+        <p role="status" className="mt-2 rounded-[10px] border border-good bg-good/10 px-2.5 py-1.5 text-[0.8rem] font-semibold text-good">
+          {msg}
+        </p>
+      ) : null}
+
+      {/* ✋ 쉬운 악보 고치기 — 음표 누르기 → 올리기/내리기/가사 고치기 → 저장 */}
+      <div className="mt-2 rounded-2xl border-2 border-primary/40 bg-surface p-2.5" data-score-easy>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[0.95rem] font-black">✋ 쉬운 악보 고치기</span>
+          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[0.7rem] font-bold text-primary">3단계면 끝</span>
+        </div>
+        <ol className="mt-1.5 grid gap-0.5 text-[0.86rem] font-bold leading-snug">
+          <li>① 고칠 음표를 누르기</li>
+          <li>
+            ② <span className="text-primary">▲ 올리기</span> · <span className="text-primary">▼ 내리기</span> · 가사 고치기
+          </li>
+          <li>③ [💾 저장] 누르기 — 저장 전까지는 몇 번이든 되돌릴 수 있어요</li>
+        </ol>
+
+        {hasSatb ? (
+          <div className="mt-2" role="group" aria-label="쉬운 편집 — 고칠 부분" data-easy-voices>
+            <div className="text-[0.82rem] font-extrabold">고칠 부분</div>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {voices.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={voice === v}
+                  className={`min-h-[48px] min-w-[76px] rounded-full border-2 px-3 text-[0.9rem] font-extrabold ${voice === v ? "border-primary bg-primary text-white" : "border-line bg-surface2 text-muted"}`}
+                  onClick={() => {
+                    setVoice(v);
+                    setSelected(null);
+                    setEasyBar(Math.max(0, Math.min(easyBar, getVoiceBars(score, v).length - 1)));
+                  }}
+                  data-easy-voice={v}
+                >
+                  {v === "melody" ? "멜로디(1부)" : VOICE_LABEL[v]}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-[0.72rem] leading-snug text-muted">
+              💡 멜로디(1부)를 고치면 4부 소프라노에도 함께 반영돼요(처음 같던 경우). 알토·테너·베이스는 위에서 골라 고치세요.
+            </p>
+          </div>
+        ) : null}
+
+        <div className="mt-2 flex items-center justify-between gap-1.5" data-easy-bar-nav>
+          <button
+            type="button"
+            className="btn-sub min-h-[48px] min-w-[96px] px-2 text-[0.86rem] font-extrabold"
+            disabled={easySafeBar <= 0}
+            onClick={() => {
+              setEasyBar(Math.max(0, easySafeBar - 1));
+              setSelected(null);
+            }}
+            data-easy-prev
+          >
+            ◀ 이전 마디
+          </button>
+          <span className="text-[0.95rem] font-black" data-easy-barinfo>
+            마디 {easySafeBar + 1} / {bars.length}
+          </span>
+          <button
+            type="button"
+            className="btn-sub min-h-[48px] min-w-[96px] px-2 text-[0.86rem] font-extrabold"
+            disabled={easySafeBar >= bars.length - 1}
+            onClick={() => {
+              setEasyBar(Math.min(bars.length - 1, easySafeBar + 1));
+              setSelected(null);
+            }}
+            data-easy-next
+          >
+            다음 마디 ▶
+          </button>
+        </div>
+        <label className="mt-1.5 flex items-center gap-2 text-[0.78rem] font-bold text-muted">
+          마디 바로 가기
+          <select
+            aria-label="쉬운 편집 — 마디 고르기"
+            className="min-h-[44px] min-w-0 flex-1 rounded-xl border-2 border-line bg-surface px-2 text-[0.86rem] font-bold text-ink"
+            value={easySafeBar}
+            onChange={(e) => {
+              setEasyBar(Number(e.target.value));
+              setSelected(null);
+            }}
+            data-easy-bar-select
+          >
+            {bars.map((_, i) => (
+              <option key={i} value={i}>
+                {i + 1}번 마디
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <div className="mt-2 grid grid-cols-3 gap-1.5 sm:grid-cols-5" role="group" aria-label="이 마디의 음표 — 누르면 고를 수 있어요" data-easy-notes>
+          {easyEvents.map((ev, ei) => {
+            const sel = selected?.bi === easySafeBar && selected.ei === ei;
+            if (ev.rest) {
+              return (
+                <button
+                  key={ei}
+                  type="button"
+                  aria-pressed={sel}
+                  className={`flex min-h-[56px] items-center justify-center rounded-2xl border-2 border-dashed px-2 text-[0.82rem] font-bold ${sel ? "border-primary text-primary" : "border-line text-muted"}`}
+                  onClick={() => setSelected({ bi: easySafeBar, ei })}
+                  data-easy-note={`${easySafeBar + 1}-${ei + 1}`}
+                  data-easy-rest="1"
+                >
+                  쉼표
+                </button>
+              );
+            }
+            const fl = flash === `${easySafeBar}-${ei}`;
+            return (
+              <button
+                key={ei}
+                type="button"
+                aria-pressed={sel}
+                className={`flex min-h-[60px] flex-col items-center justify-center rounded-2xl border-2 px-2 py-1 transition ${sel ? "border-primary bg-primary text-white" : fl ? "border-good bg-good/15 text-ink" : "border-line bg-surface2 text-ink"}`}
+                onClick={() => {
+                  setSelected({ bi: easySafeBar, ei });
+                  setCursor({ bar: easySafeBar, slot: ev.pos ?? 0 });
+                }}
+                data-easy-note={`${easySafeBar + 1}-${ei + 1}`}
+              >
+                <span className="text-[1.08rem] font-extrabold leading-tight">{ev.lyric || "♪"}</span>
+                <span className="text-[0.8rem] font-bold leading-tight">{noteDisplay(ev)}</span>
+                <span className="text-[0.58rem] font-semibold opacity-70">{ei + 1}번째 음</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {selEv && selected ? (
+          <div className="mt-2 rounded-2xl border-2 border-primary/50 bg-surface2 p-2" data-easy-panel>
+            <div className="text-[0.9rem] font-extrabold" data-easy-selected-label>
+              ② 고른 음: {easySafeBar + 1}번 마디 {selected.ei + 1}번째 — {selEv.rest ? "쉼표" : `${noteDisplay(selEv)} · 가사 “${selEv.lyric ?? ""}”`}
+            </div>
+            {!selEv.rest ? (
+              <>
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    className="min-h-[56px] rounded-2xl border-2 border-line bg-surface px-2 text-[0.95rem] font-extrabold"
+                    onClick={() => easyShiftPitch(-1)}
+                    data-easy-down
+                  >
+                    ▼ 반음 내리기
+                  </button>
+                  <button
+                    type="button"
+                    className="min-h-[56px] rounded-2xl border-2 border-line bg-surface px-2 text-[0.95rem] font-extrabold"
+                    onClick={() => easyShiftPitch(1)}
+                    data-easy-up
+                  >
+                    ▲ 반음 올리기
+                  </button>
+                  <button
+                    type="button"
+                    className="min-h-[48px] rounded-2xl border-2 border-line bg-surface px-2 text-[0.86rem] font-extrabold"
+                    onClick={() => easyShiftOctave(-1)}
+                    data-easy-oct-down
+                  >
+                    ▼ 한 옥타브 낮게
+                  </button>
+                  <button
+                    type="button"
+                    className="min-h-[48px] rounded-2xl border-2 border-line bg-surface px-2 text-[0.86rem] font-extrabold"
+                    onClick={() => easyShiftOctave(1)}
+                    data-easy-oct-up
+                  >
+                    ▲ 한 옥타브 높게
+                  </button>
+                </div>
+                <label className="mt-2 block text-[0.84rem] font-extrabold">
+                  가사 고치기
+                  <input
+                    aria-label="쉬운 편집 가사"
+                    className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-line bg-surface px-3 text-[1rem] font-bold"
+                    maxLength={16}
+                    placeholder="이 음의 가사"
+                    value={selEv.lyric ?? ""}
+                    onChange={(e) => patchEvent(selected.bi, selected.ei, (x) => ({ ...x, lyric: e.target.value }), false)}
+                    onBlur={() => {
+                      setBar(selected.bi, { events: bars[selected.bi].events, chords: bars[selected.bi].chords }, true);
+                      markFlash(selected.bi, selected.ei);
+                    }}
+                    data-easy-lyric
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="mt-1.5 min-h-[48px] w-full rounded-2xl border-2 border-line bg-surface px-2 text-[0.86rem] font-extrabold"
+                  onClick={easyToggleRest}
+                  data-easy-rest-toggle
+                >
+                  쉼표로 바꾸기
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="mt-1.5 min-h-[48px] w-full rounded-2xl border-2 border-line bg-surface px-2 text-[0.86rem] font-extrabold"
+                onClick={easyToggleRest}
+                data-easy-rest-toggle
+              >
+                음표로 바꾸기
+              </button>
+            )}
+          </div>
+        ) : (
+          <p className="mt-2 rounded-xl border border-dashed border-line bg-surface2 px-2.5 py-2 text-[0.82rem] font-bold text-muted" data-easy-hint>
+            👆 ① 위에서 고칠 음표를 누르면 <b>▲ 올리기 · ▼ 내리기 · 가사 고치기</b> 버튼이 여기에 나타나요.
+          </p>
+        )}
+
+        <div className="mt-2 grid gap-1.5">
+          <button
+            type="button"
+            className="btn min-h-[52px] w-full rounded-2xl px-3 text-[1rem] font-black disabled:opacity-50"
+            onClick={() => void save()}
+            disabled={saving || reverting || !dirty}
+            data-easy-save
+          >
+            {saving ? "저장 중… (악보 다시 그리는 중)" : dirty ? "💾 저장하기" : edited ? `✅ 저장됨 (수정본 ${edited.revised}회차)` : "💾 저장하기 (바꾼 내용 없음)"}
+          </button>
+          {dirty || undoCount > 0 ? (
+            <button
+              type="button"
+              className="btn-sub min-h-[46px] w-full rounded-2xl px-3 text-[0.86rem] font-extrabold disabled:opacity-40"
+              onClick={undoLast}
+              disabled={undoCount === 0 || saving}
+              data-easy-undo
+            >
+              ↩ 방금 한 수정 되돌리기{undoCount > 0 ? ` (${undoCount}번)` : ""}
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      <details className="mt-2 rounded-[12px] border border-line bg-surface" data-score-advanced>
+        <summary className="cursor-pointer px-2.5 py-2 text-[0.8rem] font-extrabold">🔧 자세히 고치기 — 음이름·임시표·길이·코드·조옮김·검산 재생·4부 연습·파일</summary>
+        <div className="px-1 pb-1">
 
       {/* AI 자체 검산 요약 바 */}
       {summary ? (
@@ -949,17 +1306,6 @@ export default function ScoreEditor({
           ) : null}
           <span className="w-full text-[0.62rem] text-muted">화성학 규칙 기반 자동 교정(음역·성부 교차·불협화음·병행 5·8도)이며 예술적 대위법이 아닙니다. 소프라노(원곡 멜로디)는 건드리지 않습니다.</span>
         </div>
-      ) : null}
-
-      {err ? (
-        <p role="alert" className="mt-2 rounded-[10px] border border-danger bg-danger/10 px-2.5 py-1.5 text-[0.76rem] font-semibold text-danger">
-          {err}
-        </p>
-      ) : null}
-      {msg ? (
-        <p role="status" className="mt-2 rounded-[10px] border border-good bg-good/10 px-2.5 py-1.5 text-[0.76rem] font-semibold text-good">
-          {msg}
-        </p>
       ) : null}
 
       {Object.keys(files).length > 0 ? (
@@ -1186,6 +1532,7 @@ export default function ScoreEditor({
                 onClick={() => {
                   setVoice(v);
                   setPage(0);
+                  setSelected(null);
                 }}
               >
                 {VOICE_LABEL[v]}
@@ -1412,6 +1759,8 @@ export default function ScoreEditor({
       <p className="mt-2 text-[0.68rem] leading-relaxed text-muted">
         고치고 <b>저장</b>을 누르면 수정본으로 PDF·MusicXML·요약 PDF·MIDI·L/R 검산 음원을 다시 만들어 드립니다. 수정·저장은 악보 횟수를 차감하지 않습니다(저장은 1시간 20번, 하루 40번까지). 처음 초안은 그대로 남아 있어 언제든 되돌릴 수 있습니다. MuseScore에서 더 세밀하게 고치려면 MusicXML을 내려받으세요.
       </p>
+        </div>
+      </details>
     </div>
   );
 }

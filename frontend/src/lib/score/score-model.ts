@@ -509,18 +509,90 @@ export function normalizeScore(input: unknown): NormalizeResult {
   return { ok: true, score };
 }
 
-/** 편집기에서 길이를 바꾼 뒤 그 마디만 다시 정리 */
-export function withNormalizedBar(score: ScoreJson, voice: "melody" | "S" | "A" | "T" | "B", index: number, bar: ScoreBar): ScoreJson {
+/** 편집기가 한 마디를 정규화해 넣는 목소리 — "DS"·"DA" 는 2부(S+A)의 소프라노·알토 */
+export type EditableVoice = "melody" | "S" | "A" | "T" | "B" | "DS" | "DA";
+
+/** 편집기에서 한 마디를 정규화해 넣는다(1부 멜로디 · 4부 SATB · 2부 듀엣 모두). */
+export function setVoiceBar(score: ScoreJson, voice: EditableVoice, index: number, bar: ScoreBar): ScoreJson {
   const nb = normalizeBar(bar, score.beats);
   if (voice === "melody") {
     const bars = score.bars.slice();
     bars[index] = nb;
     return { ...score, bars };
   }
+  if (voice === "DS" || voice === "DA") {
+    if (!score.duet) return score;
+    const key = voice === "DS" ? "S" : "A";
+    const duet = { ...score.duet, [key]: score.duet[key].slice() };
+    duet[key][index] = nb;
+    return { ...score, duet };
+  }
   if (!score.satb) return score;
   const satb = { ...score.satb, [voice]: score.satb[voice].slice() };
   satb[voice][index] = nb;
   return { ...score, satb };
+}
+
+/** 편집기에서 길이를 바꾼 뒤 그 마디만 다시 정리 */
+export function withNormalizedBar(score: ScoreJson, voice: "melody" | "S" | "A" | "T" | "B", index: number, bar: ScoreBar): ScoreJson {
+  return setVoiceBar(score, voice, index, bar);
+}
+
+/* ------------------------------------------------------------ 1부 멜로디 ↔ 소프라노(4부 S · 2부 S) 함께 고치기 */
+/** 두 마디의 음(높이·길이·가사·붙임줄)이 같은지 — 신뢰도·issue 같은 메타는 견주지 않는다 */
+export function sameNoteList(a: ScoreEvent[], b: ScoreEvent[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i];
+    const y = b[i];
+    if (Boolean(x.rest) !== Boolean(y.rest)) return false;
+    if (x.rest) {
+      if ((x.pos ?? 0) !== (y.pos ?? 0) || x.dur !== y.dur) return false;
+      continue;
+    }
+    if (x.step !== y.step || (x.alter ?? 0) !== (y.alter ?? 0) || (x.octave ?? 4) !== (y.octave ?? 4)) return false;
+    if ((x.lyric ?? "") !== (y.lyric ?? "")) return false;
+    if (x.dur !== y.dur || (x.pos ?? 0) !== (y.pos ?? 0) || (x.tie ?? null) !== (y.tie ?? null)) return false;
+  }
+  return true;
+}
+
+/** 고친 마디의 음을 같은 소프라노 자리(4부 S · 2부 S · 1부 멜로디)에 그대로 옮겨 넣는다 — 그 자리의 코드는 그대로 둔다 */
+function copyBarToTwin(prev: ScoreJson, cur: ScoreJson, from: "melody" | "S", to: "satbS" | "duetS" | "melody", bi: number): ScoreJson {
+  const events = from === "melody" ? cur.bars[bi].events : (cur.satb?.S[bi]?.events ?? []);
+  if (to === "melody") {
+    const n = setVoiceBar(cur, "melody", bi, { events, chords: prev.bars[bi].chords });
+    return { ...n, bars: fixTies(n.bars) };
+  }
+  if (to === "satbS") {
+    if (!cur.satb || !prev.satb) return cur;
+    const n = setVoiceBar(cur, "S", bi, { events, chords: prev.satb.S[bi].chords });
+    return n.satb ? { ...n, satb: { ...n.satb, S: fixTies(n.satb.S) } } : n;
+  }
+  if (!cur.duet || !prev.duet) return cur;
+  const n = setVoiceBar(cur, "DS", bi, { events, chords: prev.duet.S[bi].chords });
+  return n.duet ? { ...n, duet: { ...n.duet, S: fixTies(n.duet.S) } } : n;
+}
+
+/** 멜로디와 같았던 소프라노(4부 S·2부 S)에 같은 수정을 자동 반영한다 — 따로 고쳐 둔 소프라노는 건드리지 않는다.
+ *  예전에는 기본 ‘멜로디’ 탭에서 가사·음정을 고쳐 저장하면 1부 PDF만 바뀌고 혼성 4부 소프라노는 옛 음·가사 그대로 남았다. */
+export function syncSopranoTwins(prev: ScoreJson, next: ScoreJson, voice: "melody" | "S" | "A" | "T" | "B"): ScoreJson {
+  let out = next;
+  const n = next.bars.length;
+  if (voice === "melody") {
+    for (let k = 0; k < n; k += 1) {
+      if (sameNoteList(prev.bars[k].events, next.bars[k].events)) continue;
+      if (prev.satb && out.satb && sameNoteList(prev.bars[k].events, prev.satb.S[k].events)) out = copyBarToTwin(prev, out, "melody", "satbS", k);
+      if (prev.duet && out.duet && sameNoteList(prev.bars[k].events, prev.duet.S[k].events)) out = copyBarToTwin(prev, out, "melody", "duetS", k);
+    }
+  } else if (voice === "S" && prev.satb && next.satb) {
+    for (let k = 0; k < n; k += 1) {
+      if (sameNoteList(prev.satb.S[k].events, next.satb.S[k].events)) continue;
+      if (sameNoteList(prev.bars[k].events, prev.satb.S[k].events)) out = copyBarToTwin(prev, out, "S", "melody", k);
+      if (prev.duet && out.duet && sameNoteList(prev.satb.S[k].events, prev.duet.S[k].events)) out = copyBarToTwin(prev, out, "S", "duetS", k);
+    }
+  }
+  return out;
 }
 
 export function getVoiceBars(score: ScoreJson, voice: "melody" | "S" | "A" | "T" | "B"): ScoreBar[] {

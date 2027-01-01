@@ -6,7 +6,7 @@
  */
 import { NextResponse } from "next/server";
 import { getUserId } from "@/lib/score/score-adapter";
-import { allFiles, allFilesChecked, audioToken, db, deleteRevision, renderKeysFor, renderScore, signedGetUrl, staticKeyOf, streamFilesFor } from "@/lib/score/score-server";
+import { allFiles, allFilesChecked, audioToken, db, deleteRevision, renderKeysFor, renderScore, signedGetUrl, staticKeyOf, STATIC_KEYS, streamFilesFor } from "@/lib/score/score-server";
 import { draftOf, loadOwnedJob, resultFiles } from "@/lib/score/score-jobs";
 import { normalizeScore, type ScoreJson } from "@/lib/score/score-model";
 
@@ -126,7 +126,9 @@ export async function PUT(req: Request, ctx: { params: Promise<{ jobId: string }
     return NextResponse.json({ code: done?.code === "stale" ? "save_busy" : "server" }, { status: done?.code === "stale" ? 409 : 500 });
   }
   if (done.old_rev) await deleteRevision(job.id, done.old_rev);
-  const files = await allFiles(job.id, rendered.files, job.title, rev);
+  // 보컬·반주 스템은 다시 그리지 않고 제자리 파일을 그대로 가리킨다 — 저장 응답에서 빠뜨리면 화면의 파일 목록에서 사라진다
+  const staticKeys = resultFiles(job).filter((k) => (STATIC_KEYS as string[]).includes(k));
+  const files = await allFiles(job.id, [...rendered.files, ...staticKeys], job.title, rev);
   // 실제로 만들어지지 않은 파일이 있으면 숨기지 않고 missingFiles 로 알린다(초안 음원으로 대신 보여 주지 않는다)
   const expectedKeys = renderKeysFor(score, Boolean(renderOpts.vocalUrl && renderOpts.timing));
   const missingFiles = expectedKeys.filter((k) => !rendered.files.includes(k));

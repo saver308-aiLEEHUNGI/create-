@@ -834,7 +834,7 @@ export function ScoreStudioView() {
                     {j.has_score ? (
                       <button
                         type="button"
-                        className="btn-sub mt-1.5 px-2.5 py-1.5 text-[0.74rem]"
+                        className="btn-sub mt-1.5 min-h-[46px] px-3 py-2 text-[0.82rem] font-extrabold"
                         onClick={() => void openEditor(j.id)}
                         disabled={loadingJob === j.id}
                         data-score-edit={j.id}
