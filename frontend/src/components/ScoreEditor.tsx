@@ -13,6 +13,7 @@ import {
   ALLOWED_DUR,
   ALTER_SIGN,
   DUR_LABEL,
+  DUR_NAME,
   barOverflowInfo,
   ISSUE_LABEL,
   SATB_ORIGIN_NOTE,
@@ -21,6 +22,9 @@ import {
   fixTies,
   fromMidi,
   getVoiceBars,
+  halfDurOf,
+  mergePairAt,
+  mergeSameTiePairs,
   midiOf,
   normalizeScore,
   noteDisplay,
@@ -28,11 +32,14 @@ import {
   parseChord,
   patchPitch,
   sameNoteList,
+  sameTiePairs,
+  splitEventAt,
   syncSopranoTwins,
   transposeOctave,
   transposeScore,
   withNormalizedBar,
   type Alter,
+  type MergeOutcome,
   type NoteStep,
   type ScoreBar,
   type ScoreEvent,
@@ -74,6 +81,30 @@ const SAVE_ERR: Record<string, string> = {
 function overflowMessage(barIndex: number, voice: string, total: number, limit: number): string {
   const v = VOICE_LABEL[voice] ? `(${VOICE_LABEL[voice]})` : "";
   return `${barIndex + 1}번 마디${v}: 음표 길이 합이 ${total}칸으로 한 마디(${limit}칸)를 넘어 바꿀 수 없습니다. 줄이지 않아 막았습니다 — 다른 음의 길이를 먼저 줄여 주세요. (쉼표는 남은 자리에 자동으로 맞춰집니다)`;
+}
+
+/** ✂️ 쪼개기가 안 될 때의 이유 문구 */
+function splitFailText(code: "no_event" | "rest" | "bad_dur" | "too_many", dur: number): string {
+  if (code === "rest") return "쉼표는 쪼갤 수 없어요 — 쉼표는 남은 자리를 자동으로 채우므로 나뉜 채로 남지 않아요. ‘음표로 바꾸기’를 누르면 그 자리에 음표가 생겨요.";
+  if (code === "bad_dur") {
+    return dur <= 1 ? "16분음표는 가장 짧은 음표라 더 쪼갤 수 없어요." : `${DUR_NAME[dur] ?? `${dur}칸`}은(는) 반으로 나눈 길이가 음표 길이가 아니어서 쪼갤 수 없어요.`;
+  }
+  if (code === "too_many") return "이 마디에 음표가 너무 많아 더 쪼갤 수 없어요.";
+  return "쪼갤 음표를 찾지 못했어요 — 음표를 다시 눌러 주세요.";
+}
+
+/** 🔗 합치기가 안 될 때의 이유 문구 — 왜 안 되는지 그 자리에서 알려 준다 */
+function mergeFailText(side: "prev" | "next", code: "no_pair" | "rest" | "bad_sum", events: ScoreEvent[], pairStart: number, ev: ScoreEvent): string {
+  const iw = side === "prev" ? "앞" : "뒤";
+  if (code === "rest") return `${iw} 음이 쉼표라 합칠 수 없어요 — 음표끼리만 합쳐요(쉼표를 음표로 바꾸려면 그 쉼표를 누르고 ‘음표로 바꾸기’).`;
+  if (code === "bad_sum") {
+    const a = events[pairStart]?.dur ?? 0;
+    const b = events[pairStart + 1]?.dur ?? 0;
+    return `두 음 길이의 합(${a}+${b}=${a + b}칸)은 음표 하나로 만들 수 없어요(온음·점2분·2분·점4분·4분·점8분·8분·16분표만 가능).`;
+  }
+  if (side === "prev" && (ev.tie === "stop" || ev.tie === "continue")) return "앞 마디에서 붙임줄이 이어져 온 마디 첫 음이에요 — 마디를 넘는 붙임줄은 마디 수가 바뀌지 않게 여기서는 합칠 수 없어요.";
+  if (side === "next" && (ev.tie === "start" || ev.tie === "continue")) return "다음 마디로 붙임줄이 이어지는 마디 마지막 음이에요 — 마디를 넘는 붙임줄은 마디 수가 바뀌지 않게 여기서는 합칠 수 없어요.";
+  return side === "prev" ? "이 마디 첫 음이라 앞 음이 없어요." : "이 마디 마지막 음이라 뒤 음이 없어요.";
 }
 
 /* ------------------------------------------------------------ 재생 합성·음정 고정(피치 유지) 시간 늘이기 */
@@ -687,6 +718,12 @@ export default function ScoreEditor({
     stopPlayback(true);
     setScore(last.score);
     setOctaveUsed(last.octaveUsed);
+    // 되돌리기로 음표 수가 바뀌면(쪼개기·합치기) 골라 둔 자리가 없어졌을 수 있다 — 없으면 고른 표시를 푼다
+    setSelected((s) => {
+      if (!s) return s;
+      const b = getVoiceBars(last.score, voice)[s.bi];
+      return b && b.events[s.ei] ? s : null;
+    });
     setErr("");
     setMsg("방금 한 수정을 되돌렸어요.");
     setDirty(JSON.stringify(last.score) !== baselineRef.current);
@@ -894,8 +931,88 @@ export default function ScoreEditor({
 
   function easyToggleRest() {
     if (locked || !selected) return;
-    toggleRest(selected.bi, selected.ei);
-    markFlash(selected.bi, selected.ei);
+    const { bi, ei } = selected;
+    const wasRest = Boolean(selEv?.rest);
+    const dur = selEv?.dur ?? 4;
+    toggleRest(bi, ei);
+    if (wasRest) {
+      markFlash(bi, ei);
+      setMsg(`${easySafeBar + 1}번 마디 ${ei + 1}번째에 ${DUR_NAME[dur] ?? `${dur}칸`} 음표를 넣었어요. 이어서 ▲·▼ 반음 버튼으로 음정을 맞춰 보세요.`);
+    } else {
+      // 쉼표로 바꾸면 그 자리는 빈칸이 된다 — 고른 표시를 풀어 바로 다음 음표를 누를 수 있게 한다(되돌리기는 그대로)
+      setSelected(null);
+      setMsg(`${easySafeBar + 1}번 마디 ${ei + 1}번째 음을 쉼표로 바꿨어요(그 자리 ${DUR_NAME[dur] ?? `${dur}칸`}). 같은 자리에 다시 음표를 넣으려면 그 쉼표를 누르고 ‘음표로 바꾸기’를 누르세요.`);
+    }
+  }
+
+  /** ✂️ 고른 음표를 같은 높이의 반쪽 둘로 나눈다 — 마디 총 길이는 그대로(되돌리기 1번) */
+  function easySplit() {
+    if (locked || !selected || !selEv) return;
+    const { bi, ei } = selected;
+    const bar = bars[bi];
+    if (!bar) return;
+    const r = splitEventAt(bar.events, ei);
+    if (!r.ok) {
+      setErr(splitFailText(r.code, selEv.dur));
+      setMsg("");
+      return;
+    }
+    const wasDur = selEv.dur;
+    const h = halfDurOf(wasDur) ?? Math.floor(wasDur / 2);
+    setErr("");
+    setBar(bi, { events: r.events, chords: bar.chords }, true);
+    // 앞 음을 고른 채로 둔다 — 새로 생긴 뒷음은 바로 오른쪽(ei+2번째)에 있어 이어서 누를 수 있다
+    setSelected({ bi, ei: r.front });
+    markFlash(bi, r.front);
+    setMsg(
+      `${bi + 1}번 마디 ${ei + 1}번째 ${DUR_NAME[wasDur] ?? "음표"}를 ${DUR_NAME[h] ?? `${h}칸`} 2개로 쪼갰어요(마디 총 길이는 그대로). 새 뒷음(${ei + 2}번째)은 같은 높이 ${noteDisplay(selEv)} · 빈 가사로 만들었어요 — 오른쪽에 새로 생긴 ${ei + 2}번째 음을 눌러 고치면 돼요.`,
+    );
+  }
+
+  /** 🔗 고른 음표를 이웃 음표와 하나로 합친다 — prev: ◀ 앞 음으로(앞 음 높이·가사 유지), next: 뒤 음으로 ▶(뒤 음 높이·가사 유지) */
+  function easyMerge(side: "prev" | "next") {
+    if (locked || !selected || !selEv) return;
+    const { bi, ei } = selected;
+    const bar = bars[bi];
+    if (!bar) return;
+    const pairStart = side === "prev" ? ei - 1 : ei;
+    const keep = side === "prev" ? "a" : "b";
+    const r = mergePairAt(bar.events, pairStart, keep);
+    if (!r.ok) {
+      setErr(mergeFailText(side, r.code, bar.events, pairStart, selEv));
+      setMsg("");
+      return;
+    }
+    const merged = r.events[r.index];
+    setErr("");
+    setBar(bi, { events: r.events, chords: bar.chords }, true);
+    // 합친 음을 자동으로 고른다 → 바로 아래 ▲ 반음 올리기·▼ 반음 내리기로 음정을 고칠 수 있다
+    setSelected({ bi, ei: r.index });
+    markFlash(bi, r.index);
+    let m = `${bi + 1}번 마디 ${r.index + 1}번째 음을 ${DUR_NAME[merged.dur] ?? `${merged.dur}칸`} 하나로 합쳤어요(높이 ${noteDisplay(merged)}). 합친 음이 골라진 채로 있어요 — ▲ 반음 올리기·▼ 반음 내리기로 음정을 바로 고치세요(마디 총 길이는 그대로예요).`;
+    if (r.droppedLyric) m += ` 두 음의 가사가 달라 이 음의 가사 ‘${merged.lyric ?? ""}’만 남기고 ‘${r.droppedLyric}’ 가사는 지워졌어요 — 필요하면 가사 칸에 다시 넣어 주세요.`;
+    setMsg(m);
+  }
+
+  /** ♩ 같은 높이 붙임줄(tie)로 나뉜 음표를 한 마디 안에서 모두 하나로 정리한다 — 높이가 다른 이음줄은 사람이 정해야 하므로 건드리지 않는다 */
+  function easyCleanTies() {
+    if (locked) return;
+    const bi = easySafeBar;
+    const bar = bars[bi];
+    if (!bar) return;
+    const r = mergeSameTiePairs(bar.events);
+    if (!r.count) return;
+    setErr("");
+    setBar(bi, { events: r.events, chords: bar.chords }, true);
+    if (r.firstIndex !== null) {
+      setSelected({ bi, ei: r.firstIndex });
+      markFlash(bi, r.firstIndex);
+    } else {
+      setSelected(null);
+    }
+    setMsg(
+      `${bi + 1}번 마디의 같은 높이 붙임줄 ${r.count}곳을 음표 하나로 정리했어요(마디 총 길이는 그대로). 높이가 다른 이음줄은 사람이 정해야 해서 건드리지 않았어요 — 그런 두 음은 하나를 누르고 ◀ 앞 음으로 합치기·뒤 음으로 합치기 ▶로 합치세요.`,
+    );
   }
 
   async function save() {
@@ -982,6 +1099,19 @@ export default function ScoreEditor({
   const easySafeBar = Math.max(0, Math.min(easyBar, bars.length - 1));
   const easyEvents = bars[easySafeBar]?.events ?? [];
   const selEv = selected && selected.bi === easySafeBar ? (easyEvents[selected.ei] ?? null) : null;
+  /* 쉬운 고치기 — ✂️ 쪼개기·🔗 합치기 가능 여부(고른 음 기준). 할 수 있는 것만 버튼이 켜지고, 안 되면 이유를 버튼 아래에 적는다 */
+  const selPrevEv = selEv && selected && selected.ei > 0 ? (easyEvents[selected.ei - 1] ?? null) : null;
+  const selNextEv = selEv && selected && selected.ei + 1 < easyEvents.length ? (easyEvents[selected.ei + 1] ?? null) : null;
+  const splitTry = selEv && selected ? splitEventAt(easyEvents, selected.ei) : null;
+  const mergePrevTry: MergeOutcome | null = selEv && selected ? mergePairAt(easyEvents, selected.ei - 1, "a") : null;
+  const mergeNextTry: MergeOutcome | null = selEv && selected ? mergePairAt(easyEvents, selected.ei, "b") : null;
+  const tieCleanInfo = mergeSameTiePairs(easyEvents);
+  const splitWhy = selEv && selected && splitTry && !splitTry.ok ? splitFailText(splitTry.code, selEv.dur) : "";
+  const mergeReasons: string[] = [];
+  if (selEv && selected && !selEv.rest) {
+    if (mergePrevTry && !mergePrevTry.ok) mergeReasons.push(`◀ ${mergeFailText("prev", mergePrevTry.code, easyEvents, selected.ei - 1, selEv)}`);
+    if (mergeNextTry && !mergeNextTry.ok) mergeReasons.push(`▶ ${mergeFailText("next", mergeNextTry.code, easyEvents, selected.ei, selEv)}`);
+  }
 
   return (
     <div className="mt-2 rounded-[14px] border border-line bg-surface2 p-2.5 sm:p-3" data-score-editor>
@@ -1043,10 +1173,13 @@ export default function ScoreEditor({
         <ol className="mt-1.5 grid gap-0.5 text-[0.86rem] font-bold leading-snug">
           <li>① 고칠 음표를 누르기</li>
           <li>
-            ② <span className="text-primary">▲ 올리기</span> · <span className="text-primary">▼ 내리기</span> · 가사 고치기
+            ② <span className="text-primary">▲ 올리기</span> · <span className="text-primary">▼ 내리기</span> · ✂️ 쪼개기 · 🔗 합치기 · 가사 고치기
           </li>
           <li>③ [💾 저장] 누르기 — 저장 전까지 최근 25번까지 되돌릴 수 있어요</li>
         </ol>
+        <p className="mt-1 rounded-[10px] border border-line bg-surface2 px-2 py-1 text-[0.76rem] font-semibold leading-snug text-muted" data-easy-len-guide>
+          ✂️ 쪼개기 = 한 음을 반으로 나누기 · 🔗 합치기 = 고른 음과 앞·뒤 음을 하나로 합치기(♪♪ → ♩). 합친 음은 자동으로 골라져 바로 ▲·▼로 음정을 고칠 수 있어요.
+        </p>
 
         {hasSatb ? (
           <div className="mt-2" role="group" aria-label="쉬운 편집 — 고칠 부분" data-easy-voices>
@@ -1169,82 +1302,153 @@ export default function ScoreEditor({
           })}
         </div>
 
+        {tieCleanInfo.count > 0 ? (
+          <button
+            type="button"
+            className="mt-1.5 min-h-[48px] w-full rounded-2xl border-2 border-dashed border-primary/60 bg-primary/5 px-2 text-[0.88rem] font-extrabold text-primary disabled:opacity-40"
+            onClick={easyCleanTies}
+            data-easy-tie-clean
+          >
+            ♩ 같은 음 붙임줄 정리 — 이 마디 {tieCleanInfo.count}곳을 음표 하나로
+          </button>
+        ) : null}
+
         {selEv && selected ? (
           <div className="mt-2 rounded-2xl border-2 border-primary/50 bg-surface2 p-2" data-easy-panel>
             <div className="text-[0.9rem] font-extrabold" data-easy-selected-label>
-              ② 고른 음: {easySafeBar + 1}번 마디 {selected.ei + 1}번째 — {selEv.rest ? "쉼표" : `${noteDisplay(selEv)} · 가사 “${selEv.lyric ?? ""}”`}
+              ② 고른 음: {easySafeBar + 1}번 마디 {selected.ei + 1}번째 — {selEv.rest ? "쉼표" : `${noteDisplay(selEv)} · 가사 “${selEv.lyric ?? ""}”`}{" "}
+              <span className="text-[0.78rem] font-bold text-muted">({DUR_NAME[selEv.dur] ?? `${selEv.dur}칸`})</span>
             </div>
             {!selEv.rest ? (
-              <>
-                <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    className="min-h-[56px] rounded-2xl border-2 border-line bg-surface px-2 text-[0.95rem] font-extrabold"
-                    onClick={() => easyShiftPitch(-1)}
-                    data-easy-down
-                  >
-                    ▼ 반음 내리기
-                  </button>
-                  <button
-                    type="button"
-                    className="min-h-[56px] rounded-2xl border-2 border-line bg-surface px-2 text-[0.95rem] font-extrabold"
-                    onClick={() => easyShiftPitch(1)}
-                    data-easy-up
-                  >
-                    ▲ 반음 올리기
-                  </button>
-                  <button
-                    type="button"
-                    className="min-h-[48px] rounded-2xl border-2 border-line bg-surface px-2 text-[0.86rem] font-extrabold"
-                    onClick={() => easyShiftOctave(-1)}
-                    data-easy-oct-down
-                  >
-                    ▼ 한 옥타브 낮게
-                  </button>
-                  <button
-                    type="button"
-                    className="min-h-[48px] rounded-2xl border-2 border-line bg-surface px-2 text-[0.86rem] font-extrabold"
-                    onClick={() => easyShiftOctave(1)}
-                    data-easy-oct-up
-                  >
-                    ▲ 한 옥타브 높게
-                  </button>
-                </div>
-                <label className="mt-2 block text-[0.84rem] font-extrabold">
-                  가사 고치기
-                  <input
-                    aria-label="쉬운 편집 가사"
-                    className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-line bg-surface px-3 text-[1rem] font-bold"
-                    maxLength={16}
-                    placeholder="이 음의 가사"
-                    value={selEv.lyric ?? ""}
-                    onChange={(e) => patchEvent(selected.bi, selected.ei, (x) => ({ ...x, lyric: e.target.value }), false, `lyric:${voice}:${selected.bi}:${selected.ei}`)}
-                    data-easy-lyric
-                  />
-                </label>
+              <div className="mt-1.5 grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
-                  className="mt-1.5 min-h-[48px] w-full rounded-2xl border-2 border-line bg-surface px-2 text-[0.86rem] font-extrabold"
-                  onClick={easyToggleRest}
-                  data-easy-rest-toggle
+                  className="min-h-[56px] rounded-2xl border-2 border-line bg-surface px-2 text-[0.95rem] font-extrabold"
+                  onClick={() => easyShiftPitch(-1)}
+                  data-easy-down
                 >
-                  쉼표로 바꾸기
+                  ▼ 반음 내리기
                 </button>
-              </>
-            ) : (
+                <button
+                  type="button"
+                  className="min-h-[56px] rounded-2xl border-2 border-line bg-surface px-2 text-[0.95rem] font-extrabold"
+                  onClick={() => easyShiftPitch(1)}
+                  data-easy-up
+                >
+                  ▲ 반음 올리기
+                </button>
+                <button
+                  type="button"
+                  className="min-h-[48px] rounded-2xl border-2 border-line bg-surface px-2 text-[0.86rem] font-extrabold"
+                  onClick={() => easyShiftOctave(-1)}
+                  data-easy-oct-down
+                >
+                  ▼ 한 옥타브 낮게
+                </button>
+                <button
+                  type="button"
+                  className="min-h-[48px] rounded-2xl border-2 border-line bg-surface px-2 text-[0.86rem] font-extrabold"
+                  onClick={() => easyShiftOctave(1)}
+                  data-easy-oct-up
+                >
+                  ▲ 한 옥타브 높게
+                </button>
+              </div>
+            ) : null}
+
+            {/* ✂️ 쪼개기 · 🔗 합치기 — 고른 음 기준, 마디 총 길이는 그대로 */}
+            <div className="mt-2 rounded-xl border-2 border-line bg-surface p-2" data-easy-len>
+              <div className="text-[0.86rem] font-extrabold">
+                ✂️ 쪼개기 · 🔗 합치기 <span className="text-[0.68rem] font-bold text-muted">— 마디 총 길이는 그대로</span>
+              </div>
               <button
                 type="button"
-                className="mt-1.5 min-h-[48px] w-full rounded-2xl border-2 border-line bg-surface px-2 text-[0.86rem] font-extrabold"
-                onClick={easyToggleRest}
-                data-easy-rest-toggle
+                className="mt-1.5 min-h-[52px] w-full rounded-2xl border-2 border-line bg-surface px-2 text-[0.92rem] font-extrabold disabled:opacity-40"
+                onClick={easySplit}
+                disabled={!splitTry || !splitTry.ok}
+                data-easy-split
               >
-                음표로 바꾸기
+                ✂️ 반으로 쪼개기{splitTry && splitTry.ok && selEv ? ` — ${DUR_NAME[selEv.dur]} → ${DUR_NAME[halfDurOf(selEv.dur) ?? 0]} 2개` : ""}
               </button>
-            )}
+              {splitWhy ? (
+                <p className="mt-1 text-[0.72rem] font-semibold leading-snug text-gold" data-easy-split-why>
+                  {splitWhy}
+                </p>
+              ) : (
+                <p className="mt-1 text-[0.7rem] leading-snug text-muted">
+                  고른 음을 같은 높이의 두 음으로 반씩 나눠요 — 가사는 앞 음에 남고, 새 뒷음은 빈 가사예요.
+                </p>
+              )}
+              {!selEv.rest ? (
+                <>
+                  <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      className="min-h-[56px] rounded-2xl border-2 border-line bg-surface px-1.5 text-[0.86rem] font-extrabold disabled:opacity-40"
+                      onClick={() => easyMerge("prev")}
+                      disabled={!mergePrevTry || !mergePrevTry.ok}
+                      data-easy-merge-prev
+                    >
+                      ◀ 앞 음으로 합치기
+                      <span className="block text-[0.7rem] font-bold text-muted">
+                        {selPrevEv ? (selPrevEv.rest ? "앞이 쉼표" : `${noteDisplay(selPrevEv)} 높이·가사`) : "이 마디 첫 음"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="min-h-[56px] rounded-2xl border-2 border-line bg-surface px-1.5 text-[0.86rem] font-extrabold disabled:opacity-40"
+                      onClick={() => easyMerge("next")}
+                      disabled={!mergeNextTry || !mergeNextTry.ok}
+                      data-easy-merge-next
+                    >
+                      뒤 음으로 합치기 ▶
+                      <span className="block text-[0.7rem] font-bold text-muted">
+                        {selNextEv ? (selNextEv.rest ? "뒤가 쉼표" : `${noteDisplay(selNextEv)} 높이·가사`) : "이 마디 마지막 음"}
+                      </span>
+                    </button>
+                  </div>
+                  {mergeReasons.length > 0 ? (
+                    <p className="mt-1 text-[0.72rem] font-semibold leading-snug text-gold" data-easy-merge-why>
+                      {mergeReasons.join(" ")}
+                    </p>
+                  ) : null}
+                  <p className="mt-1 text-[0.7rem] leading-snug text-muted">
+                    ◀은 앞 음 높이·가사로, ▶는 뒤 음 높이·가사로 하나가 돼요(이음줄·붙임줄도 정리). 합친 음은 자동으로 골라져 바로 ▲·▼ 반음 버튼으로 음정을 고칠 수 있어요.
+                  </p>
+                </>
+              ) : (
+                <p className="mt-1 text-[0.72rem] font-semibold leading-snug text-muted" data-easy-merge-rest-note>
+                  쉼표는 합칠 수 없어요 — 아래 ‘음표로 바꾸기’를 누르면 그 자리에 음표가 생기고, 그다음 쪼개기·합치기를 할 수 있어요.
+                </p>
+              )}
+            </div>
+
+            {!selEv.rest ? (
+              <label className="mt-2 block text-[0.84rem] font-extrabold">
+                가사 고치기
+                <input
+                  aria-label="쉬운 편집 가사"
+                  className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-line bg-surface px-3 text-[1rem] font-bold"
+                  maxLength={16}
+                  placeholder="이 음의 가사"
+                  value={selEv.lyric ?? ""}
+                  onChange={(e) => patchEvent(selected.bi, selected.ei, (x) => ({ ...x, lyric: e.target.value }), false, `lyric:${voice}:${selected.bi}:${selected.ei}`)}
+                  data-easy-lyric
+                />
+              </label>
+            ) : null}
+            <button
+              type="button"
+              className="mt-1.5 min-h-[48px] w-full rounded-2xl border-2 border-line bg-surface px-2 text-[0.86rem] font-extrabold"
+              onClick={easyToggleRest}
+              data-easy-rest-toggle
+            >
+              {selEv.rest ? "음표로 바꾸기" : "쉼표로 바꾸기"}
+            </button>
           </div>
         ) : (
           <p className="mt-2 rounded-xl border border-dashed border-line bg-surface2 px-2.5 py-2 text-[0.82rem] font-bold text-muted" data-easy-hint>
-            👆 ① 위에서 고칠 음표를 누르면 <b>▲ 올리기 · ▼ 내리기 · 가사 고치기</b> 버튼이 여기에 나타나요.
+            👆 ① 위에서 고칠 음표를 누르면 <b>▲ 올리기 · ▼ 내리기 · ✂️ 쪼개기 · 🔗 합치기 · 가사 고치기</b> 버튼이 여기에 나타나요.
           </p>
         )}
 

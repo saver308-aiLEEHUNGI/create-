@@ -126,6 +126,17 @@ export const DUR_LABEL: Record<number, string> = {
   2: "8분음표 (0.5박)",
   1: "16분음표 (0.25박)",
 };
+/** 짧은 길이 이름 — 편집기 안내문·버튼에 쓴다(칸 수 없이) */
+export const DUR_NAME: Record<number, string> = {
+  16: "온음표",
+  12: "점2분음표",
+  8: "2분음표",
+  6: "점4분음표",
+  4: "4분음표",
+  3: "점8분음표",
+  2: "8분음표",
+  1: "16분음표",
+};
 export const DUR_TYPE: Record<number, { type: string; dots: number }> = {
   16: { type: "whole", dots: 0 },
   12: { type: "half", dots: 1 },
@@ -379,6 +390,145 @@ export function patchPitch(bars: ScoreBar[], bi: number, ei: number, fn: (ev: Sc
   const { step, alter = 0, octave = 4 } = next;
   const hit = new Set(at.slice(from, to + 1).map(([x, y]) => `${x}-${y}`));
   return bars.map((b, x) => ({ ...b, events: b.events.map((e, y) => (hit.has(`${x}-${y}`) ? { ...e, step, alter, octave, midi: midiOf(step, alter, octave) } : e)) }));
+}
+
+/* ------------------------------------------------------------ 음표 쪼개기 · 합치기 (쉬운 악보 고치기)
+ * 편집기에서 고른 음표를 반으로 나누거나 이웃한 음표와 하나로 합친다.
+ * 두 동작 모두 길이의 합을 그대로 두므로 한 마디 총 길이(beats*4칸)는 바뀌지 않는다.
+ * 원래 events 배열은 건드리지 않고 새 배열을 돌려준다(되돌리기는 편집기 historyRef 가 맡는다). */
+
+/** 반으로 나눌 수 있는 길이면 그 반(半)을, 아니면 null — 짝수이고 반도 허용 길이(16·12·8·6·4·3·2·1)일 때만 */
+export function halfDurOf(d: number): number | null {
+  if (!isDur(d) || d % 2 !== 0) return null;
+  const h = d / 2;
+  return isDur(h) ? h : null;
+}
+
+export type SplitCode = "no_event" | "rest" | "bad_dur" | "too_many";
+export type SplitOutcome = { ok: true; events: ScoreEvent[]; front: number; back: number } | { ok: false; code: SplitCode };
+
+/**
+ * 고른 음표(EVENT 하나)를 같은 높이의 반쪽 음표 둘로 나눈다.
+ * 앞 음이 원래 높이·가사·검산 표시를 그대로 갖고, 새로 생기는 뒷음은 같은 높이·빈 가사(""=null)·검산 표시 없음.
+ * 붙임줄: start → 앞 start·뒤 continue / stop → 앞 continue·뒤 stop / continue → 둘 다 continue — 나눠도 두 붤이 이어져 한 음처럼 들린다.
+ * 쉼표는 normalizeBar 가 남은 자리로 다시 채우므로 나뉜 쉼표가 남지 않는다(편집기에서 안내).
+ */
+export function splitEventAt(events: ScoreEvent[], ei: number): SplitOutcome {
+  const ev = events[ei];
+  if (!ev) return { ok: false, code: "no_event" };
+  if (ev.rest) return { ok: false, code: "rest" };
+  const h = halfDurOf(ev.dur);
+  if (h === null) return { ok: false, code: "bad_dur" };
+  if (events.length >= MAX_EVENTS_PER_BAR - 1) return { ok: false, code: "too_many" };
+  const pos = ev.pos ?? 0;
+  const type = DUR_TYPE[h].type;
+  const dots = DUR_TYPE[h].dots;
+  const inTie = ev.tie === "stop" || ev.tie === "continue";
+  const outTie = ev.tie === "start" || ev.tie === "continue";
+  const step = ev.step ?? "C";
+  const alter = ev.alter ?? 0;
+  const octave = ev.octave ?? 4;
+  // 붙임줄이 있던 음을 나누면 두 붤도 서로 붙임줄로 이어 한 음처럼 들리게 한다(앞·뒤 이웃과의 붙임줄도 그대로)
+  // start→앞 start·뒤 continue / stop→앞 continue·뒤 stop / continue→둘 다 continue / 없음→둘 다 없음
+  const front: ScoreEvent = { ...ev, rest: false, dur: h, pos, type, dots, tie: inTie ? "continue" : outTie ? "start" : null };
+  const back: ScoreEvent = {
+    rest: false,
+    step,
+    alter,
+    octave,
+    midi: ev.midi ?? midiOf(step, alter, octave),
+    dur: h,
+    pos: pos + h,
+    type,
+    dots,
+    lyric: null,
+    tie: outTie ? "continue" : inTie ? "stop" : null,
+  };
+  const next = events.slice();
+  next.splice(ei, 1, front, back);
+  return { ok: true, events: next, front: ei, back: ei + 1 };
+}
+
+export type MergeCode = "no_pair" | "rest" | "bad_sum";
+export type MergeOutcome = { ok: true; events: ScoreEvent[]; index: number; droppedLyric: string | null } | { ok: false; code: MergeCode };
+
+/**
+ * 이웃한 두 음표 events[a] 와 events[a+1] 을 하나로 합친다(한 마디 안에서만).
+ * keep "a" = 앞 음의 높이·가사 유지(◀ 앞 음으로 합치기), "b" = 뒤 음의 높이·가사 유지(뒤 음으로 합치기 ▶).
+ * 길이 = 두 길이의 합(허용 길이 16·12·8·6·4·3·2·1 일 때만). 앞·뒤 음이 이어지던 붙임줄/이음줄 표시는 새 음에서 정리한다.
+ * 한쪽 가사가 비어 있으면 다른 쪽 가사를 살리고, 둘 다 다르게 있으면 keep 쪽을 남기고 버린 가사를 droppedLyric 으로 알린다.
+ */
+export function mergePairAt(events: ScoreEvent[], a: number, keep: "a" | "b" = "a"): MergeOutcome {
+  const A = events[a];
+  const B = events[a + 1];
+  if (!A || !B) return { ok: false, code: "no_pair" };
+  if (A.rest || B.rest) return { ok: false, code: "rest" };
+  const dur = A.dur + B.dur;
+  if (!isDur(dur)) return { ok: false, code: "bad_sum" };
+  const src = keep === "a" ? A : B;
+  const other = keep === "a" ? B : A;
+  const inTie = A.tie === "stop" || A.tie === "continue";
+  const outTie = B.tie === "start" || B.tie === "continue";
+  const own = (src.lyric ?? "").trim();
+  const oth = (other.lyric ?? "").trim();
+  const lyric = own || oth || null;
+  const droppedLyric = own && oth && own !== oth ? oth : null;
+  const confidence = src.confidence ?? other.confidence;
+  const issue = src.issue ?? other.issue;
+  const step = src.step ?? "C";
+  const alter = src.alter ?? 0;
+  const octave = src.octave ?? 4;
+  const merged: ScoreEvent = {
+    rest: false,
+    step,
+    alter,
+    octave,
+    midi: src.midi ?? midiOf(step, alter, octave),
+    dur,
+    pos: A.pos ?? 0,
+    type: DUR_TYPE[dur].type,
+    dots: DUR_TYPE[dur].dots,
+    lyric,
+    tie: inTie && outTie ? "continue" : inTie ? "stop" : outTie ? "start" : null,
+    ...(confidence !== undefined ? { confidence } : {}),
+    ...(issue !== undefined ? { issue } : {}),
+  };
+  const next = events.slice();
+  next.splice(a, 2, merged);
+  return { ok: true, events: next, index: a, droppedLyric };
+}
+
+/** 한 마디 안에서 같은 높이 붙임줄(tie)로 나뉜 이웃 음표 쌍 — 합칠 수 있는 것만. 다른 높이 이음줄은 넣지 않는다 */
+export function sameTiePairs(events: ScoreEvent[]): Array<{ index: number; dur: number }> {
+  const out: Array<{ index: number; dur: number }> = [];
+  for (let i = 0; i + 1 < events.length; i += 1) {
+    const A = events[i];
+    const B = events[i + 1];
+    if (A.rest || B.rest) continue;
+    if ((A.midi ?? Number.NaN) !== (B.midi ?? Number.NaN)) continue;
+    if (!(A.tie === "start" || A.tie === "continue")) continue;
+    if (!(B.tie === "stop" || B.tie === "continue")) continue;
+    const r = mergePairAt(events, i, "a");
+    if (r.ok) out.push({ index: i, dur: A.dur + B.dur });
+  }
+  return out;
+}
+
+/** 같은 높이 붙임줄 쌍을 한 마디 안에서 모두 하나로 정리한다(다른 높이 이음줄은 사람이 판단하므로 두고, 사람이 고를 수 있는 쌍도 아직 남는다) */
+export function mergeSameTiePairs(events: ScoreEvent[]): { events: ScoreEvent[]; count: number; firstIndex: number | null } {
+  let cur = events.slice();
+  let count = 0;
+  let firstIndex: number | null = null;
+  for (let step = 0; step < MAX_EVENTS_PER_BAR; step += 1) {
+    const pairs = sameTiePairs(cur);
+    if (!pairs.length) break;
+    const r = mergePairAt(cur, pairs[0].index, "a");
+    if (!r.ok) break;
+    if (firstIndex === null) firstIndex = r.index;
+    cur = r.events;
+    count += 1;
+  }
+  return { events: cur, count, firstIndex };
 }
 
 /** 회원이 친 코드 글자를 표준 표기로 바꾼다. am→Am, BB→Bb, F#M→F#m, CM7→Cmaj7. 못 알아들으면 null */
