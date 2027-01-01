@@ -3950,7 +3950,7 @@ a.sph-copy {
 }
 
 /* ==================================================================
-   홈 대문 — 간결 히어로 · 6단계 흐름 · 선택형 정보 탭 (2026-12-26)
+   홈 대문 — 간결 히어로 · 7단계 흐름 · 선택형 정보 탭 (2026-12-26)
    ================================================================== */
 .hero-compact {
   padding: clamp(16px, 2.6vw, 30px);
@@ -4024,7 +4024,7 @@ a.sph-copy {
 }
 @media (min-width: 1000px) {
   .flow6-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 14px 14px;
   }
 }
@@ -4032,6 +4032,15 @@ a.sph-copy {
   position: relative;
   min-width: 0;
   display: flex;
+}
+/* 7단계: 모바일 2열에서는 마지막 7번 카드가 한 줄 전체를 써서 빈칸 없이 끝난다 */
+.flow6-grid > li:last-child {
+  grid-column: 1 / -1;
+}
+@media (min-width: 1000px) {
+  .flow6-grid > li:last-child {
+    grid-column: auto;
+  }
 }
 .flow6-step {
   position: relative;
@@ -4107,6 +4116,9 @@ a.sph-copy {
   pointer-events: none;
 }
 .flow6-grid > li:nth-child(2n) .flow6-step::after {
+  display: none;
+}
+.flow6-grid > li:last-child .flow6-step::after {
   display: none;
 }
 @media (min-width: 1000px) {

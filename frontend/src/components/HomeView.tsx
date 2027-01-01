@@ -46,14 +46,15 @@ type FlowStep = {
   needLogin?: boolean;
 };
 
-/** 🧭 서비스 이용 6단계 핵심 흐름 — 누르면 그 단계 화면만 열린다 */
+/** 🧭 서비스 이용 7단계 핵심 흐름 — 누르면 그 단계 화면만 열린다 */
 const FLOW_STEPS: FlowStep[] = [
   { n: 1, emoji: "📤", label: "내 곡 올리기", desc: "완성 WAV 업로드", href: "/room", needLogin: true },
   { n: 2, emoji: "🎛️", label: "자동 믹싱·마스터링", desc: "AI가 음색·음압을 스트리밍 표준으로", href: "/studio" },
-  { n: 3, emoji: "🎧", label: "블라인드 테스트", desc: "회원 5인이 90초 듣고 채점", href: "/blind" },
-  { n: 4, emoji: "🎓", label: "기준 통과 곡 전문가 심사", desc: "전문가 3인 정밀 심사", href: "/expert" },
-  { n: 5, emoji: "📊", label: "기준 통과 곡", desc: "공정차트에 올라가는 곡", href: "/chart" },
-  { n: 6, emoji: "🏪", label: "매장 BGM · 차트 점수 추가", desc: "매장 편성·수익과 차트 점수", href: "/bgm" },
+  { n: 3, emoji: "🤖", label: "AI 자동 테스트", desc: "1차 AI 청음 · 즉시 품질 검사", href: "/room", needLogin: true },
+  { n: 4, emoji: "🎧", label: "블라인드 테스트", desc: "회원 5인이 90초 듣고 채점", href: "/blind" },
+  { n: 5, emoji: "🎓", label: "전문가 심사", desc: "기준 통과 곡 전문가 3인 정밀 심사", href: "/expert" },
+  { n: 6, emoji: "📊", label: "기준 통과 곡", desc: "공정차트에 올라가는 곡", href: "/chart" },
+  { n: 7, emoji: "🏪", label: "매장 BGM · 분류·수익", desc: "매장 편성·수익과 차트 점수", href: "/bgm" },
 ];
 
 const GUIDE = [
@@ -218,7 +219,7 @@ export function HomeView() {
             당신의 AI 음악을, <span className="hero-accent">무대에 올릴 사운드로.</span>
           </h1>
           <p className="hero-sub">
-            Suno 곡을 올리면 믹싱·심사부터 차트·매장 BGM까지 6단계로 이어집니다.
+            Suno 곡을 올리면 믹싱·심사부터 차트·매장 BGM까지 7단계로 이어집니다.
           </p>
           <div className="hero-actions">
             {user ? (
@@ -237,10 +238,10 @@ export function HomeView() {
         </div>
       </section>
 
-      {/* ============ 🧭 서비스 이용 6단계 — 누르면 그 단계 화면만 열린다 ============ */}
-      <section className="flow6" data-flow-6steps aria-labelledby="flow6-title">
+      {/* ============ 🧭 서비스 이용 7단계 — 누르면 그 단계 화면만 열린다 ============ */}
+      <section className="flow6" data-flow-7steps aria-labelledby="flow6-title">
         <div className="flow6-head">
-          <h2 id="flow6-title">🧭 서비스 이용 6단계</h2>
+          <h2 id="flow6-title">🧭 서비스 이용 7단계</h2>
           <p>단계를 누르면 그 화면만 바로 열려요</p>
         </div>
         <ol className="flow6-grid">
