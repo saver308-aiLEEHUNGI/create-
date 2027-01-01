@@ -240,13 +240,6 @@ async def render(request: "Request"):
             tdict = {}
             files = render_score_json(sj, os.path.join(td, "out"), str(d.get("title") or ""), timing=tdict)
             t1 = time.time(); tdict["score_json_total"] = round(t1 - t, 1); tdict["files"] = len(files)
-            if d.get("vocal_url") and d.get("timing"):
-                try:
-                    vp = _download(d["vocal_url"], os.path.join(td, "vocal.mp3"), MAX_BYTES)
-                    files["verify_mp3"] = make_verify_from_file(vp, sj, d["timing"], os.path.join(td, "out", "verify.mp3"))
-                except Exception:
-                    import traceback; traceback.print_exc()
-            t2 = time.time(); tdict["verify"] = round(t2 - t1, 1)
             # 파일 22개를 하나씩 올리면 17초나 걸려 저장이 시간 초과된다 — 병렬로 올린다
             def _put(item):
                 k, p = item
@@ -255,9 +248,23 @@ async def render(request: "Request"):
                 _check_host(u)
                 _http.open(urllib.request.Request(u, open(p, "rb").read(), {"content-type": _ctype(k)}, method="PUT"), timeout=120).read()
             from concurrent.futures import ThreadPoolExecutor
-            with ThreadPoolExecutor(max_workers=8) as ex:
-                list(ex.map(_put, list(files.items())))
-            tdict["upload"] = round(time.time() - t2, 1); tdict["total"] = round(time.time() - t, 1)
+            # 164마디 4부처럼 큰 악보는 올리기만 40초를 넘겨 웹 저장 시간(45초)을 넘겼다.
+            # ① 모든 파일을 한꺼번에(작업 수만큼) 올리고 ② L/R 검산 음원 만들기는 올리기와 동시에 돌린다.
+            ex = ThreadPoolExecutor(max_workers=max(16, len(files) + 1))
+            t2 = time.time()
+            futs = [ex.submit(_put, it) for it in list(files.items())]
+            if d.get("vocal_url") and d.get("timing"):
+                try:
+                    vp = _download(d["vocal_url"], os.path.join(td, "vocal.mp3"), MAX_BYTES)
+                    files["verify_mp3"] = make_verify_from_file(vp, sj, d["timing"], os.path.join(td, "out", "verify.mp3"))
+                    futs.append(ex.submit(_put, ("verify_mp3", files["verify_mp3"])))
+                except Exception:
+                    import traceback; traceback.print_exc()
+            t3 = time.time(); tdict["verify"] = round(t3 - t2, 1)
+            for fut in futs:
+                fut.result()
+            ex.shutdown(wait=True)
+            tdict["upload_with_verify"] = round(time.time() - t2, 1); tdict["total"] = round(time.time() - t, 1)
             try: RENDER_DIAG.put("last", tdict)
             except Exception: pass
         return {"ok": True, "files": sorted(files), "seconds": round(time.time() - t)}
