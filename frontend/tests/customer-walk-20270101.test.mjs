@@ -34,9 +34,9 @@ test("헤더 — 모바일 보조 메뉴의 중복 💳 요금제 알약 제거 
   assert.match(shell, /pathname \|\| ""\)\.startsWith\("\/studio"\) && params\.get\("sph"\) === "1"/);
   assert.match(shell, /\{helperOnlyView \? "✍️ 가사·프롬프트 도우미" : pageLabelOf\(pathname \|\| "\/"\)\}/);
   assert.match(shell, /window\.addEventListener\("kaim:location-label", read\)/);
-  // 화면을 바꿀 때 StudioView 가 알려 주고 주소를 /studio 로 되돌린다
+  // 화면 이름이 바뀌면(sphOnly) StudioView 가 kaim:location-label 로 알려 준다
   const studio = read("../src/components/studio/StudioView.tsx");
-  assert.match(studio, /window\.history\.replaceState\(\{\}, "", "\/studio"\);\s*\n\s*window\.dispatchEvent\(new Event\("kaim:location-label"\)\);/);
+  assert.match(studio, /window\.dispatchEvent\(new Event\("kaim:location-label"\)\);\s*\n\s*\}, \[sphOnly\]\);/);
 });
 
 test("/video — 숏폼 카드는 ‘다른 앱 · 새 탭’이라고 밝히고, 완곡 영상 카드는 그대로 ‘바로 만들기’", () => {
@@ -48,4 +48,17 @@ test("/video — 숏폼 카드는 ‘다른 앱 · 새 탭’이라고 밝히고
   const card = videoHub.slice(videoHub.indexOf('data-video-choice="shortform"'), videoHub.indexOf('data-video-choice="longform"'));
   assert.ok(card.includes('target="_blank"'));
   assert.ok(card.includes('rel="noopener noreferrer"'));
+});
+
+test("/bgm — 준비 중인 업종·시간대 버튼은 선택 색이 바뀌지 않는다 (눌러도 적용되지 않는 걸 색으로 속이지 않기)", () => {
+  const ind = bgm.slice(bgm.indexOf("INDUSTRIES.map((i) => ("), bgm.indexOf("TIMES.map((t) => ("));
+  const tim = bgm.slice(bgm.indexOf("TIMES.map((t) => ("), bgm.indexOf("filterNotice ? ("));
+  for (const block of [ind, tim]) {
+    assert.ok(block.includes('aria-disabled="true"'));
+    assert.ok(block.includes("cursor-not-allowed"));
+    assert.ok(!block.includes("border-primary bg-primary-soft text-primary"), "눌러도 안 되는 필터가 선택된 척하면 안 된다");
+    assert.ok(block.includes("setFilterNotice("));
+  }
+  assert.ok(!bgm.includes("setIndustry(i.id)"));
+  assert.ok(!bgm.includes("setTimeSlot(t.id)"));
 });

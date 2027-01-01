@@ -510,6 +510,39 @@ export function computeEditRatio(original: string, edited: string): number {
 }
 
 const AUTOSAVE_STORAGE_KEY = "kaim:suno-helper:autosave";
+/* ✍️ 쓰던 내용 자동 보관 — 도우미만 보다가 ‘곡 올리기’로 넘어가거나(화면 교체) 잠깐 닫아도 만든 제목·줄거리·가사가 사라지지 않게 이 탭(sessionStorage)에 남긴다 */
+const HELPER_DRAFT_KEY = "kaim:suno-helper:draft:v1";
+
+interface HelperDraftSnapshot {
+  v: 1;
+  genreId?: string;
+  moodId?: string;
+  vocalId?: string;
+  tempo?: string;
+  cleanMix?: boolean;
+  story?: string;
+  songTitle?: string;
+  lang?: string;
+  draft?: { story: string; seed: number; vocalId: string } | null;
+  editedText?: string | null;
+  frozenLyric?: LyricDraftResult | null;
+  aiLyrics?: AiLyricsState | null;
+  noteTitle?: string;
+  provider?: LyricsProvider;
+}
+
+function draftHasContent(d: HelperDraftSnapshot | null | undefined): boolean {
+  if (!d) return false;
+  return Boolean(
+    (d.story && d.story.trim()) ||
+      (d.songTitle && d.songTitle.trim()) ||
+      (d.editedText && d.editedText.trim()) ||
+      d.aiLyrics ||
+      d.draft ||
+      d.frozenLyric ||
+      (d.noteTitle && d.noteTitle.trim()),
+  );
+}
 const KEEP_LYRICS_NOTICE =
   "고친/AI 가사를 유지 중이에요. 예시 가사로 바꾸려면 [↩️ 예시로 되돌리기]를 누르세요.";
 
@@ -610,6 +643,9 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   /* 📄 내 파일로 저장(TXT·DOCX·폴더) 결과 안내 */
   const [fileMsg, setFileMsg] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+  /* ↩️ 화면을 옮겼다 돌아왔을 때 이어서 불러온 초안이 있는지 */
+  const [draftRestored, setDraftRestored] = useState(false);
+  const draftHydratedRef = useRef(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /* 💾 연속 중복 저장 방지 — 직전에 저장한 서명(title|lyrics|style|exclude) */
   const lastSavedKeyRef = useRef<string | null>(null);
@@ -642,6 +678,63 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       /* localStorage 사용 불가 시 기본 ON 유지 */
     }
   }, []);
+
+  /* ↩️ 이 탭에서 쓰던 도우미 내용 되살리기 — ‘곡 올리기’로 넘어갔다 돌아와도 제목·줄거리·가사가 그대로 (한 번만) */
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(HELPER_DRAFT_KEY);
+      if (raw) {
+        const d = JSON.parse(raw) as HelperDraftSnapshot;
+        if (d && d.v === 1) {
+          if (typeof d.genreId === "string" && GENRES.some((g) => g.id === d.genreId)) setGenreId(d.genreId);
+          if (typeof d.moodId === "string" && MOODS.some((m) => m.id === d.moodId)) setMoodId(d.moodId as MoodId);
+          if (typeof d.vocalId === "string" && VOCALS.some((v) => v.id === d.vocalId)) setVocalId(d.vocalId as VocalId);
+          if (typeof d.tempo === "string" && Object.prototype.hasOwnProperty.call(TEMPO_LABEL, d.tempo)) setTempo(d.tempo as TempoId);
+          if (typeof d.cleanMix === "boolean") setCleanMix(d.cleanMix);
+          if (typeof d.story === "string") setStory(d.story.slice(0, STORY_MAX));
+          if (typeof d.songTitle === "string") setSongTitle(d.songTitle.slice(0, EXTERNAL_PROMPT_TITLE_MAX));
+          if (typeof d.lang === "string" && LYRIC_LANGS.some((l) => l.id === d.lang)) setLang(d.lang as LyricLang);
+          if (d.draft && typeof d.draft.story === "string") setDraft({ story: d.draft.story, seed: Number(d.draft.seed) || 0, vocalId: d.draft.vocalId as VocalId });
+          if (typeof d.editedText === "string") setEditedText(d.editedText);
+          if (d.frozenLyric && typeof d.frozenLyric === "object" && typeof (d.frozenLyric as LyricDraftResult).fullText === "string") setFrozenLyric(d.frozenLyric);
+          if (d.aiLyrics && typeof d.aiLyrics === "object" && typeof d.aiLyrics.text === "string") setAiLyrics(d.aiLyrics);
+          if (typeof d.noteTitle === "string") setNoteTitle(d.noteTitle);
+          if (d.provider === "claude" || d.provider === "openai") setProvider(d.provider);
+          setDraftRestored(draftHasContent(d));
+        }
+      }
+    } catch {
+      /* 저장소를 쓸 수 없으면 그냥 새로 시작 */
+    }
+    draftHydratedRef.current = true;
+  }, []);
+
+  /* ✍️ 바뀔 때마다 이 탭에 보관 (되살리기 전 첫 렌더에는 쓰지 않는다 — 빈 값으로 덮어쓰지 않게) */
+  useEffect(() => {
+    if (!draftHydratedRef.current) return;
+    try {
+      const snap: HelperDraftSnapshot = {
+        v: 1,
+        genreId,
+        moodId,
+        vocalId,
+        tempo,
+        cleanMix,
+        story,
+        songTitle,
+        lang,
+        draft,
+        editedText,
+        frozenLyric,
+        aiLyrics,
+        noteTitle,
+        provider,
+      };
+      window.sessionStorage.setItem(HELPER_DRAFT_KEY, JSON.stringify(snap));
+    } catch {
+      /* 저장소를 쓸 수 없으면 이 화면에만 유지 */
+    }
+  }, [genreId, moodId, vocalId, tempo, cleanMix, story, songTitle, lang, draft, editedText, frozenLyric, aiLyrics, noteTitle, provider]);
 
   /* 이번 달 AI 작사 사용량 (GET /api/lyrics) */
   const loadUsage = useCallback(async () => {
@@ -785,36 +878,68 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     return new Blob([bytes as unknown as BlobPart], { type: DOCX_MIME });
   }
 
+  /* 저장 파일에 실제로 들어 있는 항목을 쉬운 말로 — 가사가 아직 없으면 ‘가사 전체’라고 약속하지 않는다 */
+  const exportContentsLabel = isTemplateOnly
+    ? "구조 템플릿(완성 가사 아님) · 스타일 프롬프트 · 제외 스타일"
+    : hasLyricsBox
+      ? lyricResult?.isInstrumental
+        ? "연주 가이드 · 스타일 프롬프트 · 제외 스타일"
+        : "곡 제목 · 스타일 프롬프트 · 제외 스타일 · 가사 전체"
+      : "곡 제목 · 스타일 프롬프트 · 제외 스타일 (가사는 아직 없어요)";
+
+  const NO_LYRICS_NOTE =
+    hasLyricsBox || isTemplateOnly ? "" : " · 아직 가사가 없어 가사는 빠졌어요 — ②에서 가사를 만들면 함께 저장돼요";
+
   /* 📄 메모(TXT)로 저장 — 어디서나 열리는 가벼운 글 파일 (한글 깨짐 방지 BOM 포함) */
   function handleSaveTxt() {
     setFileError(null);
+    setFileMsg(null);
     const name = `${exportSet.fileBase}.txt`;
     downloadBlob(name, makeTxtBlob());
-    setFileMsg(`📄 메모(TXT)로 저장했어요 — ‘${name}’ (곡 제목 · 날짜 · 스타일 프롬프트 · 제외 스타일 · 가사 전체)`);
+    setFileMsg(`📄 메모(TXT)로 저장했어요 — ‘${name}’ (${exportContentsLabel})${NO_LYRICS_NOTE}. 내려받은 파일이 안 보이면 카카오톡 같은 앱 대신 크롬·사파리에서 열어 주세요.`);
   }
 
   /* 📝 문서(DOCX)로 저장 — 워드·한글에서 열리는 문서 파일 */
   function handleSaveDocx() {
     setFileError(null);
+    setFileMsg(null);
     const name = `${exportSet.fileBase}.docx`;
     downloadBlob(name, makeDocxBlob());
-    setFileMsg(`📝 문서(DOCX)로 저장했어요 — ‘${name}’ (워드·한글에서 열어 편집·인쇄할 수 있어요)`);
+    setFileMsg(`📝 문서(DOCX)로 저장했어요 — ‘${name}’ (${exportContentsLabel})${NO_LYRICS_NOTE} · 워드·한글에서 열어 편집·인쇄할 수 있어요.`);
+  }
+
+  /* 폴더에 같은 이름의 파일이 이미 있으면 덮어쓰지 않고 ‘이름 (2)’ 처럼 빈 이름을 찾는다 — 고쳐 둔 문서를 지키기 위해 */
+  async function pickFreeFileName(dir: DirHandleLike, base: string, ext: string): Promise<string> {
+    for (let i = 1; i <= 30; i++) {
+      const name = i === 1 ? `${base}.${ext}` : `${base} (${i}).${ext}`;
+      try {
+        await dir.getFileHandle(name);
+      } catch {
+        return name; // 그 이름은 아직 없다
+      }
+    }
+    return `${base} (${Date.now()}).${ext}`;
   }
 
   /* 📁 저장할 폴더 고르기 — TXT + DOCX 두 파일을 고른 폴더에 함께 저장. 미지원 브라우저는 즉시 다운로드 */
   async function handleSaveFolder() {
     setFileError(null);
+    setFileMsg(null);
     const picker = (window as unknown as { showDirectoryPicker?: (opts?: { mode?: string }) => Promise<DirHandleLike> }).showDirectoryPicker;
     if (typeof picker !== "function") {
-      handleSaveTxt();
-      setFileMsg("이 브라우저는 폴더 고르기를 지원하지 않아 📄 메모(TXT)로 바로 받았어요 — 문서(DOCX)는 [📝 문서(DOCX)로 저장]을 눌러 주세요.");
+      const fallbackName = `${exportSet.fileBase}.txt`;
+      setFileMsg(null);
+      downloadBlob(fallbackName, makeTxtBlob());
+      setFileMsg(`이 브라우저는 폴더 고르기를 지원하지 않아 📄 메모(TXT) ‘${fallbackName}’로 바로 받았어요 — 문서(DOCX)는 [📝 문서(DOCX)로 저장]을 눌러 주세요.`);
       return;
     }
     try {
       const dir = await picker.call(window, { mode: "readwrite" });
+      const txtName = await pickFreeFileName(dir, exportSet.fileBase, "txt");
+      const docxName = await pickFreeFileName(dir, exportSet.fileBase, "docx");
       const files: { name: string; blob: Blob }[] = [
-        { name: `${exportSet.fileBase}.txt`, blob: makeTxtBlob() },
-        { name: `${exportSet.fileBase}.docx`, blob: makeDocxBlob() },
+        { name: txtName, blob: makeTxtBlob() },
+        { name: docxName, blob: makeDocxBlob() },
       ];
       for (const f of files) {
         const fh = await dir.getFileHandle(f.name, { create: true });
@@ -822,13 +947,43 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
         await w.write(f.blob);
         await w.close();
       }
-      setFileMsg(`📁 ‘${dir.name}’ 폴더에 2개 파일을 저장했어요 — ${exportSet.fileBase}.txt · ${exportSet.fileBase}.docx`);
+      setFileMsg(`📁 ‘${dir.name}’ 폴더에 2개 파일을 저장했어요 — ${txtName} · ${docxName} (이미 같은 이름이 있으면 덮어쓰지 않고 ‘(2)’를 붙였어요)`);
     } catch (err) {
       if (err && typeof err === "object" && (err as { name?: string }).name === "AbortError") {
         setFileMsg("폴더 고르기를 취소했어요 — 다시 누르면 폴더를 고를 수 있어요.");
         return;
       }
       setFileError("폴더에 저장하지 못했어요 — [📄 메모(TXT)로 저장]이나 [📝 문서(DOCX)로 저장]으로 받아 주세요.");
+    }
+  }
+
+  /* 🆕 새로 시작 — 이어 불러온 초안과 지금 화면의 선택·가사를 모두 비운다 */
+  function resetDraft() {
+    setGenreId(GENRES[0].id);
+    setMoodId(GENRES[0].defaultMood);
+    setVocalId(GENRES[0].defaultVocal);
+    setTempo("genre");
+    setCleanMix(true);
+    setStory("");
+    setSongTitle("");
+    setLang("ko");
+    setDraft(null);
+    setEditedText(null);
+    setFrozenLyric(null);
+    setAiLyrics(null);
+    setNoteTitle("");
+    setStoryHint(null);
+    setKeepNotice(null);
+    setAiError(null);
+    setSaveMsg(null);
+    setSaveError(null);
+    setFileMsg(null);
+    setFileError(null);
+    setDraftRestored(false);
+    try {
+      window.sessionStorage.removeItem(HELPER_DRAFT_KEY);
+    } catch {
+      /* 저장소를 쓸 수 없으면 화면만 비운다 */
     }
   }
 
@@ -1269,11 +1424,11 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     {
       key: "structure",
       title: "📝 가사 구조 태그 (참고)",
-      hint: "수노 구간 태그 — 완성 가사에 이미 들어 있어요. 필요할 때만 펼쳐 보세요",
+      hint: "수노 구간 태그 참고용 — 완성 가사에 이미 들어 있어요. 직접 채워 넣고 싶을 때만 펼쳐 보세요",
       text: result.structureTemplate,
       render: (
         <details className="sph-struct-details" data-sph="structure-details">
-          <summary>구간 태그 {genre.sections.length}개 보기 (Suno Lyrics 칸에 넣고 구간마다 가사를 채워요)</summary>
+          <summary>이 장르의 구간 태그 {genre.sections.length}개 보기 (참고용)</summary>
           <ul className="sph-struct-list">
             {genre.sections.map((s, i) => (
               <li key={`${s.tag}-${i}`}>
@@ -1291,6 +1446,15 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
     <Card className="sph">
       <div id="suno-prompt-helper" className="scroll-mt-24" />
       <SectionTitle title="🎹 Suno 가사·프롬프트 도우미" />
+
+      {draftRestored ? (
+        <div className="sph-restored" data-sph="draft-restored" role="status">
+          <span>↩️ 아까 쓰던 내용을 그대로 이어서 불러왔어요 — ‘곡 올리기’로 옮겨도 만든 가사가 사라지지 않아요.</span>
+          <button type="button" className="sph-tool-btn" data-sph="draft-reset" onClick={resetDraft}>
+            🆕 새로 시작
+          </button>
+        </div>
+      ) : null}
 
       {/* ============ 제작 순서 4단계 — 맨 위에서 한눈에 ============ */}
       <div className="sph-flow" data-sph="flow">
@@ -1394,6 +1558,15 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
           </button>
         </div>
 
+        {/* 보컬 · 템포 · 클린 믹스 — 기본값으로도 충분하므로 접어 둔다 (고른 값은 한 줄 요약에 보인다) */}
+        <details className="sph-details" data-sph="step1-more">
+          <summary>
+            🎙️ 보컬 · 템포 · 클린 믹스 — 더 세밀하게 고르기
+            <small data-sph="step1-more-summary">
+              지금 {vocal.emoji} {vocal.label} · {TEMPO_LABEL[tempo]} ~{result.bpm} BPM · 클린 믹스 {cleanMix ? "켜짐" : "꺼짐"}
+            </small>
+          </summary>
+          <div className="sph-details-body">
         {/* 보컬 */}
         <div className="sph-sub">
           <div className="sph-sub-head">
@@ -1454,6 +1627,9 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
             <small>켜면 수노 결과물이 덜 뭉개지게 ‘clean mix·headroom’ 태그를 더하고 깨짐 태그를 피해야 할 태그에 넣어요 (권장 · 기본 ON)</small>
           </span>
         </label>
+
+          </div>
+        </details>
 
         {/* 주제 · 줄거리 */}
         <div className="sph-sub">
@@ -1597,7 +1773,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
           <div className="min-w-0">
             <h3 className="sph-step-title">가사 · 제목 · 스타일 프롬프트 만들기</h3>
             <p className="sph-step-sub">
-              아래 <b>세 가지 방법 중 하나</b>면 돼요 — ① 무료 시적 가사 초안(바로) ② ✨ AI 맞춤 작사(로그인) ③ 내 Claude·ChatGPT에 요청문 붙여넣기.
+              아래 <b>세 가지 방법 중 하나</b>면 돼요 — <b>가.</b> 무료 시적 가사 초안(바로) <b>나.</b> ✨ AI 맞춤 작사(로그인) <b>다.</b> 내 Claude·ChatGPT에 요청문 붙여넣기.
             </p>
           </div>
         </div>
@@ -1958,8 +2134,10 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
             <b className="sph-save-titletext" data-sph="save-title">
               {savedTitle || `${genre.name} 가사`}
             </b>
-            <small>
-              ①의 [노래 제목]을 고치면 여기도 함께 바뀌어요 · 비워 두면 ‘{genre.name} 가사’로 저장돼요
+            <small data-sph="save-title-note">
+              {savedTitle
+                ? `①의 [노래 제목]을 고치면 여기도 함께 바뀌어요 · 파일 이름은 ‘${exportSet.fileBase}’`
+                : `제목을 비워 두었어요 — 파일 이름은 ‘${exportSet.fileBase}’, 문서 첫 줄은 ‘${exportSet.displayTitle}’로 저장돼요`}
             </small>
           </div>
           <button
@@ -2029,14 +2207,14 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
             data-sph="copy-all"
             onClick={() => void handleCopy("all", exportSet.txt)}
           >
-            {copied === "all" ? "✅ 전체 복사됨!" : "📋 전체 복사 (제목·가사·프롬프트 한 번에)"}
+            {copied === "all" ? "✅ 전체 복사됨!" : "📋 전체 복사 (메모장·카톡 보관용 한 세트 — 수노에는 칸마다 따로 붙여넣기)"}
           </button>
         </div>
 
         {/* 파일 저장 */}
         <div className="sph-sub-head mt-3">
           <b>💾 내 파일로 저장</b>
-          <small>곡 제목 · 날짜 · 스타일 프롬프트 · 제외 스타일 · 가사 전체가 한 파일에 들어가요</small>
+          <small data-sph="file-contents">들어갈 내용: {exportContentsLabel} · 날짜({exportSet.dateLabel})</small>
         </div>
         <div className="sph-file-grid" data-sph="file-grid">
           <button type="button" className="sph-filebtn" data-sph="save-txt" onClick={handleSaveTxt}>
@@ -2134,10 +2312,13 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
         </a>
         <ol className="sph-suno-guide" data-sph="suno-guide">
           <li>
-            <b>①</b> 열린 수노(Suno)에서 <b>본인 아이디로 로그인</b> — 이미 로그인돼 있으면 바로 Create 화면이 열려요.
+            <b>1</b> 열린 수노(Suno)에서 <b>본인 아이디로 로그인</b> — 이미 로그인돼 있으면 바로 Create 화면이 열려요.
           </li>
           <li>
-            <b>②</b> ③에서 복사·저장한 <b>제목</b> · <b>가사</b> · <b>스타일 프롬프트</b>를 수노의 Title · Lyrics · Styles 칸에 붙여넣고{" "}
+            <b>2</b> Create 화면에서 <b>Custom</b>(최근 화면은 <b>Advanced</b>)을 고르면 Title · Lyrics · Styles · Exclude Styles 칸이 펼쳐져요.
+          </li>
+          <li>
+            <b>3</b> ③에서 복사·저장한 <b>제목</b> · <b>가사</b> · <b>스타일 프롬프트</b>(와 제외 스타일)를 그 칸들에 붙여넣고{" "}
             <b>Create</b>를 누르면 끝!
           </li>
         </ol>

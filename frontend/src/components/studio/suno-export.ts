@@ -61,6 +61,17 @@ export function formatDateLabel(d: Date): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
+/** 글자를 사람이 보는 한 글자(그래핌) 단위로 나눈다 — Intl.Segmenter 가 없는 구형 브라우저는 코드 포인트 단위로 대신한다 */
+function splitGraphemes(text: string): string[] {
+  try {
+    const Seg = (Intl as unknown as { Segmenter?: new (locales?: string, opts?: { granularity: string }) => { segment(t: string): Iterable<{ segment: string }> } }).Segmenter;
+    if (typeof Seg === "function") return Array.from(new Seg("und", { granularity: "grapheme" }).segment(text), (x) => x.segment);
+  } catch {
+    /* 아래 대체 경로 */
+  }
+  return Array.from(text);
+}
+
 /** 제목을 파일 이름으로 안전하게 바꾼다 — 금지 문자·제어 문자 제거, 그래핌 단위로 자름 */
 export function safeFileBase(title: string, dateLabel: string): string {
   const cleaned = (title ?? "")
@@ -74,8 +85,7 @@ export function safeFileBase(title: string, dateLabel: string): string {
     .trim();
   if (!cleaned) return `K-AI_MUSIC_가사_${dateLabel}`;
   let out = "";
-  const seg = new Intl.Segmenter("und", { granularity: "grapheme" });
-  for (const { segment } of seg.segment(cleaned)) {
+  for (const segment of splitGraphemes(cleaned)) {
     if (out.length + segment.length > 60) break;
     out += segment;
   }
@@ -248,7 +258,7 @@ export function zipStore(entries: ZipEntry[]): Uint8Array {
 function xmlEsc(s: string): string {
   return s
     // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")

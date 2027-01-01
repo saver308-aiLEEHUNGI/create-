@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
 import { QuotaBar, type QuotaValue } from "@/components/QuotaBar";
 import { SongHub, WorkflowSteps } from "@/components/SongHub";
@@ -85,8 +86,11 @@ export function StudioView() {
 
   const [tab, setTab] = useState<"simple" | "pro">("simple");
   const [promptOpen, setPromptOpen] = useState(false);
-  /* ✍️ /studio?sph=1 — 홈의 ‘가사·프롬프트’ 카드로 들어오면 가사·프롬프트 도우미만 깔끔하게 보여 준다 (스튜디오 화면은 숨김) */
-  const [sphOnly, setSphOnly] = useState(false);
+  /* ✍️ /studio?sph=1 — 홈의 ‘가사·프롬프트’ 카드로 들어오면 가사·프롬프트 도우미만 깔끔하게 보여 준다 (스튜디오 화면은 숨김)
+     주소의 sph=1 을 그대로 따라간다 — 위쪽 ‘🎛️ 스튜디오’ 메뉴(모바일 아래 탭)를 누르면 주소가 /studio 로 바뀌면서 바로 스튜디오 화면이 열린다. */
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const sphOnly = searchParams.get("sph") === "1";
   const [proTier, setProTier] = useState<ProTier>("quick");
   const mode: StudioMode = tab === "simple" ? "simple" : proTier === "quick" ? "quick_pro" : "master_pro";
 
@@ -252,8 +256,12 @@ export function StudioView() {
     const openFromUrl = () => {
       const params = new URLSearchParams(window.location.search);
       const wantsHelper = params.get("sph") === "1";
-      if (wantsHelper) setSphOnly(true);
-      if (wantsHelper || window.location.hash === "#suno-prompt-helper") {
+      if (wantsHelper) {
+        /* 도우미만 보여 주는 화면 — 맨 위부터 그대로 보이므로 화면을 내리지 않는다 */
+        setPromptOpen(true);
+        return;
+      }
+      if (window.location.hash === "#suno-prompt-helper") {
         setPromptOpen(true);
         window.setTimeout(() => {
           document.getElementById("suno-prompt-helper")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -265,17 +273,16 @@ export function StudioView() {
     return () => window.removeEventListener("hashchange", openFromUrl);
   }, []);
 
-  /* 가사·프롬프트 도우미만 보던 화면에서 스튜디오(곡 올리기)로 넘어갈 때 — 주소를 /studio 로 되돌려 새로고침해도 스튜디오로 열리게 한다 */
+  /* 데스크톱 화면 이름(AppShell)에 지금이 ‘가사·프롬프트 도우미’ 화면인지 알려 준다 */
+  useEffect(() => {
+    window.dispatchEvent(new Event("kaim:location-label"));
+  }, [sphOnly]);
+
+  /* 가사·프롬프트 도우미만 보던 화면에서 스튜디오(곡 올리기)로 넘어갈 때 — 주소를 /studio 로 바꾸면 sphOnly 가 풀리며 스튜디오 화면이 열린다 */
   function leaveSphOnly(scrollToStep1: boolean) {
-    setSphOnly(false);
-    try {
-      window.history.replaceState({}, "", "/studio");
-      window.dispatchEvent(new Event("kaim:location-label"));
-    } catch {
-      /* 주소를 바꿀 수 없는 환경에서도 화면 전환은 계속된다 */
-    }
+    router.replace("/studio", { scroll: false });
     if (scrollToStep1) {
-      window.setTimeout(() => step1Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 160);
+      window.setTimeout(() => step1Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 220);
     } else {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
@@ -634,23 +641,6 @@ export function StudioView() {
   if (sphOnly) {
     return (
       <div className="flex flex-col gap-3" data-studio-sph-only>
-        <Card>
-          <h1 className="text-[1.12rem] font-black leading-tight tracking-tight sm:text-[1.25rem]">✍️ 가사·프롬프트 도우미</h1>
-          <p className="mt-1 text-[0.78rem] leading-relaxed text-muted">
-            수노(Suno)에 넣을 <b className="text-ink">곡 제목 · 가사 · 스타일 프롬프트</b>를 만들어 <b className="text-ink">내 파일(TXT · DOCX)</b>로 저장하고,
-            본인 수노 아이디로 열어 붙여넣으면 끝나요. 아래 <b className="text-ink">1 → 2 → 3 → 4</b> 순서대로만 따라 하세요.
-          </p>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              className="btn-sub px-3 py-1.5 text-[0.76rem]"
-              data-sph="goto-studio"
-              onClick={() => leaveSphOnly(true)}
-            >
-              🎛️ 곡을 다 만드셨나요? AI 믹싱·마스터링 올리기 ↓
-            </button>
-          </div>
-        </Card>
         <SunoPromptHelper onGoStep1={() => leaveSphOnly(true)} />
       </div>
     );

@@ -138,13 +138,9 @@ export function BgmView() {
             <button
               key={i.id}
               type="button"
-              onClick={() => {
-                setIndustry(i.id);
-                setFilterNotice("업종·시간대별 곡 편성은 아직 준비 중이에요 — 지금은 위 [🎵 장르]로 골라 주세요.");
-              }}
-              className={`rounded-full border px-2.5 py-0.5 text-[0.72rem] font-bold ${
-                industry === i.id ? "border-primary bg-primary-soft text-primary" : "border-line text-muted"
-              }`}
+              aria-disabled="true"
+              onClick={() => setFilterNotice("업종·시간대별 곡 편성은 아직 준비 중이에요 — 지금은 위 [🎵 장르]로 골라 주세요.")}
+              className="cursor-not-allowed rounded-full border border-line px-2.5 py-0.5 text-[0.72rem] font-bold text-muted"
             >
               {i.label}
             </button>
@@ -155,13 +151,9 @@ export function BgmView() {
             <button
               key={t.id}
               type="button"
-              onClick={() => {
-                setTimeSlot(t.id);
-                setFilterNotice("업종·시간대별 곡 편성은 아직 준비 중이에요 — 지금은 위 [🎵 장르]로 골라 주세요.");
-              }}
-              className={`rounded-full border px-2.5 py-0.5 text-[0.72rem] font-bold ${
-                timeSlot === t.id ? "border-primary bg-primary-soft text-primary" : "border-line text-muted"
-              }`}
+              aria-disabled="true"
+              onClick={() => setFilterNotice("업종·시간대별 곡 편성은 아직 준비 중이에요 — 지금은 위 [🎵 장르]로 골라 주세요.")}
+              className="cursor-not-allowed rounded-full border border-line px-2.5 py-0.5 text-[0.72rem] font-bold text-muted"
             >
               {t.label}
             </button>

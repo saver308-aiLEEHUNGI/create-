@@ -211,7 +211,7 @@ test("③ 내 파일로 저장·복사 — 1탭 개별 복사 4종 + 전체 복�
   assert.ok(step3.includes("📋 제목 복사"));
   assert.ok(step3.includes("📋 가사 복사"));
   assert.ok(step3.includes("📋 스타일 프롬프트 복사"));
-  assert.ok(step3.includes("📋 전체 복사 (제목·가사·프롬프트 한 번에)"));
+  assert.ok(step3.includes("📋 전체 복사 (메모장·카톡 보관용 한 세트 — 수노에는 칸마다 따로 붙여넣기)"));
   assert.match(step3, /onClick=\{\(\) => void handleCopy\("title", savedTitle\)\}/);
   assert.match(step3, /onClick=\{\(\) => void handleCopy\("style", effectiveStylePrompt\)\}/);
   assert.match(step3, /onClick=\{\(\) => void handleCopy\("all", exportSet\.txt\)\}/);
@@ -234,10 +234,24 @@ test("③ 내 파일로 저장·복사 — 1탭 개별 복사 4종 + 전체 복�
   assert.match(helper, /a\.download = name;/);
   assert.match(helper, /URL\.createObjectURL\(blob\)/);
   // 폴더 고르기를 지원하지 않으면 즉시 다운로드로 대체
-  assert.match(helper, /if \(typeof picker !== "function"\) \{\s*handleSaveTxt\(\);/);
-  assert.match(helper, /폴더 고르기를 지원하지 않아 📄 메모\(TXT\)로 바로 받았어요/);
+  assert.match(helper, /if \(typeof picker !== "function"\) \{\s*const fallbackName = `\$\{exportSet\.fileBase\}\.txt`;\s*setFileMsg\(null\);\s*downloadBlob\(fallbackName, makeTxtBlob\(\)\);/);
+  assert.match(helper, /폴더 고르기를 지원하지 않아 📄 메모\(TXT\) ‘\$\{fallbackName\}’로 바로 받았어요/);
+  // 같은 이름의 파일이 있으면 덮어쓰지 않고 ‘(2)’ 이름을 찾아 저장한다
+  assert.match(helper, /async function pickFreeFileName\(dir: DirHandleLike, base: string, ext: string\)/);
+  assert.match(helper, /const name = i === 1 \? `\$\{base\}\.\$\{ext\}` : `\$\{base\} \(\$\{i\}\)\.\$\{ext\}`;/);
+  assert.match(helper, /const txtName = await pickFreeFileName\(dir, exportSet\.fileBase, "txt"\);/);
+  assert.match(helper, /const docxName = await pickFreeFileName\(dir, exportSet\.fileBase, "docx"\);/);
   // 취소(AbortError)는 오류가 아니라 안내만
   assert.match(helper, /name === "AbortError"/);
+  // 다시 누르면 이전 성공 문구가 남지 않게 먼저 지운다
+  assert.match(helper, /function handleSaveTxt\(\) \{\s*\n\s*setFileError\(null\);\s*\n\s*setFileMsg\(null\);/);
+  assert.match(helper, /async function handleSaveFolder\(\) \{\s*\n\s*setFileError\(null\);\s*\n\s*setFileMsg\(null\);/);
+  // 화면이 약속한 내용과 저장 내용이 같다 — 가사가 없으면 ‘가사는 빠졌어요’라고 정직하게
+  assert.match(helper, /: "곡 제목 · 스타일 프롬프트 · 제외 스타일 \(가사는 아직 없어요\)";/);
+  assert.match(helper, /const NO_LYRICS_NOTE =/);
+  assert.match(helper, /data-sph="file-contents"/);
+  assert.match(helper, /data-sph="save-title-note"/);
+  assert.ok(!helper.includes("비워 두면 ‘{genre.name} 가사’로 저장돼요"));
 });
 
 test("④ 내 수노(Suno) 열기 — 새 탭 안전 링크(noopener,noreferrer) + 2줄 복붙 안내 · 비밀번호는 받지 않는다", () => {
@@ -250,10 +264,10 @@ test("④ 내 수노(Suno) 열기 — 새 탭 안전 링크(noopener,noreferrer)
   assert.ok(tag.includes('rel="noopener noreferrer"'));
   assert.ok(tag.includes('data-sph="open-suno"'));
   assert.ok(step4.includes("🎵 내 수노(Suno) 열기 (suno.com/create) ↗"));
-  // 2줄 초간단 복붙 안내 — ① 본인 아이디로 로그인 → ② 제목·가사·스타일 붙여넣고 Create
-  assert.match(step4, /<b>①<\/b>[^<]*열린 수노\(Suno\)에서 <b>본인 아이디로 로그인<\/b>/);
-  assert.match(step4, /<b>②<\/b>[^<]*③에서 복사·저장한 <b>제목<\/b> · <b>가사<\/b> · <b>스타일 프롬프트<\/b>/);
-  assert.match(step4, /수노의 Title · Lyrics · Styles 칸에 붙여넣고/);
+  // 3줄 초간단 복붙 안내 — 1 본인 아이디로 로그인 → 2 Custom(Advanced)에서 칸 펼치기 → 3 제목·가사·스타일 붙여넣고 Create
+  assert.match(step4, /<b>1<\/b>[^<]*열린 수노\(Suno\)에서 <b>본인 아이디로 로그인<\/b>/);
+  assert.match(step4, /<b>2<\/b>[^<]*<b>Custom<\/b>\(최근 화면은 <b>Advanced<\/b>\)을 고르면 Title · Lyrics · Styles · Exclude Styles 칸이 펼쳐져요/);
+  assert.match(step4, /<b>3<\/b>[^<]*③에서 복사·저장한 <b>제목<\/b> · <b>가사<\/b> · <b>스타일 프롬프트<\/b>/);
   assert.match(step4, /<b>Create<\/b>/);
   // 절대 수노 비밀번호를 받지 않는다 — 도우미 안에 비밀번호 입력칸이 없다
   assert.ok(!/type="password"/.test(helper), "도우미에 비밀번호 입력칸이 있으면 안 된다");
@@ -275,25 +289,74 @@ test("중복 버튼 정리 — 1단계 이동 버튼 하나 · 가사 상자 안
   assert.ok(!/data-sph=\{`copy-\$\{o\.key\}`\}/.test(helper));
 });
 
-test("진입 화면 — 홈의 가사·프롬프트(/studio?sph=1)는 도우미만 깔끔하게 보여 준다", () => {
-  assert.match(studio, /const \[sphOnly, setSphOnly\] = useState\(false\);/);
-  assert.match(studio, /const wantsHelper = params\.get\("sph"\) === "1";\s*\n\s*if \(wantsHelper\) setSphOnly\(true\);/);
-  assert.match(studio, /if \(sphOnly\) \{\s*\n\s*return \(\s*\n\s*<div className="flex flex-col gap-3" data-studio-sph-only>/);
+test("진입 화면 — 홈의 가사·프롬프트(/studio?sph=1)는 도우미만 깔끔하게 보여 주고, 위쪽 ‘스튜디오’ 메뉴로 바로 빠져나온다", () => {
+  // sphOnly 는 주소의 sph=1 을 그대로 따라간다 (Next useSearchParams) — 위쪽 스튜디오 메뉴를 누르면 주소가 /studio 로 바뀌며 화면이 스튜디오로 바뀐다
+  assert.match(studio, /import \{ useRouter, useSearchParams \} from "next\/navigation";/);
+  assert.match(studio, /const router = useRouter\(\);/);
+  assert.match(studio, /const searchParams = useSearchParams\(\);/);
+  assert.match(studio, /const sphOnly = searchParams\.get\("sph"\) === "1";/);
+  assert.ok(!studio.includes("setSphOnly"), "sphOnly 를 state 로 붙잡으면 같은 주소의 스튜디오 메뉴가 안 먹는다");
+  assert.match(studio, /if \(sphOnly\) \{\s*\n\s*return \(\s*\n\s*<div className="flex flex-col gap-3" data-studio-sph-only>\s*\n\s*<SunoPromptHelper onGoStep1=\{\(\) => leaveSphOnly\(true\)\} \/>\s*\n\s*<\/div>\s*\n\s*\);\s*\n\s*\}/);
   const only = studio.slice(studio.indexOf("if (sphOnly) {"), studio.indexOf("return (\n    <div className=\"flex flex-col gap-3\">\n      {/* ============ 헤더"));
-  assert.ok(only.includes("<SunoPromptHelper onGoStep1={() => leaveSphOnly(true)} />"));
-  assert.ok(only.includes("✍️ 가사·프롬프트 도우미"));
-  assert.ok(only.includes("data-sph=\"goto-studio\""));
-  // 이 화면에는 믹싱 스튜디오 헤더·업로드 카드가 없다
+  // 이 화면에는 믹싱 스튜디오 헤더·업로드 카드가 없다 (제목·순서 안내는 도우미 안에 한 번만)
   assert.ok(!only.includes("AI 믹싱·마스터링 스튜디오"));
   assert.ok(!only.includes("<WorkflowSteps />"));
-  // ‘곡 올리러 가기’는 주소를 /studio 로 되돌려 새로고침해도 스튜디오가 열린다
-  assert.match(studio, /window\.history\.replaceState\(\{\}, "", "\/studio"\)/);
+  assert.ok(!only.includes("data-sph=\"goto-studio\""));
+  // ‘곡 올리러 가기’는 주소를 /studio 로 바꾼다 (router.replace) — sphOnly 가 풀리며 스튜디오가 열린다
+  assert.match(studio, /function leaveSphOnly\(scrollToStep1: boolean\) \{\s*\n\s*router\.replace\("\/studio", \{ scroll: false \}\);/);
+  // 도우미만 보여 주는 화면에서는 맨 위부터 보이게 화면을 내리지 않는다
+  assert.match(studio, /if \(wantsHelper\) \{\s*\n\s*\/\* 도우미만 보여 주는 화면[^\n]*\*\/\s*\n\s*setPromptOpen\(true\);\s*\n\s*return;\s*\n\s*\}/);
+  // 화면 이름(AppShell)에 알려 주는 신호
+  assert.match(studio, /useEffect\(\(\) => \{\s*\n\s*window\.dispatchEvent\(new Event\("kaim:location-label"\)\);\s*\n\s*\}, \[sphOnly\]\);/);
+  // /studio 페이지는 useSearchParams 를 쓰므로 Suspense 로 감싼다
+  const page = read("../src/app/studio/page.tsx");
+  assert.match(page, /import \{ Suspense \} from "react";/);
+  assert.match(page, /<Suspense fallback=\{null\}>\s*\n\s*<StudioView \/>\s*\n\s*<\/Suspense>/);
   // 스튜디오 전체 화면은 그대로 남아 있다 (회귀 방지)
   assert.match(studio, /<WorkflowSteps \/>/);
   assert.match(studio, /<SongHub songId=\{hubSong\?\.id\} title=\{hubSong\?\.title\} active="studio"/);
   assert.match(studio, /<SunoPromptHelper onGoStep1=\{\(\) => step1Ref\.current\?\.scrollIntoView/);
   // 새 화면 CSS
-  for (const cls of [".sph-flow", ".sph-flow-step", ".sph-step", ".sph-step-no", ".sph-copy-grid", ".sph-opbtn", ".sph-file-grid", ".sph-filebtn", ".sph-suno-big", ".sph-suno-guide"]) {
+  for (const cls of [".sph-flow", ".sph-flow-step", ".sph-step", ".sph-step-no", ".sph-copy-grid", ".sph-opbtn", ".sph-file-grid", ".sph-filebtn", ".sph-suno-big", ".sph-suno-guide", ".sph-restored", ".sph-details"]) {
     assert.ok(css.includes(`${cls} {`), `${cls} 스타일 누락`);
   }
+});
+
+test("구형 브라우저·특수 문자 방어 — Intl.Segmenter 없이도 파일 이름이 만들어지고, U+FFFE/U+FFFF 는 DOCX 에서 걷어낸다", () => {
+  const SegOriginal = Intl.Segmenter;
+  try {
+    // @ts-ignore — 구형 브라우저 흉내
+    Intl.Segmenter = undefined;
+    assert.equal(safeFileBase("비 오는 팽성역 😀", "2027-01-01"), "비 오는 팽성역 😀");
+  } finally {
+    Intl.Segmenter = SegOriginal;
+  }
+  // XML 1.0 이 금지하는 문자(U+FFFE·U+FFFF)가 가사에 있어도 문서가 깨지지 않게 걷어낸다
+  const set = buildSunoExport({ ...SAMPLE, lyrics: "비 오는 밤\uFFFF\uFFFE\n다음 줄" });
+  const doc = readStoreZip(buildDocxBytes(set))["word/document.xml"].text;
+  assert.ok(!doc.includes("\uFFFF"));
+  assert.ok(!doc.includes("\uFFFE"));
+  assert.ok(doc.includes("비 오는 밤"));
+  assert.ok(doc.includes("다음 줄"));
+});
+
+test("쓰던 내용 이어하기 — 도우미를 옮겼다 돌아와도 제목·줄거리·가사가 사라지지 않는다(sessionStorage)", () => {
+  assert.match(helper, /const HELPER_DRAFT_KEY = "kaim:suno-helper:draft:v1";/);
+  // 되살리기 — 화면이 뜬 뒤 한 번만, 저장소에 내용이 있을 때만 안내를 띄운다
+  assert.match(helper, /window\.sessionStorage\.getItem\(HELPER_DRAFT_KEY\)/);
+  assert.match(helper, /setDraftRestored\(draftHasContent\(d\)\);/);
+  assert.match(helper, /draftHydratedRef\.current = true;/);
+  // 저장 — 되살리기 전 첫 렌더에는 빈 값으로 덮어쓰지 않는다
+  assert.match(helper, /if \(!draftHydratedRef\.current\) return;\s*\n\s*try \{\s*\n\s*const snap: HelperDraftSnapshot = \{/);
+  assert.match(helper, /window\.sessionStorage\.setItem\(HELPER_DRAFT_KEY, JSON\.stringify\(snap\)\);/);
+  assert.match(helper, /\[genreId, moodId, vocalId, tempo, cleanMix, story, songTitle, lang, draft, editedText, frozenLyric, aiLyrics, noteTitle, provider\]/);
+  // 안내 + 새로 시작
+  assert.match(helper, /data-sph="draft-restored"/);
+  assert.match(helper, /data-sph="draft-reset"/);
+  assert.match(helper, /function resetDraft\(\)/);
+  assert.match(helper, /window\.sessionStorage\.removeItem\(HELPER_DRAFT_KEY\)/);
+  // 1단계 세부(보컬·템포·클린 믹스)는 접어 두고 고른 값을 한 줄로 보여 준다
+  assert.match(helper, /<details className="sph-details" data-sph="step1-more">/);
+  assert.match(helper, /data-sph="step1-more-summary"/);
+  assert.match(helper, /클린 믹스 \{cleanMix \? "켜짐" : "꺼짐"\}/);
 });
