@@ -935,9 +935,10 @@ export default function ScoreEditor({
     const wasRest = Boolean(selEv?.rest);
     const dur = selEv?.dur ?? 4;
     toggleRest(bi, ei);
+    setErr("");
     if (wasRest) {
       markFlash(bi, ei);
-      setMsg(`${easySafeBar + 1}번 마디 ${ei + 1}번째에 ${DUR_NAME[dur] ?? `${dur}칸`} 음표를 넣었어요. 이어서 ▲·▼ 반음 버튼으로 음정을 맞춰 보세요.`);
+      setMsg(`${easySafeBar + 1}번 마디 ${ei + 1}번째 자리에 음표를 넣었어요(길이 ${DUR_NAME[dur] ?? `${dur}칸`}). 이어서 ▲·▼ 반음 버튼으로 음정을 맞춰 보세요.`);
     } else {
       // 쉼표로 바꾸면 그 자리는 빈칸이 된다 — 고른 표시를 풀어 바로 다음 음표를 누를 수 있게 한다(되돌리기는 그대로)
       setSelected(null);
@@ -1109,8 +1110,11 @@ export default function ScoreEditor({
   const splitWhy = selEv && selected && splitTry && !splitTry.ok ? splitFailText(splitTry.code, selEv.dur) : "";
   const mergeReasons: string[] = [];
   if (selEv && selected && !selEv.rest) {
-    if (mergePrevTry && !mergePrevTry.ok) mergeReasons.push(`◀ ${mergeFailText("prev", mergePrevTry.code, easyEvents, selected.ei - 1, selEv)}`);
-    if (mergeNextTry && !mergeNextTry.ok) mergeReasons.push(`▶ ${mergeFailText("next", mergeNextTry.code, easyEvents, selected.ei, selEv)}`);
+    // 이웃이 아예 없는 경우(마디 첫·마지막 음)는 버튼 안에 이미 적혀 있어 이유를 반복하지 않는다 — 마디를 넘는 붙임줄일 때만 알린다
+    const prevCross = selEv.tie === "stop" || selEv.tie === "continue";
+    const nextCross = selEv.tie === "start" || selEv.tie === "continue";
+    if (mergePrevTry && !mergePrevTry.ok && (mergePrevTry.code !== "no_pair" || prevCross)) mergeReasons.push(`◀ ${mergeFailText("prev", mergePrevTry.code, easyEvents, selected.ei - 1, selEv)}`);
+    if (mergeNextTry && !mergeNextTry.ok && (mergeNextTry.code !== "no_pair" || nextCross)) mergeReasons.push(`▶ ${mergeFailText("next", mergeNextTry.code, easyEvents, selected.ei, selEv)}`);
   }
 
   return (
@@ -1170,15 +1174,15 @@ export default function ScoreEditor({
           <span className="text-[0.95rem] font-black">✋ 쉬운 악보 고치기</span>
           <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[0.7rem] font-bold text-primary">3단계면 끝</span>
         </div>
-        <ol className="mt-1.5 grid gap-0.5 text-[0.86rem] font-bold leading-snug">
+        <ol className="mt-1.5 grid gap-0.5 text-[0.86rem] font-bold leading-snug [word-break:keep-all]">
           <li>① 고칠 음표를 누르기</li>
           <li>
             ② <span className="text-primary">▲ 올리기</span> · <span className="text-primary">▼ 내리기</span> · ✂️ 쪼개기 · 🔗 합치기 · 가사 고치기
           </li>
           <li>③ [💾 저장] 누르기 — 저장 전까지 최근 25번까지 되돌릴 수 있어요</li>
         </ol>
-        <p className="mt-1 rounded-[10px] border border-line bg-surface2 px-2 py-1 text-[0.76rem] font-semibold leading-snug text-muted" data-easy-len-guide>
-          ✂️ 쪼개기 = 한 음을 반으로 나누기 · 🔗 합치기 = 고른 음과 앞·뒤 음을 하나로 합치기(♪♪ → ♩). 합친 음은 자동으로 골라져 바로 ▲·▼로 음정을 고칠 수 있어요.
+        <p className="mt-1 rounded-[10px] border border-line bg-surface2 px-2 py-1 text-[0.76rem] font-semibold leading-snug text-muted [word-break:keep-all]" data-easy-len-guide>
+          ✂️ 쪼개기 = 한 음을 반으로 나누기 · 🔗 합치기 = 고른 음과 앞·뒤 음을 하나로 합치기(♪♪ → ♩). 합친 음은 자동으로 골라져 바로 ▲·▼로 음정을 고쳐요.
         </p>
 
         {hasSatb ? (
@@ -1371,12 +1375,12 @@ export default function ScoreEditor({
                 ✂️ 반으로 쪼개기{splitTry && splitTry.ok && selEv ? ` — ${DUR_NAME[selEv.dur]} → ${DUR_NAME[halfDurOf(selEv.dur) ?? 0]} 2개` : ""}
               </button>
               {splitWhy ? (
-                <p className="mt-1 text-[0.72rem] font-semibold leading-snug text-gold" data-easy-split-why>
+                <p className="mt-1 text-[0.72rem] font-semibold leading-snug text-gold [word-break:keep-all]" data-easy-split-why>
                   {splitWhy}
                 </p>
               ) : (
-                <p className="mt-1 text-[0.7rem] leading-snug text-muted">
-                  고른 음을 같은 높이의 두 음으로 반씩 나눠요 — 가사는 앞 음에 남고, 새 뒷음은 빈 가사예요.
+                <p className="mt-1 text-[0.7rem] leading-snug text-muted [word-break:keep-all]">
+                  같은 높이 두 음으로 반씩 나눠요 — 가사는 앞 음에, 새 뒷음은 빈 가사.
                 </p>
               )}
               {!selEv.rest ? (
@@ -1384,7 +1388,7 @@ export default function ScoreEditor({
                   <div className="mt-1.5 grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
-                      className="min-h-[56px] rounded-2xl border-2 border-line bg-surface px-1.5 text-[0.86rem] font-extrabold disabled:opacity-40"
+                      className="min-h-[56px] rounded-2xl border-2 border-line bg-surface px-1.5 text-[0.86rem] font-extrabold leading-tight [word-break:keep-all] disabled:opacity-40"
                       onClick={() => easyMerge("prev")}
                       disabled={!mergePrevTry || !mergePrevTry.ok}
                       data-easy-merge-prev
@@ -1396,7 +1400,7 @@ export default function ScoreEditor({
                     </button>
                     <button
                       type="button"
-                      className="min-h-[56px] rounded-2xl border-2 border-line bg-surface px-1.5 text-[0.86rem] font-extrabold disabled:opacity-40"
+                      className="min-h-[56px] rounded-2xl border-2 border-line bg-surface px-1.5 text-[0.86rem] font-extrabold leading-tight [word-break:keep-all] disabled:opacity-40"
                       onClick={() => easyMerge("next")}
                       disabled={!mergeNextTry || !mergeNextTry.ok}
                       data-easy-merge-next
@@ -1408,17 +1412,17 @@ export default function ScoreEditor({
                     </button>
                   </div>
                   {mergeReasons.length > 0 ? (
-                    <p className="mt-1 text-[0.72rem] font-semibold leading-snug text-gold" data-easy-merge-why>
+                    <p className="mt-1 text-[0.72rem] font-semibold leading-snug text-gold [word-break:keep-all]" data-easy-merge-why>
                       {mergeReasons.join(" ")}
                     </p>
                   ) : null}
-                  <p className="mt-1 text-[0.7rem] leading-snug text-muted">
-                    ◀은 앞 음 높이·가사로, ▶는 뒤 음 높이·가사로 하나가 돼요(이음줄·붙임줄도 정리). 합친 음은 자동으로 골라져 바로 ▲·▼ 반음 버튼으로 음정을 고칠 수 있어요.
+                  <p className="mt-1 text-[0.7rem] leading-snug text-muted [word-break:keep-all]">
+                    ◀은 앞 음 높이·가사로, ▶는 뒤 음 높이·가사로 하나가 돼요(이음줄·붙임줄도 정리).
                   </p>
                 </>
               ) : (
-                <p className="mt-1 text-[0.72rem] font-semibold leading-snug text-muted" data-easy-merge-rest-note>
-                  쉼표는 합칠 수 없어요 — 아래 ‘음표로 바꾸기’를 누르면 그 자리에 음표가 생기고, 그다음 쪼개기·합치기를 할 수 있어요.
+                <p className="mt-1 text-[0.72rem] font-semibold leading-snug text-muted [word-break:keep-all]" data-easy-merge-rest-note>
+                  쉼표는 합칠 수 없어요 — 아래 ‘음표로 바꾸기’를 누르면 그 자리에 음표가 생겨요.
                 </p>
               )}
             </div>
