@@ -101,10 +101,10 @@ export default function VocalStemBox({
           <span className="vsg-required" data-vocal-stem-badge>
             필수
           </span>
-          <span className="vsg-stem-sub">WAV / MP3 · 80MB 이하</span>
         </span>
         <VocalStemGuideButton />
       </div>
+      <p className="vsg-stem-sub">WAV / MP3 · 80MB 이하 · 수노에서 받은 보컬 스템 파일을 올려 주세요</p>
       <p className="vsg-role" data-vocal-stem-role>
         {VOCAL_STEM_ROLE_NOTE}
       </p>

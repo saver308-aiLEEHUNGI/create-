@@ -4819,9 +4819,22 @@ a.sph-copy {
   line-height: 1.5;
 }
 .vsg-stem-sub {
+  margin: 0;
   font-size: 0.66rem;
   font-weight: 600;
+  line-height: 1.4;
   color: var(--muted);
+  word-break: keep-all;
+}
+@media (max-width: 420px) {
+  .vsg-stem-title {
+    font-size: 0.8rem;
+    gap: 4px;
+  }
+  .vsg-stem-head .btn-sub {
+    padding: 4px 8px;
+    font-size: 0.68rem;
+  }
 }
 .vsg-role {
   font-size: 0.72rem;
