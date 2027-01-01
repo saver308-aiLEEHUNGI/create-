@@ -1,6 +1,7 @@
 import { resolveSession } from "@/lib/auth";
 import { fail, json, serverFail } from "@/lib/http";
 import { getServiceClient } from "@/lib/supabase";
+import { isSurveyDeferred } from "@/lib/survey-gate";
 import {
   SURVEY_PLANS,
   SURVEY_PLAN_QUESTION,
@@ -43,7 +44,12 @@ export async function GET(req: Request) {
 
   try {
     const state = await getSurveyState(getServiceClient(), session.user.id);
-    return json({ ...state, demo: false });
+    /* 관리자(role='admin' 또는 ADMIN_EMAILS)는 회원 의견 설문 대상이 아니다 — 모달을 띄우지 않는다.
+       '나중에'로 24시간 미룬 회원도 그동안 다시 묻지 않는다(서버 가드도 같은 쿠키를 본다). */
+    const adminExempt = session.user.role === "admin" || Boolean(session.user.admin);
+    const deferred = !adminExempt && isSurveyDeferred(req, session.user.id);
+    const required = adminExempt ? false : deferred ? false : state.required;
+    return json({ ...state, required, exempt: adminExempt, deferred, demo: false });
   } catch (err) {
     return serverFail("survey_status_failed", (err as Error));
   }

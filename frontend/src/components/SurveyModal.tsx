@@ -18,6 +18,8 @@ interface Props {
   open: boolean;
   state: SurveyState | null;
   onCancel: () => void;
+  /** '나중에' — 24시간 미루고 원래 하려던 업로드·실행을 이어서 진행한다 (없으면 onCancel) */
+  onDefer?: () => void;
   /** 응답 완료 — 이어서 원래 하려던 업로드·실행을 진행한다 */
   onSubmitted: () => void;
 }
@@ -32,7 +34,7 @@ interface PostResult {
  * 응답을 제출해야 다음 단계로 진행된다.
  * 응답 직후 집계(총계·비율 등)는 보여 주지 않는다 — 응답자가 집계에 영향 받지 않도록.
  */
-export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
+export function SurveyModal({ open, state, onCancel, onDefer, onSubmitted }: Props) {
   const [willing, setWilling] = useState<boolean | null>(null);
   const [plan, setPlan] = useState<SurveyPlanCode | null>(null);
   const [reasons, setReasons] = useState<string[]>([]);
@@ -254,7 +256,7 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
             ) : null}
 
             <div className="mt-3 flex gap-1.5">
-              <button type="button" className="btn-sub flex-1 justify-center" onClick={onCancel} disabled={busy}>
+              <button type="button" className="btn-sub flex-1 justify-center" onClick={onDefer ?? onCancel} disabled={busy}>
                 나중에
               </button>
               <button type="button" className="btn flex-[1.8]" onClick={() => void submit()} disabled={!canSubmit}>
@@ -262,7 +264,7 @@ export function SurveyModal({ open, state, onCancel, onSubmitted }: Props) {
               </button>
             </div>
             <p className="mt-2 text-[0.68rem] leading-relaxed text-muted">
-              응답은 서비스 개선을 위한 집계에만 쓰입니다. 응답을 남겨 주시면 다음 업로드로 진행됩니다.
+              응답은 서비스 개선을 위한 집계에만 쓰입니다. ‘나중에’를 누르면 24시간 동안 다시 묻지 않고 지금 하려던 작업을 그대로 진행합니다.
             </p>
           </>
         )}

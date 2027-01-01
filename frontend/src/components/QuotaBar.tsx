@@ -195,6 +195,11 @@ export function QuotaBar({
         </span>
         {right}
       </div>
+      {resetText && v?.left === 0 ? (
+        <p className="mt-0.5 text-[0.66rem] font-semibold text-muted" data-quota-reset>
+          {resetText}
+        </p>
+      ) : null}
       <div
         className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full"
         style={{ background: "var(--surface-3)" }}

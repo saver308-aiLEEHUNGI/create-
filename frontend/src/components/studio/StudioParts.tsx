@@ -108,13 +108,15 @@ export function DropZone({
     if (validateWav) {
       const looksAudio = AUDIO_EXT_RE.test(f.name) || (!!f.type && f.type.startsWith("audio/"));
       if (!looksAudio) {
-        onReject?.(`'${f.name}' 은(는) 오디오 파일이 아니에요. WAV·MP3·FLAC·M4A·OGG 파일을 올려 주세요.`);
+        /* 고른 곡을 먼저 비운 뒤 안내를 띄운다 — 순서가 바뀌면 화면 쪽 초기화가 안내를 지운다 */
         onPick(null);
+        onReject?.(`'${f.name}' 은(는) 오디오 파일이 아니에요. WAV·MP3·FLAC·M4A·OGG 파일을 올려 주세요.`);
         return;
       }
       if (f.size > 150 * 1024 * 1024) {
-        onReject?.(`'${f.name}' 은(는) ${(f.size / 1024 / 1024).toFixed(0)}MB 로 150MB 제한을 넘습니다. 짧은 곡이나 44.1kHz로 다시 저장해 주세요.`);
+        /* 고른 곡을 먼저 비운 뒤 안내를 띄운다 — 순서가 바뀌면 화면 쪽 초기화가 안내를 지운다 */
         onPick(null);
+        onReject?.(`'${f.name}' 은(는) ${(f.size / 1024 / 1024).toFixed(0)}MB 로 150MB 제한을 넘습니다. 짧은 곡이나 44.1kHz로 다시 저장해 주세요.`);
         return;
       }
     }

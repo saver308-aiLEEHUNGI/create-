@@ -230,7 +230,7 @@ export function ExpertView() {
         <Card data-expert-example-review>
           <SectionTitle title="✍️ 심사 · 빛나는 순간 (예시)" right="항목별 1~10점" />
           <div className="mt-2 rounded-[10px] border border-line bg-surface2 p-2 text-[0.72rem] text-muted">
-            🎧 로그인하면 배정 곡의 원본을 들으며 실제 청취 시간(곡 길이 {EXPERT_LISTEN_RULE_TEXT})이 인증됩니다.
+            🎧 로그인하면 배정 곡의 원본을 들으며 실제 청취 시간({EXPERT_LISTEN_RULE_TEXT})이 인증됩니다.
           </div>
           <div className="mt-2 flex flex-col gap-2.5">
             {CRITERIA.map((c) => (

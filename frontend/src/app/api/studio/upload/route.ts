@@ -27,7 +27,7 @@ export async function POST(req: Request) {
   if (!parsed.ok) return parsed.response;
 
   // 2회 사용 후 첫 업로드 전 설문 응답이 필요하다.
-  const gate = await enforceSurveyGate(session);
+  const gate = await enforceSurveyGate(session, req);
   if (gate) return gate;
 
   if (session.demo || isDemoMode() || !isR2Configured()) {

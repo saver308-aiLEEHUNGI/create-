@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Card, Empty, SectionTitle, Spinner, Tag } from "@/components/ui";
 import { apiFetch, errorMessage } from "@/lib/client-api";
 import { SETTLEMENT_POLICY } from "@/lib/plans";
@@ -68,7 +69,8 @@ export function BgmView() {
   }, [industry, timeSlot, genre]);
 
   const play = (track: BgmTrack) => {
-    setCurrent(track);
+    // <audio> 는 곡을 고른 뒤에야 화면에 생긴다 — 먼저 그려 놓고 재생해야 첫 번째 누름부터 소리가 난다
+    flushSync(() => setCurrent(track));
     if (track.audioUrl && audioRef.current) {
       audioRef.current.src = track.audioUrl;
       void audioRef.current.play().catch(() => undefined);
@@ -81,7 +83,7 @@ export function BgmView() {
     <div className="flex flex-col gap-3">
       <Card>
         <SectionTitle title="☕ 매장 BGM" right={data?.demo ? "체험 데이터" : "미신탁 AI 곡 · 공연권료 0원"} />
-        <p className="mt-1 text-[0.78rem] leading-snug text-muted">업종·시간대·장르로 골라 틀어 보세요. 협회 미신탁 AI 곡만 송출합니다.</p>
+        <p className="mt-1 text-[0.78rem] leading-snug text-muted">장르로 골라 틀어 보세요. 협회 미신탁 AI 곡만 송출합니다.</p>
 
         <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
           {data?.plans.map((p) => (
@@ -112,7 +114,7 @@ export function BgmView() {
       </Card>
 
       <Card>
-        <SectionTitle title="업종 · 시간대 · 장르" right="선택 즉시 편성" />
+        <SectionTitle title="업종 · 시간대 · 장르" right="장르 즉시 적용 · 업종·시간대 편성은 준비 중" />
         <div className="mt-2 flex flex-wrap gap-1">
           {INDUSTRIES.map((i) => (
             <button
@@ -232,7 +234,7 @@ export function BgmView() {
             <li>이용 요금제: {selectedPlan ? `${selectedPlan.label} · 월 ${selectedPlan.priceKrw.toLocaleString()}원` : "-"}</li>
             <li>업종 / 시간대: {INDUSTRIES.find((i) => i.id === industry)?.label} / {TIMES.find((t) => t.id === timeSlot)?.label}</li>
             <li>송출 범위: 매장 내 상업 이용(방송·공연 제외), 협회 미신탁 AI 곡 한정</li>
-            <li>공연권료: 4개 신탁단체 미신탁 곡으로 0원 (법률 검토 후 최종 문구 확정)</li>
+            <li>공연권료: 4개 신탁단체 미신탁 곡 기준 안내 (확인서 최종 문구는 준비 중)</li>
             <li>정산 배분: {SETTLEMENT_POLICY.shareText}</li>
             <li>순매출 기준: 실제 결제액에서 부가가치세·PG 결제수수료·환불 등 직접비용만 차감 (운영비 등 기타 비용은 임의 차감하지 않음)</li>
             <li>수익 발생 시점: {SETTLEMENT_POLICY.accrualText}</li>
@@ -241,7 +243,7 @@ export function BgmView() {
           <p className="mt-1.5 text-[0.68rem] text-muted">{data?.certification.note}</p>
         </details>
         <button type="button" className="btn mt-2 w-full" disabled>
-          매장 사장님 로그인 후 확인서 발급 (PG 연결 단계에서 활성화)
+          확인서 발급 준비 중
         </button>
       </Card>
     </div>

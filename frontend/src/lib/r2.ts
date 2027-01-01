@@ -1,6 +1,9 @@
 import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { env, isR2Configured } from "./env";
+import { attachmentDisposition, studioDownloadName } from "./download-name";
+
+export { attachmentDisposition, studioDownloadName };
 
 /**
  * Cloudflare R2 (S3 호환) — 음원 원본/마스터 결과 보관.
@@ -37,6 +40,25 @@ export async function presignPut(key: string, contentType = "audio/wav", expires
 
 export async function presignGet(key: string, expiresIn: number = R2_URL_TTL.download): Promise<string> {
   const cmd = new GetObjectCommand({ Bucket: env.r2Bucket, Key: key });
+  return getSignedUrl(r2(), cmd, { expiresIn });
+}
+
+/**
+ * 내려받기 전용 presigned GET — response-content-disposition=attachment 를 서명에 묶는다.
+ * 재생·A/B 듣기용 URL 은 presignGet 그대로 두어 <audio> 스트리밍에 영향이 없게 한다.
+ */
+export async function presignGetDownload(
+  key: string,
+  filename: string,
+  asciiFallback: string,
+  expiresIn: number = R2_URL_TTL.download,
+): Promise<string> {
+  const cmd = new GetObjectCommand({
+    Bucket: env.r2Bucket,
+    Key: key,
+    ResponseContentDisposition: attachmentDisposition(filename, asciiFallback),
+    ResponseContentType: "audio/wav",
+  });
   return getSignedUrl(r2(), cmd, { expiresIn });
 }
 

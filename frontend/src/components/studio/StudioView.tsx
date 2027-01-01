@@ -123,6 +123,9 @@ export function StudioView() {
   const [error, setError] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** 새로고침·재접속 뒤 서버에서 다시 불러온 작업 번호 — 지금 화면의 조절값은 그 작업의 기록이 아니다 */
+  const [restoredId, setRestoredId] = useState<string | null>(null);
+  const [recentDone, setRecentDone] = useState<StudioJob[]>([]);
   const [elapsed, setElapsed] = useState(0);
   const [quota, setQuota] = useState<QuotaValue | null>(null);
   const [quotaRefresh, setQuotaRefresh] = useState(0);
@@ -166,6 +169,41 @@ export function StudioView() {
     };
   }, [user, quotaRefresh]);
 
+  /* 새로고침·재접속해도 이어 보기 — 처리 중이면 그대로 붙고, 끝난 곡은 [다시 열기] 목록으로 보여 준다 */
+  useEffect(() => {
+    if (!user) {
+      setRecentDone([]);
+      return;
+    }
+    let alive = true;
+    apiFetch<{ jobs: StudioJob[] }>("/api/studio/process")
+      .then((res) => {
+        if (!alive) return;
+        const list = (res.jobs ?? []).filter((j) => !j.demo);
+        const active = list.find((j) => ["queued", "dispatched", "running"].includes(j.status));
+        if (active) {
+          setRestoredId(active.id);
+          setJob((cur) => cur ?? active);
+        }
+        setRecentDone(list.filter((j) => j.status === "succeeded").slice(0, 3));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [user?.id]);
+
+  async function reopenJob(id: string) {
+    setError(null);
+    try {
+      const res = await apiFetch<{ job: StudioJob }>(`/api/studio/process?jobId=${encodeURIComponent(id)}`);
+      setRestoredId(id);
+      setJob(res.job);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
   /* ?songId=… 로 들어오면 내 방 곡을 불러와 그 곡 그대로 믹싱한다(업로드 다시 안 함) */
   useEffect(() => {
     if (!user) {
@@ -196,6 +234,8 @@ export function StudioView() {
   const jobStatus = job?.status;
   useEffect(() => {
     if (jobStatus === "succeeded" || jobStatus === "failed") setQuotaRefresh((v) => v + 1);
+    if (job && !job.demo && jobStatus === "succeeded") setRecentDone((prev) => [job, ...prev.filter((j) => j.id !== job.id)].slice(0, 3));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobStatus]);
 
   /* ?sph=1 또는 #suno-prompt-helper 로 들어오면 Suno용 프롬프트 도우미를 바로 열어 준다 */
@@ -447,8 +487,9 @@ export function StudioView() {
       return;
     }
 
-    // 2회 사용 완료 후 첫 업로드·실행 전 설문 (회원당 1회)
-    if (!skipSurveyCheck && survey?.required) {
+    // 2회 사용 완료 후 첫 업로드·실행 전 설문 (회원당 1회) — 관리자는 설문 대상이 아니다
+    const surveyExempt = Boolean(user.admin || user.role === "admin");
+    if (!skipSurveyCheck && survey?.required && !surveyExempt) {
       setSurveyOpen(true);
       return;
     }
@@ -484,6 +525,7 @@ export function StudioView() {
         truePeakDbtp: payload.targets?.truePeakDbtp ?? -1,
         resultKey: null,
         resultUrl: null,
+        downloadUrl: null,
         resultBytes: null,
         report: null,
         error: null,
@@ -505,6 +547,17 @@ export function StudioView() {
       setBusy(false);
       setUploadPct(0);
     }
+  }
+
+  /** 설문 '나중에' — 서버에 24시간 미루기를 기록하고 바로 원래 하려던 업로드·실행을 진행한다 */
+  async function deferSurveyAndRun() {
+    try {
+      await apiFetch<{ ok: boolean }>("/api/survey/defer", { method: "POST" });
+    } catch {
+      /* 기록 실패 시 서버 게이트가 다시 403 을 주면 그때 모달을 다시 띄운다 */
+    }
+    setSurvey((prev) => (prev ? { ...prev, required: false } : prev));
+    void run(true);
   }
 
   const disabled = busy || (!!user && !entitlement.allowed);
@@ -1050,6 +1103,32 @@ export function StudioView() {
                 1단계에서 곡을 올리고 2단계에서 <b className="text-ink">[▶ AI 믹싱·마스터링 시작]</b>을 누르면, 이곳에 진행 상황과
                 결과, 큰 [WAV 저장] 버튼이 나타납니다.
               </p>
+              {recentDone.length > 0 ? (
+                <div className="mt-2 flex w-full max-w-[420px] flex-col gap-1.5" data-studio-recent>
+                  <b className="text-[0.76rem]">💾 최근 완성한 곡 — 다시 듣고 저장하기</b>
+                  {recentDone.map((j) => (
+                    <button
+                      key={j.id}
+                      type="button"
+                      className="btn-sub w-full justify-between px-2.5 py-2 text-[0.74rem]"
+                      onClick={() => void reopenJob(j.id)}
+                      data-studio-reopen={j.id}
+                    >
+                      <span>
+                        {new Date(j.finishedAt ?? j.createdAt).toLocaleString("ko-KR", {
+                          month: "long",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          timeZone: "Asia/Seoul",
+                        })}{" "}
+                        완성
+                      </span>
+                      <span>다시 열기 →</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>
           ) : job.status === "failed" ? (
             <Alert tone="error">
@@ -1063,8 +1142,8 @@ export function StudioView() {
                 <span className="font-mono">작업 ID {job.id.slice(0, 8)}</span>
               </div>
               <p className="mt-2 text-[0.72rem] leading-relaxed text-muted">
-                화면을 닫지 마세요. 처리가 끝나면 결과와 [WAV 저장] 버튼이 저절로 나타납니다. 잠시 숫자가 멈춘 듯 보여도 서버에서
-                계속 처리 중이에요.
+                처리가 끝나면 결과와 [WAV 저장] 버튼이 저절로 나타납니다. 화면을 닫아도 서버에서 계속 처리하며, 스튜디오를 다시 열면
+                이어서 볼 수 있어요.
               </p>
             </>
           ) : jobDone ? (
@@ -1107,7 +1186,7 @@ export function StudioView() {
               {/* 🎛️ 이번 작업의 사운드 디렉팅 기록 */}
               <div className="step-box mt-3 text-[0.74rem]" data-mix="studio-recorded">
                 <b>🎛️ 사운드 디렉팅 기록</b>
-                <div className="mt-1">
+                <div className="mt-1" hidden={job.id === restoredId}>
                   <span className={`tag ${directingPreview.manualCount >= 2 ? "tag-sel" : ""}`}>
                     {directingPreview.manualCount >= 2
                       ? `✍️ 직접 디렉팅 ${directingPreview.manualCount}항목`
@@ -1142,9 +1221,14 @@ export function StudioView() {
                 </div>
               )}
 
-              {/* 큰 저장 버튼 */}
-              {job.resultUrl ? (
-                <a className="dl-big mt-3" href={job.resultUrl} download={`K-AI_MUSIC_${job.id.slice(0, 8)}.wav`} data-studio-save>
+              {/* 큰 저장 버튼 — 재생 URL(job.resultUrl)과 따로, R2 가 attachment 헤더를 돌려주는 downloadUrl 로 내려받는다 */}
+              {job.downloadUrl || job.resultUrl ? (
+                <a
+                  className="dl-big mt-3"
+                  href={job.downloadUrl ?? job.resultUrl ?? undefined}
+                  download={`K-AI_MUSIC_${job.id.slice(0, 8)}.wav`}
+                  data-studio-save
+                >
                   💾 완성된 WAV 저장
                   {job.resultBytes ? (
                     <span className="text-[0.76rem] font-bold opacity-70">({(job.resultBytes / 1024 / 1024).toFixed(1)}MB)</span>
@@ -1227,7 +1311,7 @@ export function StudioView() {
                     </p>
                   ) : null}
                   <p className="text-[0.72rem] text-muted">
-                    출력 설정: 목표 {job.targetLufs} LUFS · 트루피크 한계 {job.truePeakDbtp} dBTP · {mode === "master_pro" && exportFmt === "32_96" ? "32-bit / 96kHz" : "24-bit / 48kHz"} WAV
+                    출력 설정: 목표 {job.targetLufs} LUFS · 트루피크 한계 {job.truePeakDbtp} dBTP · {job.id === restoredId ? ((job.resultKey ?? "").includes("-32bit-96k") ? "32-bit / 96kHz" : "24-bit / 48kHz") : mode === "master_pro" && exportFmt === "32_96" ? "32-bit / 96kHz" : "24-bit / 48kHz"} WAV
                   </p>
                 </div>
               </details>
@@ -1254,6 +1338,11 @@ export function StudioView() {
         open={surveyOpen}
         state={survey}
         onCancel={() => setSurveyOpen(false)}
+        onDefer={() => {
+          /* '나중에' — 24시간 동안 다시 묻지 않고(서버 쿠키에 기록) 지금 하려던 업로드·실행을 그대로 진행한다 */
+          setSurveyOpen(false);
+          void deferSurveyAndRun();
+        }}
         onSubmitted={() => {
           setSurveyOpen(false);
           setSurvey((prev) => (prev ? { ...prev, responded: true, required: false } : prev));

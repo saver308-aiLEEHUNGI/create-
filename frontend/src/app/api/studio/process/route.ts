@@ -5,7 +5,7 @@ import { studioRequestSchema, outputModeInfo } from "@/lib/studio-params";
 import { planOf, studioEntitlement } from "@/lib/plans";
 import { isDemoMode, isEngineConfigured, isR2Configured, env } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
-import { buildResultKey, presignGet, presignPut } from "@/lib/r2";
+import { buildResultKey, presignGet, presignGetDownload, presignPut, studioDownloadName } from "@/lib/r2";
 import { dispatchRender, type RenderInput } from "@/lib/audio-engine";
 import { demoJobState, demoReport, isDemoJobId, newDemoJobId, parseDemoJobId } from "@/lib/demo-jobs";
 import { enforceSurveyGate } from "@/lib/survey-gate";
@@ -35,7 +35,7 @@ export async function POST(req: Request) {
   const request = parsed.data;
 
   // 0) 유료 전환 의향 설문 게이트 (2회 사용 후 1회)
-  const gate = await enforceSurveyGate(session);
+  const gate = await enforceSurveyGate(session, req);
   if (gate) return gate;
 
   // 1) 요금제 권한 (일반회원의 전문가용 탭은 미리보기 전용)
@@ -65,7 +65,7 @@ export async function POST(req: Request) {
     const retryAdmin = session.user.role === "admin" || Boolean(session.user.admin);
     const retry = retryAdmin ? 0 : await countRetries(session.user.id, request.songId);
     if (!retryAdmin && retry > session.user.retriesPerSong) {
-      return fail(429, "retry_limit", `이 곡의 재처리 한도(${session.user.retriesPerSong}회)를 모두 사용했습니다. 포인트 상점의 재마스터링(200P)으로 계속할 수 있습니다.`);
+      return fail(429, "retry_limit", `이 곡의 재처리 한도(${session.user.retriesPerSong}회)를 모두 사용했습니다. 설정을 바꾼 새 결과가 더 필요하면 문의해 주세요.`);
     }
   }
 
@@ -171,7 +171,7 @@ export async function POST(req: Request) {
     if (!request.songId && !adminUnlimited) {
       const retryNoSong = await countRetriesByTitle(session.user.id, trackTitle, kstMonthStartIso());
       if (retryNoSong > session.user.retriesPerSong) {
-        return fail(429, "retry_limit", `이 곡의 재처리 한도(${session.user.retriesPerSong}회)를 모두 사용했습니다. 포인트 상점의 재마스터링(200P)으로 계속할 수 있습니다.`);
+        return fail(429, "retry_limit", `이 곡의 재처리 한도(${session.user.retriesPerSong}회)를 모두 사용했습니다. 제목이 같은 다른 곡이라면 파일 이름을 바꿔 올려 주세요.`);
       }
     }
 
@@ -357,6 +357,7 @@ export async function GET(req: Request) {
       truePeakDbtp: demo.truePeakDbtp,
       resultKey: null,
       resultUrl: null,
+      downloadUrl: null,
       resultBytes: null,
       report,
       error: null,
@@ -372,8 +373,8 @@ export async function GET(req: Request) {
       const now = Date.now();
       return json({
         jobs: [
-          { id: "demo-sample-master", songId: null, mode: "master_pro", status: "succeeded", progress: 100, targetLufs: -9.5, truePeakDbtp: -0.8, resultKey: null, resultUrl: null, resultBytes: 52428800, report: null, error: null, createdAt: new Date(now - 3600_000).toISOString(), finishedAt: new Date(now - 3500_000).toISOString(), demo: true },
-          { id: "demo-sample-simple", songId: null, mode: "simple", status: "succeeded", progress: 100, targetLufs: -14, truePeakDbtp: -1, resultKey: null, resultUrl: null, resultBytes: 41943040, report: null, error: null, createdAt: new Date(now - 86_400_000).toISOString(), finishedAt: new Date(now - 86_300_000).toISOString(), demo: true },
+          { id: "demo-sample-master", songId: null, mode: "master_pro", status: "succeeded", progress: 100, targetLufs: -9.5, truePeakDbtp: -0.8, resultKey: null, resultUrl: null, downloadUrl: null, resultBytes: 52428800, report: null, error: null, createdAt: new Date(now - 3600_000).toISOString(), finishedAt: new Date(now - 3500_000).toISOString(), demo: true },
+          { id: "demo-sample-simple", songId: null, mode: "simple", status: "succeeded", progress: 100, targetLufs: -14, truePeakDbtp: -1, resultKey: null, resultUrl: null, downloadUrl: null, resultBytes: 41943040, report: null, error: null, createdAt: new Date(now - 86_400_000).toISOString(), finishedAt: new Date(now - 86_300_000).toISOString(), demo: true },
         ],
         demo: true,
       });
@@ -393,12 +394,12 @@ export async function GET(req: Request) {
         .limit(10);
       if (error) return serverFail("job_list_failed", error);
       const rows = await Promise.all((data ?? []).map((row) => settleStaleJob(db, row as Record<string, unknown>)));
-      return json({ jobs: rows.map((row) => mapJobRow(row, null)), demo: false });
+      return json({ jobs: rows.map((row) => mapJobRow(row, null, null)), demo: false });
     }
 
     const { data, error } = await db
       .from("studio_jobs")
-      .select("id,song_id,mode,status,progress,target_lufs,true_peak_dbtp,result_key,result_bytes,report,error,created_at,updated_at,finished_at")
+      .select("id,song_id,mode,status,progress,target_lufs,true_peak_dbtp,result_key,result_bytes,report,error,created_at,updated_at,finished_at,params")
       .eq("id", jobId)
       .eq("user_id", session.user.id)
       .maybeSingle();
@@ -406,14 +407,22 @@ export async function GET(req: Request) {
     if (!data) return fail(404, "job_not_found", "작업을 찾을 수 없습니다.");
 
     const settled = await settleStaleJob(db, data as Record<string, unknown>);
-    const resultUrl = settled.result_key && settled.status === "succeeded" ? await presignGet(String(settled.result_key), 3600) : null;
-    return json({ job: mapJobRow(settled, resultUrl), demo: false });
+    const done = Boolean(settled.result_key) && settled.status === "succeeded";
+    const resultUrl = done ? await presignGet(String(settled.result_key), 3600) : null;
+    /* 저장 버튼은 재생 URL 과 따로 — presign 에 response-content-disposition=attachment 를 묶어야
+       다른 출처(R2) 주소에서도 같은 탭으로 이동하지 않고 실제 WAV 파일 저장이 된다. */
+    const title = (settled.params as { title?: unknown } | null)?.title;
+    const dname = studioDownloadName(typeof title === "string" ? title : null, String(settled.id));
+    const downloadUrl = done
+      ? await presignGetDownload(String(settled.result_key), dname.name, dname.ascii, 3600).catch(() => null)
+      : null;
+    return json({ job: mapJobRow(settled, resultUrl, downloadUrl), demo: false });
   } catch (err) {
     return serverFail("job_status_failed", (err as Error));
   }
 }
 
-function mapJobRow(row: Record<string, unknown>, resultUrl: string | null): StudioJob {
+function mapJobRow(row: Record<string, unknown>, resultUrl: string | null, downloadUrl: string | null): StudioJob {
   return {
     id: String(row.id),
     songId: row.song_id ? String(row.song_id) : null,
@@ -424,6 +433,7 @@ function mapJobRow(row: Record<string, unknown>, resultUrl: string | null): Stud
     truePeakDbtp: Number(row.true_peak_dbtp ?? -1),
     resultKey: row.result_key ? String(row.result_key) : null,
     resultUrl,
+    downloadUrl,
     resultBytes: row.result_bytes === null || row.result_bytes === undefined ? null : Number(row.result_bytes),
     report: (row.report as Record<string, unknown> | null) ?? null,
     error: row.error ? String(row.error) : null,

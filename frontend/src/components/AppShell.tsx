@@ -182,8 +182,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span className="hidden rounded-full border border-line bg-surface2 px-2.5 py-1 font-mono text-[0.74rem] font-bold sm:inline">
                   ⓟ {user.points.toLocaleString()}P
                 </span>
-                <span className="hidden text-[0.74rem] font-semibold text-muted md:inline">
-                  {user.name} · {plan?.label}
+                <span className="hidden text-[0.74rem] font-semibold text-muted md:inline" data-hdr-user>
+                  {user.name} · {isAdminUser ? "무제한 · 관리자" : plan?.label}
                 </span>
                 <button
                   type="button"
@@ -304,7 +304,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
           <div className="mt-auto rounded-2xl border border-line bg-surface p-3 text-[0.68rem] leading-relaxed text-muted">
             <b className="block text-[0.72rem] text-ink">🔒 AI 학습에 회원 음원을 사용하지 않습니다</b>
-            업로드는 무손실 WAV 전용 · 마스터 결과는 본인만 내려받습니다.
+            심사 접수는 무손실 WAV 전용 · 스튜디오는 MP3도 가능 · 마스터 결과는 본인만 내려받습니다.
           </div>
         </aside>
 

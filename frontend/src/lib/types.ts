@@ -205,7 +205,10 @@ export interface StudioJob {
   targetLufs: number;
   truePeakDbtp: number;
   resultKey: string | null;
+  /** 재생·A/B 듣기용 presigned GET (브라우저 <audio> 스트리밍) */
   resultUrl: string | null;
+  /** 내려받기 전용 presigned GET — response-content-disposition=attachment 로 파일 저장 */
+  downloadUrl: string | null;
   resultBytes: number | null;
   report: Record<string, unknown> | null;
   error: string | null;

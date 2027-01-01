@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { PLANS } from "@/lib/plans";
+import { FREE_BETA, PLANS } from "@/lib/plans";
 
 export const metadata = {
   title: "💳 요금제 | K-AI MUSIC",
@@ -90,6 +90,7 @@ export default function PricingPage() {
             <span className="hero-chip gold" data-pricing-beta>
               🎁 무료 오픈 베타 진행 중 (~{BETA_END})
             </span>
+            <span className="hero-chip">🎛️ 베타 기간 무료 회원 믹싱·마스터링 월 {FREE_BETA.monthlyUploads}곡</span>
             <span className="hero-chip">💳 베타 종료 후 요금제 적용 예정</span>
           </div>
           <h1 className="hero-title !text-[clamp(1.55rem,4.6vw,2.6rem)]">요금제</h1>

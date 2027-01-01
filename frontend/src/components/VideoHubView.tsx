@@ -199,7 +199,7 @@ export function VideoHubView() {
         <article className="card flex min-w-0 flex-col gap-2 border-2 border-line" data-video-choice="shortform">
           <h2 className="text-[1.05rem] font-black leading-snug [word-break:keep-all]">📱 세로 9:16 숏폼 ~ 완곡</h2>
           <p className="text-[0.76rem] font-semibold leading-snug text-muted [word-break:keep-all]" data-choice-limit="shortform">
-            무료 {SHORTFORM_FREE_SEC}초 · 패스 체험 30·60초·곡 전체 (1080p)
+            무료 {SHORTFORM_FREE_SEC}초 · 30·60초·곡 전체(1080p)도 베타 기간 무료 체험
           </p>
           <MiniFlow steps={["음원", "가사 붙여넣기", "배경·완성"]} />
           <div className="mt-auto pt-1">

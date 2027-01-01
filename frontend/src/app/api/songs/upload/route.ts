@@ -101,13 +101,13 @@ export async function POST(req: Request) {
   const body = parsed.data;
 
   // 2회 사용 후 첫 업로드 전 설문 응답이 필요하다.
-  const gate = await enforceSurveyGate(session);
+  const gate = await enforceSurveyGate(session, req);
   if (gate) return gate;
 
   const plan = planOf(session.user.plan);
   // 관리자(role === 'admin')는 월 업로드 한도(429 upload_quota_exceeded)를 적용하지 않는다.
   if (!isAdminSession(session) && session.user.uploadsThisMonth >= plan.monthlyUploads) {
-    return fail(429, "upload_quota_exceeded", `이번 달 업로드 한도(${plan.monthlyUploads}곡)를 모두 사용했습니다. 포인트 상점에서 +1곡(${plan.extraUploadPointCost}P)을 구매하거나 상위 요금제로 변경해 주세요.`, {
+    return fail(429, "upload_quota_exceeded", `이번 달 업로드 한도(${plan.monthlyUploads}곡)를 모두 사용했습니다. 다음 달 1일에 다시 채워집니다.`, {
       quota: { used: session.user.uploadsThisMonth, limit: plan.monthlyUploads },
     });
   }

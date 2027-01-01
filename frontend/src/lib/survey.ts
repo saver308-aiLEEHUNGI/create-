@@ -127,6 +127,10 @@ export interface SurveyState {
   threshold: number;
   responded: boolean;
   required: boolean;
+  /** 관리자(설문 대상 아님) — /api/survey/status 응답에만 채워진다 */
+  exempt?: boolean;
+  /** 모달에서 '나중에'로 24시간 미뤄 둔 상태 — /api/survey/status 응답에만 채워진다 */
+  deferred?: boolean;
   answeredAt: string | null;
   willing: boolean | null;
   planChoice: SurveyPlanCode | null;

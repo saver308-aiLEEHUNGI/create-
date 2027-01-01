@@ -211,9 +211,14 @@ export function HomeView() {
         <span className="hero-glow g2" aria-hidden="true" />
         <div className="relative z-10">
           <p className="text-[0.68rem] font-bold tracking-wide text-[#c7d2fe]">한국AI음악협회 공식 · 🔒 AI 학습에 회원 음원을 사용하지 않습니다</p>
-          {betaActive ? (
+          {(betaActive || (user && (user.admin || user.role === "admin"))) ? (
             <div className="mt-2 flex flex-wrap gap-1.5">
-              <span className="hero-chip gold">🎁 무료 오픈 베타 · 월 {FREE_BETA.monthlyUploads}곡 무료</span>
+              {user && (user.admin || user.role === "admin") ? (
+                <span className="hero-chip gold" data-home-admin>
+                  🛡️ {user.name}님 · 무제한 · 관리자
+                </span>
+              ) : null}
+              {betaActive ? <span className="hero-chip gold">🎁 무료 오픈 베타 · 월 {FREE_BETA.monthlyUploads}곡 무료</span> : null}
             </div>
           ) : null}
           <h1 className="hero-title">
