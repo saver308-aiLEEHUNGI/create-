@@ -1,9 +1,11 @@
 "use client";
 /**
  * 내 방 곡 카드 안에 붙는 "🎬 완곡 영상 / 유튜브" 칸.
- *   경로 ① 자동 생성(그라데이션·커버 배경 + 내 마스터링 음원 + 한·영 2줄 자막, 16:9 1920×1080)
- *   경로 ② 본인 배경 영상(≤500MB) + 음원·가사 입히기
- *   경로 ③ 완성본 MP4(≤500MB) 그대로 올리기 — 렌더 없이 검증만
+ *  맨 윗줄: 제작 순서 5단계 번호순 안내 바(① 음원·방식 → ② 가사·싱크 → ③ 배경·자막 → ④ 만들기 → ⑤ 저장·유튜브)
+ *  아래 블록도 같은 ①~⑤ 번호순으로 위에서 아래로 이어진다.
+ *   경로 1 자동 생성(그라데이션·커버 배경 + 내 마스터링 음원 + 한·영 2줄 자막, 16:9 1920×1080)
+ *   경로 2 본인 배경 영상(≤500MB) + 음원·가사 입히기
+ *   경로 3 완성본 MP4(≤500MB) 그대로 올리기 — 렌더 없이 검증만
  * 가사는 LRC 불러오기 / 줄별 시간 직접 입력 / 균등 자동 배분(폴백) + 영어 병행 열(+AI 번역).
  * 완성된 영상은 MP4 다운로드(강제 attachment) 또는 본인 유튜브 채널 자동 업로드(기본 비공개).
  */
@@ -55,20 +57,46 @@ import type { TimedLyricLine } from "@/lib/score/lyrics-file";
 export const VIDEO_NOTICE = {
   title: "3~6분 완곡 가사 영상(180~360초) · 16:9 1920×1080 30fps MP4 · 한·영 2줄 자막 · 배경 80종",
   lines: [
-    "⏱ 시간 한도: 곡 길이 3분(180초) ~ 6분(360초)만 서버가 완곡 영상으로 만들어 줍니다(경로 ①·②). 완성본 MP4를 그대로 올리는 경로 ③은 길이 제한 없음 · 500MB 이하입니다(5초 미만 파일만 제외). 커버 이미지는 15MB 이하, 가사는 최대 120줄 · 한 줄 160자 · 전체 9,000자까지입니다.",
-    `경로 ① 자동 생성(배경 80종·커버 배경) ② 내 배경 영상(최대 500MB)에 음원·가사를 입히기 ③ 완성본 MP4(최대 500MB) 그대로 — ②③은 짧으면 반복·길면 잘라 곡 길이에 맞추거나(②), 렌더 없이 가볍게 검증만 합니다(③). ${
-      VIDEO_COMPLETE_MONTHLY_EXEMPT ? `${VIDEO_COMPLETE_QUOTA_NOTE}(하루 3곡 한도는 그대로).` : "③도 월 횟수 1회를 씁니다."
+    "⏱ 시간 한도: 곡 길이 3분(180초) ~ 6분(360초)만 서버가 완곡 영상으로 만들어 줍니다(경로 1·2). 완성본 MP4를 그대로 올리는 경로 3은 길이 제한 없음 · 500MB 이하입니다(5초 미만 파일만 제외). 커버 이미지는 15MB 이하, 가사는 최대 120줄 · 한 줄 160자 · 전체 9,000자까지입니다.",
+    `경로 1 자동 생성(배경 80종·커버 배경) · 경로 2 내 배경 영상(최대 500MB)에 음원·가사를 입히기 · 경로 3 완성본 MP4(최대 500MB) 그대로 — 경로 2·3은 짧으면 반복·길면 잘라 곡 길이에 맞추거나(경로 2), 렌더 없이 가볍게 검증만 합니다(경로 3). ${
+      VIDEO_COMPLETE_MONTHLY_EXEMPT ? `${VIDEO_COMPLETE_QUOTA_NOTE}(하루 3곡 한도는 그대로).` : "경로 3도 월 횟수 1회를 씁니다."
     }`,
     `무료는 한 달 1곡(워터마크·유튜브 업로드 불가) · 일반(월 5곡) · 실버(월 10곡) · 골드(월 15곡)${
-      VIDEO_COMPLETE_MONTHLY_EXEMPT ? " — ①②가 셉니다" : ""
-    }. 오픈 베타에서도 하루 3곡(③ 포함)·동시 1곡까지만 만들 수 있습니다(관리자 제외).`,
+      VIDEO_COMPLETE_MONTHLY_EXEMPT ? " — 경로 1·2가 셉니다" : ""
+    }. 오픈 베타에서도 하루 3곡(경로 3 포함)·동시 1곡까지만 만들 수 있습니다(관리자 제외).`,
     "실패하거나 30분이 넘으면 횟수는 돌려받습니다. 같은 곡을 같은 설정으로 다시 만들면 24시간 안에는 횟수 차감 없이 기존 결과를 다시 씁니다. 완성 영상은 30일 뒤 자동 삭제됩니다.",
-    "🎤 ① 전체 가사 가져오기는 필수입니다 — 가사를 붙여넣거나 파일(.txt/.lrc/.srt)로 올리세요(수노 앱·메모장 등 어디서 복사한 가사든 OK, 2줄 이상·공백 제외 20자 이상) — AI 받아쓰기 없이 바로 확인되고 영상 만들기 버튼이 열립니다. 수노 웹 열기(선택)는 웹 로그인 사용자용이며, 전화번호 로그인 등 다른 방법으로 가입한 분은 수노 앱(보관함)에서 복사해 붙여넣으세요. ② 그 다음 「🎯 이 가사로 싱크 맞추기 (노래에 맞춤)」 모드(기본 켜짐)로 「영상 만들기」를 누르면 서버가 붙여넣은 원본 가사는 그대로 두고 타이밍만 노래에 맞춥니다(보컬 분리 정렬 → 안 되면 에너지 구간에만 배치). .txt · .lrc · .srt 파일의 타임코드는 그대로 씁니다. 원본 가사가 없을 때만 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요(오타 주의 · 1~3분).",
+    "🎤 ② 가사·싱크 — 전체 가사 가져오기는 필수입니다 — 가사를 붙여넣거나 파일(.txt/.lrc/.srt)로 올리세요(수노 앱·메모장 등 어디서 복사한 가사든 OK, 2줄 이상·공백 제외 20자 이상) — AI 받아쓰기 없이 바로 확인되고 영상 만들기 버튼이 열립니다. 수노 웹 열기(선택)는 웹 로그인 사용자용이며, 전화번호 로그인 등 다른 방법으로 가입한 분은 수노 앱(보관함)에서 복사해 붙여넣으세요. 가사를 넣은 다음 「🎯 이 가사로 싱크 맞추기 (노래에 맞춤)」 모드(기본 켜짐)로 「영상 만들기」를 누르면 서버가 붙여넣은 원본 가사는 그대로 두고 타이밍만 노래에 맞춥니다(보컬 분리 정렬 → 안 되면 에너지 구간에만 배치). .txt · .lrc · .srt 파일의 타임코드는 그대로 씁니다. 원본 가사가 없을 때만 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요(오타 주의 · 1~3분).",
     "노래가 나오기 직전에 자막이 먼저 뜨게 ‘선행 표시’(기본 0.5초 먼저)와 현재 줄 아래에 다음 줄을 작고 은은하게 미리 보여 주는 ‘다음 줄 미리보기’(기본 켜짐)를 쓸 수 있습니다.",
     "유튜브 자동 업로드는 내 유튜브 채널에만, 기본 ‘비공개’로 올라갑니다. AI 생성 음악 고지(containsSyntheticMedia)를 함께 보냅니다.",
   ],
   credit: "한글 글꼴: Pretendard · 나눔명조(OFL) · 자막은 libass(ASS)로 영상에 직접 새깁니다 · 자동 싱크: UVR 보컬 분리 + SenseVoice(오픈소스) + 에너지 VAD",
 };
+
+/** 🎬 완곡 가사 영상 · 제작 순서 5단계 — 맨 윗줄 안내 바와 아래 블록 ①~⑤ 가 1:1 로 맞는다 */
+const PANEL_FLOW: { n: number; title: string; desc: string }[] = [
+  { n: 1, title: "음원·방식", desc: "음원(믹싱본/원본) 고르기 · 만드는 방법 3가지 경로" },
+  { n: 2, title: "가사·싱크", desc: "전체 가사 붙여넣기(필수) → 🎯 이 가사로 싱크 맞추기" },
+  { n: 3, title: "배경·자막", desc: "배경 80종·커버·글꼴 · 선행 표시·다음 줄 미리보기" },
+  { n: 4, title: "만들기", desc: "권리 확인 체크 → 완곡 영상 만들기" },
+  { n: 5, title: "저장·유튜브", desc: "MP4 내 파일로 저장 · 본인 유튜브 비공개 업로드" },
+];
+
+/** 번호순 섹션 머리글 — SunoPromptHelper 의 ①·②·③·④ 머리글과 같은 모양 */
+function PanelStepHead({ n, title, sub }: { n: number; title: string; sub: string }) {
+  return (
+    <div className="vf-step-head" data-vp-step-head={n}>
+      <span className="vf-step-no" aria-hidden="true">
+        {n}
+      </span>
+      <div className="min-w-0">
+        <h4 className="vf-step-title">
+          {title}
+        </h4>
+        <p className="vf-step-sub">{sub}</p>
+      </div>
+    </div>
+  );
+}
 
 const DEFAULT_TAGS = "AI음악, 가사영상, AIMusic, KAI_MUSIC";
 
@@ -84,7 +112,7 @@ const ERR: Record<string, string> = {
   already_running: "지금 만들고 있는 완곡 영상이 있습니다. 끝난 뒤 다시 눌러 주세요.",
   not_found: "내가 올린 곡만 완곡 영상으로 만들 수 있습니다.",
   too_short: "3분(180초) 이상 곡만 완곡 영상으로 만들 수 있습니다. 짧은 홍보 영상은 숏폼 MV 메이커를 이용해 주세요.",
-  too_long: "6분(360초) 이하 곡만 서버가 영상으로 만들 수 있습니다. 더 긴 곡은 완성한 MP4를 ‘③ 완성본 그대로 올리기’로 등록해 주세요.",
+  too_long: "6분(360초) 이하 곡만 서버가 영상으로 만들 수 있습니다. 더 긴 곡은 완성한 MP4를 ‘경로 3 · 완성본 그대로 올리기’로 등록해 주세요.",
   lyrics_too_long: "가사가 너무 깁니다. 한 줄 160자, 전체 9,000자 이하로 줄여 주세요.",
   complete_too_short: "완성본 영상은 5초 이상이어야 합니다. 5초 이상 MP4 파일을 올려 주세요.",
   too_many_lines: "가사 줄이 너무 많습니다(줄당 최소 2초 · 최대 120줄).",
@@ -237,6 +265,13 @@ export default function VideoPanel({
   const [ytMsg, setYtMsg] = useState("");
   const [ytListMsg, setYtListMsg] = useState("");
   const initedRef = useRef(false);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const scrollToPanelStep = (n: number) => {
+    const el = panelRef.current?.querySelector(`[data-vp-step="${n}"]`);
+    if (el && typeof (el as HTMLElement).scrollIntoView === "function") {
+      (el as HTMLElement).scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
 
   const load = useCallback(async () => {
     const r = await videoFetch<VideoListResponse>(`/api/video?song=${encodeURIComponent(trackId)}`);
@@ -611,7 +646,7 @@ export default function VideoPanel({
   const submitDisabled = busy || running || upBusy || !consent || !srcOk || !coverOk || lengthErr !== null || !lyricsGateOpen;
 
   return (
-    <section className="mt-2 grid min-w-0 gap-2 rounded-[12px] border border-line bg-surface2 p-2.5" data-video-panel data-video-auto={autoOpen ? "1" : undefined}>
+    <section ref={panelRef} className="mt-2 grid min-w-0 gap-2 rounded-[12px] border border-line bg-surface2 p-2.5" data-video-panel data-video-auto={autoOpen ? "1" : undefined}>
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <h3 className="text-[0.86rem] font-extrabold">🎬 완곡 가사 영상 / 유튜브</h3>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -633,6 +668,27 @@ export default function VideoPanel({
         </div>
       </div>
 
+      {/* ============ 제작 순서 5단계 — 맨 윗줄에서 한눈에 ============ */}
+      <div className="vf-flow" data-video-flow>
+        <p className="vf-flow-lead">
+          🎬 완곡 가사 영상 · 제작 순서 — 이 5단계 순서로 위에서 아래로 한 번에 끝나요 👇 <span>(누르면 그 단계로 이동)</span>
+        </p>
+        <div className="vf-flow-grid" role="group" aria-label="완곡 가사 영상 제작 순서 5단계">
+          {PANEL_FLOW.map((s) => (
+            <button key={s.n} type="button" className="vf-flow-step" data-vp-flow={s.n} onClick={() => scrollToPanelStep(s.n)}>
+              <span className="vf-flow-no" aria-hidden="true">
+                {s.n}
+              </span>
+              <span className="vf-flow-text">
+                <b>{s.title}</b>
+                <small>{s.desc}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 필수 안내 */}
       <aside
         role="note"
         className="rounded-[12px] border px-3 py-2.5 text-[0.78rem] leading-relaxed"
@@ -663,13 +719,16 @@ export default function VideoPanel({
           )}
           <span className="text-[0.68rem] text-muted">
             {quota.watermark ? "무료: 워터마크 · 유튜브 업로드 불가" : "워터마크 없음 · 유튜브 업로드 가능"}
-            {VIDEO_COMPLETE_MONTHLY_EXEMPT ? " · ③ 완성본은 월 횟수 제외" : ""}
+            {VIDEO_COMPLETE_MONTHLY_EXEMPT ? " · 경로 3 완성본은 월 횟수 제외" : ""}
           </span>
         </div>
       ) : null}
       {loadErr ? <p role="alert" className="text-[0.74rem] font-semibold text-danger">{loadErr}</p> : null}
 
-      {/* 🎛️ 음원 고르기 — 믹싱본이 있을 때만 */}
+
+      {/* ================= ① 음원·방식 — 음원 고르기 · 만드는 방법 3가지 경로 ================= */}
+      <div className="grid gap-1.5 vf-step" data-vp-step="1">
+        <PanelStepHead n={1} title="① 음원·방식" sub="영상에 넣을 음원(믹싱본/원본)을 고르고, 만드는 방법 3가지 경로 중 하나를 고르세요." />
       {master && path !== "complete" ? (
         <fieldset className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[10px] border border-line bg-surface px-2.5 py-2 text-[0.74rem] font-semibold" data-video-audio-source>
           <legend className="sr-only">영상에 넣을 음원</legend>
@@ -684,15 +743,14 @@ export default function VideoPanel({
         </fieldset>
       ) : null}
 
-      {/* ① 경로 선택 */}
       <fieldset className="grid gap-1.5">
-        <legend className="text-[0.78rem] font-extrabold">1. 만드는 방법 (3가지 경로)</legend>
+        <legend className="text-[0.78rem] font-extrabold">만드는 방법 — 경로 3가지</legend>
         <div className="grid gap-1.5 sm:grid-cols-3">
           {(
             [
-              ["auto", "① 자동 생성", "배경(그라데이션·커버) + 내 마스터링 음원 + 한·영 가사"],
-              ["bg_video", "② 내 영상 + 음원·가사", "내 배경 영상(≤500MB)에 음원·자막만 입히기"],
-              ["complete", "③ 완성본 그대로 올리기", "음악·자막까지 끝난 내 MP4(≤500MB) — 렌더 없이 검증만"],
+              ["auto", "경로 1 · 자동 생성", "배경(그라데이션·커버) + 내 마스터링 음원 + 한·영 가사"],
+              ["bg_video", "경로 2 · 내 영상 + 음원·가사", "내 배경 영상(≤500MB)에 음원·자막만 입히기"],
+              ["complete", "경로 3 · 완성본 그대로 올리기", "음악·자막까지 끝난 내 MP4(≤500MB) — 렌더 없이 검증만"],
             ] as const
           ).map(([id, label, desc]) => (
             <label
@@ -715,17 +773,171 @@ export default function VideoPanel({
         <div role="alert" className="rounded-[10px] border border-danger bg-danger/10 px-2.5 py-2 text-[0.76rem] font-semibold leading-relaxed" data-video-length-block={lengthErr}>
           이 곡은 {fmtClock(lengthErr === "too_long" ? Math.ceil(duration) : Math.floor(duration))}입니다. {ERR[lengthErr]}
           <button type="button" className="btn-sub mt-1.5 px-2.5 py-1.5 text-[0.74rem]" onClick={() => setPath("complete")}>
-            ③ 완성본 올리기로 바꾸기
+            경로 3 · 완성본 올리기로 바꾸기
           </button>
         </div>
       ) : null}
 
-      {/* ② 배경·파일 */}
+      </div>
+
+      {/* ================= ② 가사·싱크 — 전체 가사 가져오기(필수) → 이 가사로 싱크 맞추기 ================= */}
+      <div className="grid gap-1.5 vf-step" data-vp-step="2">
+        <PanelStepHead n={2} title="② 가사·싱크" sub="전체 가사를 붙여넣기(필수) → 「🎯 이 가사로 싱크 맞추기」. 한·영 2줄 자막을 쓸 수 있어요." />
+      <div className="grid gap-1.5" data-video-lyrics-section>
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <span className="text-[0.68rem] text-muted" data-video-lyric-meta>
+            가사 {koLines.length}줄 ·{" "}
+            {syncMode === "lrc" ? "LRC/SRT 타임코드" : syncMode === "manual" ? "직접 입력" : "🎯 자동 싱크(노래에 맞춤)"}
+            {duration ? ` (총 ${fmtClock(duration)})` : ""} · 영어 병행 {enLines.length}줄
+          </span>
+        </div>
+        <FullLyricsImportBox
+          trackId={trackId}
+          lyrics={lyrics}
+          state={lyricsImportState}
+          exempt={lyricsGateExempt}
+          maxLength={9000}
+          textareaDataAttr="data-video-lyrics"
+          fileDataAttr="data-video-lrc-file"
+          fileMsgDataAttr="data-video-lyrics-file-msg"
+          fileMsg={lyricsFileMsg}
+          fileErr={lyricsFileErr}
+          placeholder={"여기에 가사를 붙여넣으세요 (수노 앱 · 메모장 등 어디서 복사했든 OK · 또는 .txt · .lrc · .srt 파일 불러오기)\n\n[00:12.30] LRC 형식으로 붙여넣어도 됩니다"}
+          onLyricsChange={(v, replaced) => {
+            setLyrics(v);
+            if (replaced || lyricsImportState === "no_vocal") setLyricsImportState("idle");
+            if (replaced) {
+              setLyricsFileMsg("");
+              setLyricsFileErr("");
+            }
+          }}
+          onLyricsFile={(f) => void loadLyricsFile(f)}
+          onNoVocal={() => setLyricsImportState("no_vocal")}
+          onNoVocalCancel={() => setLyricsImportState("idle")}
+          onImported={(text) => {
+            setLyrics(text.slice(0, 9000));
+            setLyricsFileMsg("");
+            setLyricsImportState("done");
+          }}
+        />
+        <p className="text-[0.72rem] leading-snug text-muted [word-break:keep-all]" data-video-lyrics-help>
+          💡 위 가사 칸에 가사를 붙여넣거나 파일(.txt · .lrc · .srt · UTF-8/EUC-KR 자동 인식)로 올리세요 — 수노 앱 · 메모장 · 어디서 복사한 가사든 OK. 가사가 확인되면 아래
+          「🎯 이 가사로 싱크 맞추기 (노래에 맞춤)」 모드(기본 켜짐)로 「영상 만들기」를 누르세요 — 싱크 분석은 영상 만들기를 누른 뒤 서버에서 하며, 원본 가사는 그대로 두고 타이밍만 노래에 맞춥니다. 원본 가사가 없을 때만 상자 맨 아래의 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요.
+        </p>
+        <label className="flex flex-col gap-1 text-[0.74rem] font-semibold">
+          <span className="flex flex-wrap items-center justify-between gap-1.5">
+            <span>영어 병행 가사 (선택 · 작은 반투명 글씨)</span>
+            <button
+              type="button"
+              className="btn-sub px-2 py-0.5 text-[0.68rem]"
+              onClick={() => void translate()}
+              disabled={translating || koLines.length === 0}
+              data-video-translate
+            >
+              {translating ? "번역 중…" : "🌐 AI 영어 가사 번역"}
+            </button>
+          </span>
+          <textarea
+            className="field"
+            rows={4}
+            maxLength={9000}
+            value={lyricsEn}
+            onChange={(e) => setLyricsEn(e.target.value)}
+            placeholder="비워 두어도 됩니다. ‘AI 영어 가사 번역’을 누르거나 직접 입력하세요."
+            data-video-lyrics-en
+          />
+        </label>
+        {translateMsg ? (
+          <p role="status" className="text-[0.72rem] font-semibold text-muted" data-video-translate-msg>
+            {translateMsg}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            aria-pressed={syncMode === "even"}
+            className={`btn-sub px-2.5 py-1 text-[0.72rem] ${syncMode === "even" ? "border-primary" : ""}`}
+            onClick={() => {
+              setSyncMode("even");
+              setTimes(evenTimes(koLines.length, Math.max(1, duration)));
+            }}
+            disabled={koLines.length === 0 || !duration}
+            data-video-even
+          >
+            🎯 이 가사로 싱크 맞추기 (노래에 맞춤){syncMode === "even" ? " — 켜짐" : ""}
+          </button>
+          <button
+            type="button"
+            className="btn-sub px-2.5 py-1 text-[0.72rem]"
+            onClick={() => setShowSync((v) => !v)}
+            data-video-sync-toggle
+          >
+            🎚 {showSync ? "줄별 시간 접기" : "줄별 시간 직접 입력"}
+          </button>
+        </div>
+        {timedLink ? (
+          <p
+            className="text-[0.7rem] font-semibold leading-snug text-good [word-break:keep-all]"
+            data-video-timed-link
+            data-video-timed-count={timedLink.count}
+            data-video-timed-source={timedLink.source}
+          >
+            {timedLink.source === "lyricsync"
+              ? `🎼 이 싱크 ${timedLink.count}줄이 같은 곡 악보에 자동으로 이어져요 (악보에서 해제할 수 있어요).`
+              : `🎼 가사 파일 타임코드 ${timedLink.count}줄이 악보에 우선 적용돼요.`}
+          </p>
+        ) : koLines.length > 0 && duration ? (
+          <p className="text-[0.7rem] leading-snug text-muted [word-break:keep-all]" data-video-timed-hint>
+            💡 가사 파일(.lrc/.srt)을 불러오거나 ‘줄별 시간 직접 입력’으로 시각을 넣으면 그 타임코드가 같은 곡 악보에 자동으로 이어져요.
+          </p>
+        ) : null}
+        {syncMode === "even" ? (
+          <p className="text-[0.7rem] leading-snug text-muted [word-break:keep-all]" data-video-even-note>
+            🎯 이 가사로 싱크 맞추기: 싱크 분석은 영상 만들기를 누른 뒤 서버에서 합니다. 붙여넣은 원본 가사는 그대로 보존하고 타이밍(싱크)만 노래에 맞춥니다 — 서버가 보컬을 분리해 가사와 노래를 정렬하고, 정렬이 어려우면
+            전주·간주를 건너뛰고 소리가 있는 구간에만 가사를 배치합니다. 정확히 맞추려면 .lrc·.srt 파일을 불러오거나 ‘줄별 시간 직접 입력’을 쓰세요.
+          </p>
+        ) : null}
+        {showSync && koLines.length > 0 ? (
+          <div className="grid max-h-64 gap-1 overflow-auto rounded-[10px] border border-line bg-surface p-2" data-video-sync-list>
+            {koLines.map((line, i) => (
+              <div key={i} className="flex items-center gap-1.5 text-[0.72rem]">
+                <span className="w-6 shrink-0 text-right font-mono text-muted">{i + 1}</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  min={0}
+                  max={duration || undefined}
+                  className="score-ctl w-20 shrink-0 text-[0.72rem]"
+                  value={Number.isFinite(times[i]) ? times[i] : ""}
+                  onChange={(e) => {
+                    const v = e.target.value === "" ? NaN : Number(e.target.value);
+                    setSyncMode("manual");
+                    setTimes((prev) => {
+                      const next = Array.from({ length: koLines.length }, (_, k) => prev[k] ?? NaN);
+                      next[i] = v;
+                      return next;
+                    });
+                  }}
+                  aria-label={`${i + 1}번째 줄 시작 시간(초)`}
+                />
+                <span className="shrink-0 text-muted">초</span>
+                <span className="truncate">{line}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      </div>
+
+      {/* ================= ③ 배경·자막 — 배경 80종·커버·글꼴 · 자막 표시 ================= */}
+      <div className="grid gap-1.5 vf-step" data-vp-step="3">
+        <PanelStepHead n={3} title="③ 배경·자막" sub="배경 80종·커버 이미지·내 영상을 고르고, 글꼴과 자막 표시(선행 표시·다음 줄 미리보기)를 정하세요." />
       {path === "auto" ? (
         <div className="grid min-w-0 gap-1.5" data-video-bg-picker>
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             <div className="text-[0.78rem] font-extrabold">
-              2. 배경 선택 <span className="text-[0.68rem] font-semibold text-muted">80종 · 8개 카테고리 × 10종</span>
+              배경 고르기 <span className="text-[0.68rem] font-semibold text-muted">80종 · 8개 카테고리 × 10종</span>
             </div>
             <span className="text-[0.68rem] font-bold text-primary" data-video-bg-selected>
               {bg === "cover" ? `🖼️ 커버 이미지${cover ? `: ${cover.name.slice(0, 18)}` : ""}` : backgroundLabel(bg)}
@@ -833,7 +1045,7 @@ export default function VideoPanel({
         </div>
       ) : (
         <div className="grid gap-1.5">
-          <div className="text-[0.78rem] font-extrabold">2. {path === "bg_video" ? "내 배경 영상 올리기 (긴 쪽은 자동으로 잘라 곡 길이에 맞춥니다)" : "완성본 영상 올리기 (MP4 · MOV)"}</div>
+          <div className="text-[0.78rem] font-extrabold">배경 파일 · {path === "bg_video" ? "내 배경 영상 올리기 (긴 쪽은 자동으로 잘라 곡 길이에 맞춥니다)" : "완성본 영상 올리기 (MP4 · MOV)"}</div>
           <label className="flex flex-wrap items-center gap-2 text-[0.74rem] font-semibold">
             🎬 {path === "bg_video" ? "배경 영상(MP4 · MOV · WEBM · 최대 500MB)" : "완성본 영상(MP4 · MOV · 최대 500MB)"}
             <input
@@ -867,184 +1079,40 @@ export default function VideoPanel({
         </div>
       )}
 
-      {/* ③ 가사 한·영 */}
-      <div className="grid gap-1.5" data-video-lyrics-section>
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <span className="text-[0.78rem] font-extrabold">
-            3. 가사 (한·영 2줄 자막) — ① 전체 가사 가져오기(필수) → ② 이 가사로 싱크 맞추기
-          </span>
-          <span className="text-[0.68rem] text-muted" data-video-lyric-meta>
-            가사 {koLines.length}줄 ·{" "}
-            {syncMode === "lrc" ? "LRC/SRT 타임코드" : syncMode === "manual" ? "직접 입력" : "🎯 자동 싱크(노래에 맞춤)"}
-            {duration ? ` (총 ${fmtClock(duration)})` : ""} · 영어 병행 {enLines.length}줄
-          </span>
-        </div>
-        <FullLyricsImportBox
-          trackId={trackId}
-          lyrics={lyrics}
-          state={lyricsImportState}
-          exempt={lyricsGateExempt}
-          maxLength={9000}
-          textareaDataAttr="data-video-lyrics"
-          fileDataAttr="data-video-lrc-file"
-          fileMsgDataAttr="data-video-lyrics-file-msg"
-          fileMsg={lyricsFileMsg}
-          fileErr={lyricsFileErr}
-          placeholder={"여기에 가사를 붙여넣으세요 (수노 앱 · 메모장 등 어디서 복사했든 OK · 또는 .txt · .lrc · .srt 파일 불러오기)\n\n[00:12.30] LRC 형식으로 붙여넣어도 됩니다"}
-          onLyricsChange={(v, replaced) => {
-            setLyrics(v);
-            if (replaced || lyricsImportState === "no_vocal") setLyricsImportState("idle");
-            if (replaced) {
-              setLyricsFileMsg("");
-              setLyricsFileErr("");
-            }
-          }}
-          onLyricsFile={(f) => void loadLyricsFile(f)}
-          onNoVocal={() => setLyricsImportState("no_vocal")}
-          onNoVocalCancel={() => setLyricsImportState("idle")}
-          onImported={(text) => {
-            setLyrics(text.slice(0, 9000));
-            setLyricsFileMsg("");
-            setLyricsImportState("done");
-          }}
-        />
-        <p className="text-[0.72rem] leading-snug text-muted [word-break:keep-all]" data-video-lyrics-help>
-          💡 ① 위 가사 칸에 가사를 붙여넣거나 파일(.txt · .lrc · .srt · UTF-8/EUC-KR 자동 인식)로 올리세요 — 수노 앱 · 메모장 · 어디서 복사한 가사든 OK. ② 가사가 확인되면 아래
-          「🎯 이 가사로 싱크 맞추기 (노래에 맞춤)」 모드(기본 켜짐)로 「영상 만들기」를 누르세요 — 싱크 분석은 영상 만들기를 누른 뒤 서버에서 하며, 원본 가사는 그대로 두고 타이밍만 노래에 맞춥니다. 원본 가사가 없을 때만 상자 맨 아래의 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요.
-        </p>
-        <label className="flex flex-col gap-1 text-[0.74rem] font-semibold">
-          <span className="flex flex-wrap items-center justify-between gap-1.5">
-            <span>영어 병행 가사 (선택 · 작은 반투명 글씨)</span>
-            <button
-              type="button"
-              className="btn-sub px-2 py-0.5 text-[0.68rem]"
-              onClick={() => void translate()}
-              disabled={translating || koLines.length === 0}
-              data-video-translate
-            >
-              {translating ? "번역 중…" : "🌐 AI 영어 가사 번역"}
-            </button>
-          </span>
-          <textarea
-            className="field"
-            rows={4}
-            maxLength={9000}
-            value={lyricsEn}
-            onChange={(e) => setLyricsEn(e.target.value)}
-            placeholder="비워 두어도 됩니다. ‘AI 영어 가사 번역’을 누르거나 직접 입력하세요."
-            data-video-lyrics-en
-          />
-        </label>
-        {translateMsg ? (
-          <p role="status" className="text-[0.72rem] font-semibold text-muted" data-video-translate-msg>
-            {translateMsg}
-          </p>
-        ) : null}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            aria-pressed={syncMode === "even"}
-            className={`btn-sub px-2.5 py-1 text-[0.72rem] ${syncMode === "even" ? "border-primary" : ""}`}
-            onClick={() => {
-              setSyncMode("even");
-              setTimes(evenTimes(koLines.length, Math.max(1, duration)));
-            }}
-            disabled={koLines.length === 0 || !duration}
-            data-video-even
-          >
-            🎯 이 가사로 싱크 맞추기 (노래에 맞춤){syncMode === "even" ? " — 켜짐" : ""}
-          </button>
-          <button
-            type="button"
-            className="btn-sub px-2.5 py-1 text-[0.72rem]"
-            onClick={() => setShowSync((v) => !v)}
-            data-video-sync-toggle
-          >
-            🎚 {showSync ? "줄별 시간 접기" : "줄별 시간 직접 입력"}
-          </button>
-        </div>
-        {timedLink ? (
-          <p
-            className="text-[0.7rem] font-semibold leading-snug text-good [word-break:keep-all]"
-            data-video-timed-link
-            data-video-timed-count={timedLink.count}
-            data-video-timed-source={timedLink.source}
-          >
-            {timedLink.source === "lyricsync"
-              ? `🎼 이 싱크 ${timedLink.count}줄이 같은 곡 악보에 자동으로 이어져요 (악보에서 해제할 수 있어요).`
-              : `🎼 가사 파일 타임코드 ${timedLink.count}줄이 악보에 우선 적용돼요.`}
-          </p>
-        ) : koLines.length > 0 && duration ? (
-          <p className="text-[0.7rem] leading-snug text-muted [word-break:keep-all]" data-video-timed-hint>
-            💡 가사 파일(.lrc/.srt)을 불러오거나 ‘줄별 시간 직접 입력’으로 시각을 넣으면 그 타임코드가 같은 곡 악보에 자동으로 이어져요.
-          </p>
-        ) : null}
-        {syncMode === "even" ? (
-          <p className="text-[0.7rem] leading-snug text-muted [word-break:keep-all]" data-video-even-note>
-            🎯 이 가사로 싱크 맞추기: 싱크 분석은 영상 만들기를 누른 뒤 서버에서 합니다. 붙여넣은 원본 가사는 그대로 보존하고 타이밍(싱크)만 노래에 맞춥니다 — 서버가 보컬을 분리해 가사와 노래를 정렬하고, 정렬이 어려우면
-            전주·간주를 건너뛰고 소리가 있는 구간에만 가사를 배치합니다. 정확히 맞추려면 .lrc·.srt 파일을 불러오거나 ‘줄별 시간 직접 입력’을 쓰세요.
-          </p>
-        ) : null}
-        <div className="grid gap-1.5 rounded-[10px] border border-line bg-surface p-2 sm:grid-cols-2" data-video-timing-opts>
-          <label className="flex flex-wrap items-center gap-2 text-[0.74rem] font-semibold">
-            ⏱ 선행 표시 (노래보다 먼저 뜸)
-            <select
-              className="score-ctl text-[0.74rem]"
-              value={leadSec}
-              onChange={(e) => setLeadSec(Number(e.target.value))}
-              data-video-lead
-            >
-              {LEAD_OPTIONS.map((o) => (
-                <option key={o} value={o}>
-                  {o === 0 ? "0초 (노래와 동시에)" : `-${o}초 먼저`}
-                </option>
-              ))}
-            </select>
-            <span className="text-[0.66rem] font-normal text-muted">기본 -0.5초</span>
-          </label>
-          <label className="flex items-center gap-1.5 text-[0.74rem] font-semibold">
-            <input
-              type="checkbox"
-              checked={showNext}
-              onChange={(e) => setShowNext(e.target.checked)}
-              data-video-next-line
-            />
-            다음 줄 미리보기
-            <span className="text-[0.66rem] font-normal text-muted">(현재 줄 아래에 다음 가사를 작고 은은하게 · 기본 켜짐)</span>
-          </label>
-        </div>
-        {showSync && koLines.length > 0 ? (
-          <div className="grid max-h-64 gap-1 overflow-auto rounded-[10px] border border-line bg-surface p-2" data-video-sync-list>
-            {koLines.map((line, i) => (
-              <div key={i} className="flex items-center gap-1.5 text-[0.72rem]">
-                <span className="w-6 shrink-0 text-right font-mono text-muted">{i + 1}</span>
-                <input
-                  type="number"
-                  step="0.1"
-                  min={0}
-                  max={duration || undefined}
-                  className="score-ctl w-20 shrink-0 text-[0.72rem]"
-                  value={Number.isFinite(times[i]) ? times[i] : ""}
-                  onChange={(e) => {
-                    const v = e.target.value === "" ? NaN : Number(e.target.value);
-                    setSyncMode("manual");
-                    setTimes((prev) => {
-                      const next = Array.from({ length: koLines.length }, (_, k) => prev[k] ?? NaN);
-                      next[i] = v;
-                      return next;
-                    });
-                  }}
-                  aria-label={`${i + 1}번째 줄 시작 시간(초)`}
-                />
-                <span className="shrink-0 text-muted">초</span>
-                <span className="truncate">{line}</span>
-              </div>
-            ))}
+          {/* 자막 표시 — 선행 표시 · 다음 줄 미리보기 */}
+          <div className="grid gap-1.5 rounded-[10px] border border-line bg-surface p-2 sm:grid-cols-2" data-video-timing-opts>
+            <label className="flex flex-wrap items-center gap-2 text-[0.74rem] font-semibold">
+              ⏱ 선행 표시 (노래보다 먼저 뜸)
+              <select
+                className="score-ctl text-[0.74rem]"
+                value={leadSec}
+                onChange={(e) => setLeadSec(Number(e.target.value))}
+                data-video-lead
+              >
+                {LEAD_OPTIONS.map((o) => (
+                  <option key={o} value={o}>
+                    {o === 0 ? "0초 (노래와 동시에)" : `-${o}초 먼저`}
+                  </option>
+                ))}
+              </select>
+              <span className="text-[0.66rem] font-normal text-muted">기본 -0.5초</span>
+            </label>
+            <label className="flex items-center gap-1.5 text-[0.74rem] font-semibold">
+              <input
+                type="checkbox"
+                checked={showNext}
+                onChange={(e) => setShowNext(e.target.checked)}
+                data-video-next-line
+              />
+              다음 줄 미리보기
+              <span className="text-[0.66rem] font-normal text-muted">(현재 줄 아래에 다음 가사를 작고 은은하게 · 기본 켜짐)</span>
+            </label>
           </div>
-        ) : null}
       </div>
 
-      {/* ④ 확인·만들기 */}
+      {/* ================= ④ 만들기 ================= */}
+      <div className="grid gap-1.5 vf-step" data-vp-step="4">
+        <PanelStepHead n={4} title="④ 만들기" sub="권리 확인에 체크하고 「영상 만들기」를 누르면 서버가 만들어요 (보통 1~3분 · 창을 닫아도 계속)." />
       <div className="grid gap-1.5">
         <label className="flex items-start gap-1.5 text-[0.74rem]">
           <input type="checkbox" className="mt-0.5" checked={consent} onChange={(e) => setConsent(e.target.checked)} data-video-consent />
@@ -1074,7 +1142,7 @@ export default function VideoPanel({
         </button>
         {!lyricsGateOpen ? (
           <p role="note" className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] font-semibold text-gold" data-video-lyrics-gate-reason>
-            🔒 {FULL_LYRICS_GATE_REASON} 위 ① 가사 칸에 붙여넣거나 가사 파일로 올리면 이 버튼이 열립니다. (2줄 이상 · 공백 제외 20자 이상이면 확인됨)
+            🔒 {FULL_LYRICS_GATE_REASON} 위 ② 가사 칸에 붙여넣거나 가사 파일로 올리면 이 버튼이 열립니다. (2줄 이상 · 공백 제외 20자 이상이면 확인됨)
           </p>
         ) : null}
         {err ? (
@@ -1089,10 +1157,14 @@ export default function VideoPanel({
         ) : null}
       </div>
 
-      {/* ⑤ 내 완곡 영상 */}
+      </div>
+
+      {/* ================= ⑤ 저장·유튜브 ================= */}
+      <div className="grid gap-1.5 vf-step" data-vp-step="5">
+        <PanelStepHead n={5} title="⑤ 저장·유튜브" sub="완성된 영상을 MP4 파일로 내려받고, 원하면 본인 유튜브 채널에 비공개로 올리세요." />
       {jobs.length > 0 ? (
         <div className="grid gap-1.5" data-video-jobs>
-          <div className="text-[0.76rem] font-extrabold">이 곡의 완곡 영상 ({jobs.length})</div>
+          <div className="text-[0.76rem] font-extrabold">💾 이 곡의 완곡 영상 ({jobs.length}) — MP4 저장·썸네일·유튜브 올리기</div>
           {jobs.map((j) => (
             <article key={j.id} className="rounded-[10px] border border-line bg-surface px-2.5 py-2 text-[0.76rem]" data-video-job={j.id} data-video-job-status={j.status}>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1196,10 +1268,9 @@ export default function VideoPanel({
         </div>
       ) : null}
 
-      {/* ⑥ 유튜브 자동 업로드 */}
       <div className="grid gap-1.5 rounded-[10px] border border-line bg-surface p-2.5" data-youtube-box>
         <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <span className="text-[0.78rem] font-extrabold">📺 내 유튜브 채널 자동 업로드</span>
+          <span className="text-[0.78rem] font-extrabold">📺 내 유튜브 채널 자동 업로드 (선택 · 기본 비공개)</span>
           <span className="text-[0.66rem] text-muted" data-youtube-config={yt?.configured ? "ready" : "missing"}>
             {yt ? (yt.configured ? `연결됨 여부: ${yt.connected ? "연결" : "미연결"} · 오늘 전체 ${yt.daily_used_today}/${yt.daily_cap}곡` : "설정 확인 중…") : ""}
           </span>
@@ -1321,6 +1392,7 @@ export default function VideoPanel({
         ) : (
           <p className="text-[0.72rem] text-muted">완성된 완곡 영상을 만든 뒤 위 목록에서 ‘📺 이 영상 유튜브에 올리기’를 골라 주세요.</p>
         )}
+      </div>
       </div>
     </section>
   );
