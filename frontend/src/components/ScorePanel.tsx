@@ -399,7 +399,7 @@ export default function ScorePanel({
     return (
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-line bg-surface2 px-2.5 py-2">
         <span className="text-[0.78rem] font-extrabold">
-          🎼 악보 만들기 <span className="text-[0.66rem] font-semibold text-muted">무료 · {quota?.unlimited ? "무제한 · 관리자" : `월 ${quota?.limit ?? 5}곡`} · 사이트에서 직접 고쳐 저장</span>
+          🎼 악보 만들기 <span className="text-[0.66rem] font-semibold text-muted">{quota ? `무료 · ${quota.unlimited ? "무제한 · 관리자" : `월 ${quota.limit ?? 5}곡`} · 사이트에서 직접 고쳐 저장` : "무료 · 사이트에서 직접 고쳐 저장"}</span>
           {quota && mine.some((j) => j.status === "done") ? <span className="ml-1 text-[0.66rem] font-bold text-primary">· 만든 악보 있음</span> : null}
         </span>
         <button type="button" className="btn-sub shrink-0 px-2.5 py-1 text-[0.74rem]" onClick={() => setOpen(true)} data-score-open>

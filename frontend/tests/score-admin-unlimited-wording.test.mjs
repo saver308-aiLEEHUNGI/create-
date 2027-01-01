@@ -47,8 +47,8 @@ test("프론트 — quota.unlimited 이면 한도 비교를 건너뛰고 '무제
   assert.match(scoreStudio, /!pre\.data\.quota\.unlimited && \(pre\.data\.quota\.left \?\? 0\) <= 0/);
   assert.equal(/pre\.data\.quota\.left <= 0/.test(scoreStudio), false, "무제한(null)을 0으로 오해하는 비교가 남으면 안 된다");
   assert.match(scoreStudio, /<QuotaBar[\s\S]{0,260}unlimited: quota\.unlimited/);
-  // ScorePanel — 제목 문구와 게이지 모두 무제한 반영
-  assert.match(scorePanel, /quota\?\.unlimited \? "무제한 · 관리자"/);
+  // ScorePanel — 한도를 아직 모를 때(닫힌 카드)는 월 N곡을 지어내지 않고, 불러온 뒤(quota)에만 무제한·월 N곡을 보여 준다
+  assert.match(scorePanel, /quota \? `무료 · \$\{quota\.unlimited \? "무제한 · 관리자" : `월 \$\{quota\.limit \?\? 5\}곡`\} · 사이트에서 직접 고쳐 저장` : "무료 · 사이트에서 직접 고쳐 저장"/);
   assert.match(scorePanel, /<QuotaBar kind="score" value=\{\{[^}]*unlimited: quota\.unlimited/);
   // QuotaBar — score 응답의 unlimited 를 그대로 받고 무제한 표시는 '무제한 · 관리자'
   assert.match(quotaBar, /setFetched\(\{ left: q\.left, limit: q\.limit, used: q\.used, label: q\.label, unlimited: q\.unlimited, resetsAt: q\.resets_at \}\)/);
