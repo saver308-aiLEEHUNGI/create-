@@ -138,7 +138,7 @@ export const TRUST_DECLARED_MEMBER_TEXT =
 
 /** 잘 모름 확인 문구 */
 export const TRUST_DECLARED_UNKNOWN_TEXT =
-  "협회 신탁 여부를 아직 모르며, 확인해 답을 고치기 전까지 곡이 공개(심사·차트)되지 않는 것에 동의합니다.";
+  "협회 신탁 여부를 아직 모르며, 운영자가 비회원임을 확인하기 전까지 곡이 공개(심사·차트)되지 않는 것에 동의합니다.";
 
 export const EXCLUSIVE_CONTRACT_TEXT = "이 곡은 타사 독점계약 대상이 아닙니다.";
 export const NOT_GUARANTEED_TEXT = "이 기록은 협회 등록이나 저작권 인정을 보장하지 않습니다.";
@@ -230,7 +230,9 @@ export function rightsConsistencyError(
   if (a.aiPlan !== "none" && a.aiUsage === "none") {
     return "AI 활용 방식이 'AI 도구 사용 안 함'으로 되어 있습니다. 답을 다시 확인해 주세요.";
   }
-  if (!anyAi && a.aiPlan !== "none" && a.aiPlan !== "" && (a.aiUsage === "prompt_full" || a.aiUsage === "input_to_ai" || a.aiUsage === "partial_generate")) {
+  /* 모두 사람이 직접 만들었을 때는 "프롬프트로 곡 전체를 생성"만 모순이다.
+   * "내 가사·멜로디를 넣어 생성·변형"·"일부 구간(반주·보컬 등)만 AI로 생성"은 사람 기여가 큰 곡(예: 보컬만 AI)이라 허용한다. */
+  if (!anyAi && a.aiPlan !== "none" && a.aiPlan !== "" && a.aiUsage === "prompt_full") {
     return "AI 활용 방식과 사람 기여 답이 서로 맞지 않습니다. 답을 다시 확인해 주세요.";
   }
   if (a.aiPlan === "none" && a.officialDownload !== "na") {

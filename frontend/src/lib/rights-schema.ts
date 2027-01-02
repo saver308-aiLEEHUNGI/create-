@@ -8,11 +8,11 @@
  *  · 악보 전용(/score)은 기발매·Content ID 를 묻지 않으므로 null 을 허용하고, 라우트가 심사용(review)에서는 null 을 거절한다.
  */
 import { z } from "zod";
-import { RIGHTS_POLICY_VERSION } from "./rights-confirm";
 
 export const rightsV2Schema = z
   .object({
-    policyVersion: z.literal(RIGHTS_POLICY_VERSION).optional(),
+    /* 정책 버전 값의 일치는 라우트가 확인해 'rights_update_required'(새로고침 안내)로 돌려준다 — 여기서 literal 로 막으면 일반 validation_error 가 된다. */
+    policyVersion: z.string().max(40).optional(),
     membership: z.enum(["none", "komca", "koscap", "pending", "unknown", "other_org"]),
     lyrics: z.enum(["human", "ai_edited", "ai", "none"]),
     melody: z.enum(["human", "ai_edited", "ai"]),

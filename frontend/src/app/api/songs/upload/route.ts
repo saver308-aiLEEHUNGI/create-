@@ -109,6 +109,14 @@ export async function POST(req: Request) {
     );
   }
   const rights: RightsV2Input = body.rights;
+  /* 옛 화면(다른 정책 버전)이 보낸 v2 본문은 일반 오류 대신 '새로고침 후 새 문항으로 다시 작성' 안내로 거절한다. */
+  if (rights.policyVersion && rights.policyVersion !== RIGHTS_POLICY_VERSION) {
+    return fail(
+      422,
+      "rights_update_required",
+      "권리 확인 문항이 새로 바뀌었습니다. 페이지를 새로고침한 뒤 새 문항(음저협·함저협 회원 여부 · AI 활용)으로 다시 작성해 주세요.",
+    );
+  }
   /* 업로드 갈래(악보 전용·공개 보류·1차 AI 청음)를 한 곳에서 정한다 — 저장 목적(storedPurpose)도 이 값으로 맞춘다. */
   const uploadGate = planUploadGate(body.purpose, Boolean(body.studioJobId), rights.membership);
   /* 심사용으로 저장되는 업로드는 기발매·Content ID 여부를 묻는다 — null(묻지 않은 답)이면 거절한다. */

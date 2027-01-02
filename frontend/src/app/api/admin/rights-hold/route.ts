@@ -24,13 +24,19 @@ const bodySchema = z.object({
   songId: z.string().uuid(),
   /** "none" = 비회원으로 확인되어 해제 · "member" = 회원 확인(해제하지 않고 보류 유지) */
   confirmedAs: z.enum(["none", "member"]),
-  note: z.string().trim().max(300).optional().default(""),
+  /** 해제·회원 확인의 근거 메모 — 필수(무엇을 보고 확인했는지 남긴다) */
+  note: z.string().trim().min(1).max(300),
 });
 
 type AdminSession = { user: { role: string; admin?: boolean; email?: string | null } };
 const isAdmin = (s: AdminSession) => s.user.role === "admin" || Boolean(s.user.admin);
 
-type RightsDecl = { membership?: Membership | string; membershipClearedAt?: string } & Record<string, unknown>;
+type RightsDecl = {
+  membership?: Membership | string;
+  membershipClearedAt?: string;
+  membershipConfirmedAs?: string;
+  purpose?: string;
+} & Record<string, unknown>;
 
 function rightsDeclOf(contribDetail: unknown): RightsDecl | null {
   if (!contribDetail || typeof contribDetail !== "object") return null;
@@ -62,6 +68,8 @@ export async function GET(req: Request) {
           stage: Number(r.stage ?? 1),
           createdAt: String(r.created_at ?? ""),
           membership: String(rd?.membership ?? ""),
+          purpose: String(rd?.purpose ?? ""),
+          scoreOnly: rd?.purpose === "score",
           submittedAt: typeof rd?.submittedAt === "string" ? rd.submittedAt : null,
         };
       });
@@ -93,11 +101,35 @@ export async function POST(req: Request) {
       return fail(409, "not_held", "이 곡은 공개 보류 상태가 아닙니다.");
     }
     if (confirmedAs === "member") {
-      return fail(
-        409,
-        "member_hold_kept",
-        "협회 회원(또는 다른 단체 계약)으로 확인된 곡은 해제하지 않습니다. 이용 조건이 정해질 때까지 보류로 둡니다.",
-      );
+      /* 회원(또는 다른 단체 계약)으로 확인된 사실을 기록한다 — 나중에 다른 사람이 실수로 '비회원 확인' 해제하지 못하게 막는다. */
+      const confirmedAt = new Date().toISOString();
+      const memberDeclaration: RightsDecl = {
+        ...rd,
+        membershipConfirmedAs: "member",
+        membershipConfirmedAt: confirmedAt,
+        membershipConfirmedBy: session.user.email ?? "admin",
+        membershipConfirmNote: note,
+      };
+      const { error: keepErr } = await db
+        .from("songs")
+        .update({ contrib_detail: { ...(row.contrib_detail as Record<string, unknown>), rightsDeclaration: memberDeclaration }, updated_at: confirmedAt })
+        .eq("id", songId)
+        .select("id")
+        .single();
+      if (keepErr) return serverFail("hold_keep_failed", keepErr);
+      return json({
+        ok: true,
+        songId,
+        cleared: false,
+        hold: true,
+        confirmedAs: "member",
+        confirmedAt,
+        message: "회원(또는 다른 단체 계약)으로 확인되어 기록했습니다. 이용 조건이 정해질 때까지 보류로 둡니다(해제하지 않았습니다).",
+      });
+    }
+    /* 이미 '회원'으로 확인된 곡은 뒤에 비회원 확인으로 풀 수 없다. */
+    if (rd.membershipConfirmedAs === "member") {
+      return fail(409, "member_hold_kept", "이미 회원(또는 다른 단체 계약)으로 확인된 곡입니다. 이용 조건이 정해질 때까지 보류로 둡니다.");
     }
     /* 비회원 확인으로 풀 수 있는 답은 '가입 예정(pending)'·'잘 모름(unknown)' 뿐이다. */
     if (rd.membership !== "pending" && rd.membership !== "unknown") {
@@ -115,7 +147,7 @@ export async function POST(req: Request) {
       membershipClearedAt: clearedAt,
       membershipClearedBy: session.user.email ?? "admin",
       membershipConfirmedAs: "none",
-      membershipClearNote: note ?? "",
+      membershipClearNote: note,
     };
     const nextContrib = { ...(row.contrib_detail as Record<string, unknown>), rightsDeclaration: nextDeclaration };
     const { error: updErr } = await db

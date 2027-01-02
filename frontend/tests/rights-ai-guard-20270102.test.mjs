@@ -310,6 +310,12 @@ test("② 스키마 — v2(.strict) 만 통과 · legacy 는 여분 필드를 �
   assert.equal(JSON.stringify(p3.data).length < 5000, true, "legacy 파싱이 10만 자 메모를 통과시키면 안 됩니다");
   // 우회 시도 3: v2 필드에 membership:"HACK" → 거절
   assert.equal(rightsSchema.safeParse(validPayload({ membership: "HACK" })).success, false);
+  // 정책 버전이 다른 옛 v2 본문(1차 화면)은 라우트가 rights_update_required 로 거절한다(일반 validation_error 아님)
+  const route = read("src/app/api/songs/upload/route.ts");
+  assert.ok(route.includes("if (rights.policyVersion && rights.policyVersion !== RIGHTS_POLICY_VERSION) {"));
+  assert.ok(route.indexOf("rights.policyVersion !== RIGHTS_POLICY_VERSION") < route.indexOf("planUploadGate(body.purpose"));
+  const schemaSrc0 = read("src/lib/rights-schema.ts");
+  assert.equal(schemaSrc0.includes("z.literal(RIGHTS_POLICY_VERSION)"), false, "정책 버전 literal 을 스키마에 두면 새로고침 안내 대신 일반 오류가 됩니다");
   // 원문 확인: legacy 스키마에 passthrough 가 없다
   const schemaSrc = read("src/lib/rights-schema.ts");
   const legacyBlock = schemaSrc.slice(schemaSrc.indexOf("export const rightsLegacySchema"), schemaSrc.indexOf("export const rightsSchema"));
@@ -606,7 +612,12 @@ test("⑥ 보류 응답을 화면이 처리한다 — RoomView 스튜디오 접�
 });
 
 test("⑥ 서버도 모순 답을 거절한다 — rightsConsistencyError 를 라우트가 호출 · '사람 직접 + 프롬프트 전체 생성' 모순도 막음", () => {
+  // 모두 직접 + "프롬프트로 곡 전체를 생성" 만 모순 — 사람이 다 만든 곡인데 프롬프트 전체 생성일 수 없다
   assert.ok(validateRightsAnswers(ans({ lyrics: "human", melody: "human", arrangement: "human", aiPlan: "paid", aiUsage: "prompt_full", officialDownload: "yes" }), ALL_OK));
+  // 사람이 가사·작곡·편곡을 모두 하고 보컬만 AI 인 경우 등은 통과해야 한다(범위를 넓게 잡으면 정직한 창작자가 막힌다)
+  assert.equal(validateRightsAnswers(ans({ lyrics: "human", melody: "human", arrangement: "human", aiPlan: "paid", aiUsage: "partial_generate", officialDownload: "yes" }), ALL_OK), null);
+  assert.equal(validateRightsAnswers(ans({ lyrics: "human", melody: "human", arrangement: "human", aiPlan: "paid", aiUsage: "input_to_ai", officialDownload: "yes" }), ALL_OK), null);
+  assert.equal(validateRightsAnswers(ans({ lyrics: "human", melody: "human", arrangement: "human", aiPlan: "paid", aiUsage: "other_unknown", officialDownload: "yes" }), ALL_OK), null);
   const route = read("src/app/api/songs/upload/route.ts");
   assert.ok(route.includes("rightsConsistencyError(rights)"));
   assert.ok(route.includes("if (consistency) return fail(422, \"validation_error\", consistency);"));
@@ -624,7 +635,12 @@ test("⑥ 보류 해제 절차 — 관리자 전용 /api/admin/rights-hold (비�
     "if (rd.membership !== \"pending\" && rd.membership !== \"unknown\") {",
     "cannot_clear_member",
     "membershipClearedAt: clearedAt",
-    "membershipClearNote: note ?? \"\"",
+    "membershipClearNote: note,",
+    "membershipConfirmedAs: \"member\"",
+    "membershipConfirmedAt: confirmedAt",
+    "note: z.string().trim().min(1).max(300)",
+    "scoreOnly: rd?.purpose === \"score\"",
+    "if (rd.membershipConfirmedAs === \"member\") {",
     "contrib_detail: nextContrib",
     "const { data: row, error: rowErr } = await db.from(\"songs\").select(\"*\").eq(\"id\", songId).maybeSingle();",
   ]) {
@@ -658,12 +674,19 @@ test("⑥ 약관 — 현행(2026-12-22~2027-01-31)과 개정(2027-02-01부터)�
     "data-terms-amended",
     "data-terms-changes",
     "제5조 (서비스의 내용) ①",
+    "회원의 통지 의무·회사의 공개 중단권",
+    "사전에 회사에 알려야",
+    "공개를 중단할 수 있습니다",
+    "용어·생성형 AI 고지 조항 신설",
+    "data-terms-transition",
+    "시행 전(2027년 1월 31일까지)이라도 협회 회원 여부를 사실대로 답하고 올린 곡은 현행 제7조 ② 위반으로 보지 않으며",
     "개정 약관은 2027년 2월 1일부터 적용되며",
     "제7조의2 (생성형 인공지능 이용 고지) — 신설",
     "제1조 (목적)",
   ]) {
     assert.ok(terms.includes(must), `약관에 「${must}」 가 없습니다`);
   }
+  assert.ok(terms.includes("작업 과정 기록 보관'으로 용어 변경"), "작업 과정 기록 보관 용어 변경은 제5조(row)에 있어야 합니다");
   // 현행 약관 원문이 실제로 보존되어 있고(옛 제7조 제목), 개정 약관도 있다
   assert.ok(terms.includes("제7조 (창작물의 권리와 권리 서약)"));
   assert.ok(terms.includes("제7조 (창작물의 권리, 권리 확인 및 AI 활용 고지)"));
@@ -672,7 +695,9 @@ test("⑥ 약관 — 현행(2026-12-22~2027-01-31)과 개정(2027-02-01부터)�
   assert.ok(home.includes("href=\"/terms#amend-2027-01\""));
   assert.ok(home.includes("약관 개정 공지 (2027-01-02 공지 · 2027-02-01 시행)"));
   const privacy = read("src/app/privacy/page.tsx");
-  assert.ok(privacy.includes("시행일: 2027년 2월 1일 (개정 공지 2027년 1월 2일"));
+  assert.ok(privacy.includes("시행일: 2027년 1월 2일 (이전 시행일 2026년 12월 27일)"));
+  assert.ok(privacy.includes("data-privacy-prev") && privacy.includes("const PREV_SECTIONS"));
+  assert.equal(privacy.includes("시행일: 2027년 2월 1일"), false, "처리방침 시행일은 수집 시작일(2027-01-02)과 맞춰야 합니다");
   assert.ok(privacy.includes("타 플랫폼 기발매·유튜브 Content ID 등록 여부"));
   assert.ok(privacy.includes("타사 독점계약 여부"));
   assert.ok(privacy.includes("공동 창작자"));
