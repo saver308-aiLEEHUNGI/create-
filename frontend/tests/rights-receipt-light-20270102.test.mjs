@@ -569,7 +569,8 @@ test("🧾 화면 가드 — 내 방에서 영수증을 보여 주고 · 과거 
   assert.ok(box.includes("음원 파일을 다시 대조하거나 권리를 확인한 것은 아닙니다"));
   assert.ok(box.includes("운영자가 기록 전체를 다시 쓰면 이 검사로는 알 수 없습니다"));
   /* 영수증이 없으면 해시를 지어내지 않는다 — 그리기 전에 return(없음 표시) */
-  const noneBranch = box.slice(box.indexOf("if (!receipt)"), box.indexOf("const flash"));
+  const noneBranch = box.slice(box.indexOf("if (!receipt || !isRightsReceipt(receipt))"), box.indexOf("const flash"));
+  assert.ok(noneBranch.indexOf("if (damaged || receipt)") > 0, "형식이 깨진 영수증(truthy 지만 모양이 틀림)도 '손상'으로 표시해야 합니다");
   assert.ok(noneBranch.includes("data-rights-receipt=\"none\"") && noneBranch.includes("LEGACY_RECEIPT_LABEL"));
   assert.equal(noneBranch.includes("receiptHash"), false);
   /* /api/songs 는 본인 곡 목록에만 receipt 를 붙인다 */
@@ -586,7 +587,7 @@ test("🧾 화면 가드 — 내 방에서 영수증을 보여 주고 · 과거 
   assert.ok(songsRoute.includes("rightsReceiptDamaged: receiptDamaged"));
   assert.ok(room.includes("damaged={Boolean(song.rightsReceiptDamaged)}"));
   assert.ok(box.includes('data-rights-receipt="damaged"') && box.includes("영수증 손상"));
-  const damagedBranch = box.slice(box.indexOf("if (damaged) {"), box.indexOf('data-rights-receipt="none"'));
+  const damagedBranch = box.slice(box.indexOf("if (damaged || receipt) {"), box.indexOf('data-rights-receipt="none"'));
   assert.ok(damagedBranch.length > 0 && damagedBranch.indexOf("LEGACY_RECEIPT_LABEL") < 0, "손상 영수증이 '도입 전 등록곡'으로 보이면 안 됩니다");
 });
 

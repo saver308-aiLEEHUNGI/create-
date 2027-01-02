@@ -6,6 +6,7 @@ import {
   MISSING_RECEIPT_LABEL,
   RECEIPT_VERIFY_HINT,
   describeRightsReceiptCore,
+  isRightsReceipt,
   type RightsReceipt,
 } from "@/lib/rights-confirm";
 
@@ -118,8 +119,9 @@ export function RightsReceiptBox({
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
 
-  if (!receipt) {
-    if (damaged) {
+  /* receipt 가 없거나(null) 형식이 깨졌으면(truthy 지만 모양이 틀림) 내용을 그리지 않는다 — 지어내지 않고 '손상'으로 표시 */
+  if (!receipt || !isRightsReceipt(receipt)) {
+    if (damaged || receipt) {
       return (
         <p
           data-rights-receipt="damaged"
