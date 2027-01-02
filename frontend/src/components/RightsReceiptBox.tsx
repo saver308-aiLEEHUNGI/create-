@@ -104,18 +104,31 @@ export function RightsReceiptBox({
   declared = false,
   title = "",
   verified = null,
+  damaged = false,
 }: {
   receipt?: RightsReceipt | null;
   /** 곡에 권리 확인 기록(rightsDeclaration)이 저장돼 있는지 — 영수증이 없을 때 표시를 가른다 */
   declared?: boolean;
   title?: string;
-  /** 서버(/api/songs)가 저장된 영수증을 다시 계산해 확인한 결과 — true 변조 없음, false 불일치 */
+  /** 서버(/api/songs)가 저장된 영수증을 다시 계산해 확인한 결과 — true 기록 해시 일치, false 불일치 */
   verified?: boolean | null;
+  /** receipt 칸에 값은 있는데 형식이 깨져 읽을 수 없는 경우(손상) — '없음'으로 표시하지 않는다 */
+  damaged?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
 
   if (!receipt) {
+    if (damaged) {
+      return (
+        <p
+          data-rights-receipt="damaged"
+          className="mt-2 rounded-[10px] border border-danger bg-danger/10 px-2.5 py-1.5 text-[0.68rem] font-semibold text-danger"
+        >
+          ⚠️ 영수증 손상 — 저장된 동의 영수증 기록의 형식이 맞지 않아 확인할 수 없습니다(해시를 새로 지어내지 않습니다).
+        </p>
+      );
+    }
     return (
       <p
         data-rights-receipt="none"
@@ -151,7 +164,7 @@ export function RightsReceiptBox({
       >
         <span>
           🧾 동의 영수증 (SHA-256) · {receipt.policyVersion}
-          {verified === true ? <span data-receipt-verified-badge="1" className="ml-1 text-[0.66rem] font-bold text-emerald-700 dark:text-emerald-300">✅ 검증됨</span> : null}
+          {verified === true ? <span data-receipt-verified-badge="1" className="ml-1 text-[0.66rem] font-bold text-emerald-700 dark:text-emerald-300">✅ 기록 해시 일치</span> : null}
           {verified === false ? <span data-receipt-verified-badge="0" className="ml-1 text-[0.66rem] font-bold text-danger">⚠️ 해시 불일치</span> : null}
         </span>
         <span className="shrink-0 text-[0.68rem] font-bold text-muted">{open ? "접기 ▾" : "열기 ▸"}</span>
@@ -165,10 +178,10 @@ export function RightsReceiptBox({
             }`}
           >
             {verified === true
-              ? "✅ 해시 검증 통과 — 저장된 내용을 다시 계산한 receipt_hash 가 저장된 값과 같습니다."
+              ? "✅ 기록 해시 일치 — 저장된 기록끼리 맞는지만 확인한 것이며, 음원 파일을 다시 대조하거나 권리를 확인한 것은 아닙니다. 운영자가 기록 전체를 다시 쓰면 이 검사로는 알 수 없습니다."
               : verified === false
                 ? "⚠️ 해시 불일치 — 저장된 영수증 내용이 receipt_hash 와 맞지 않습니다. 변조되었거나 손상되었을 수 있습니다."
-                : "해시 검증 결과를 불러오지 못했습니다."}
+                : "해시 확인 결과를 불러오지 못했습니다."}
           </p>
           <div className="grid gap-0.5">
             <span className="text-[0.66rem] font-bold text-muted">정책 버전</span>

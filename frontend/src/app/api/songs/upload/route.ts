@@ -269,8 +269,12 @@ export async function POST(req: Request) {
       /* 🧾 동의 영수증 — 실제로 보관한 마스터(WAV) 바이트 전체의 SHA-256 을 서버가 계산해 동의 기록과 묶는다.
        *   해시에 실패하면 영수증만 남기지 않는다(곡·동의 기록은 그대로 저장). */
       try {
-        const audioSha256 = await hashObjectSha256(finalKey);
-        studioReceipt = buildRightsReceipt({ stored: storedRights, userId: session.user.id, audioSha256, audioBytes: actualSize });
+        const hashed = await hashObjectSha256(finalKey, { timeoutMs: 20000 });
+        if (hashed.bytes === actualSize) {
+          studioReceipt = buildRightsReceipt({ stored: storedRights, userId: session.user.id, audioSha256: hashed.sha256, audioBytes: actualSize });
+        } else {
+          console.warn("[upload] studio receipt skipped: byte mismatch", hashed.bytes, actualSize);
+        }
       } catch (receiptErr) {
         console.error("[upload] studio receipt hash failed:", (receiptErr as Error).message);
       }
@@ -488,23 +492,6 @@ export async function PUT(req: Request) {
     if (claimError) return serverFail("upload_claim_failed", claimError);
     if (!claimed) return fail(429, "upload_quota_exceeded", "이번 달 업로드 한도를 모두 사용했습니다.");
 
-    /* 🧾 동의 영수증 — R2 에 실제로 올라온 WAV 바이트 전체의 SHA-256 을 서버가 계산한다(스트림 해시).
-     *   파일을 최종 키로 옮기기 전에 읽는다. 해시에 실패하면 영수증만 남기지 않고 업로드는 계속한다. */
-    let audioSha256: string | null = null;
-    try {
-      audioSha256 = await hashObjectSha256(uploadKey);
-    } catch (receiptErr) {
-      console.error("[upload] audio receipt hash failed:", (receiptErr as Error).message);
-    }
-    /* POST 때 저장한 동의 기록(정책 버전·동의 문구 해시·동의 시각·응답)을 꺼낸다 — 이 기능 도입 전 기록이면 없다. */
-    const prevContrib = (row.contrib_detail && typeof row.contrib_detail === "object" ? row.contrib_detail : {}) as Record<string, unknown>;
-    const storedDeclaration = prevContrib.rightsDeclaration as (Partial<StoredRightsDeclaration> & { consentTextSha256?: string }) | undefined;
-    const receipt = audioSha256
-      ? buildRightsReceipt({ stored: storedDeclaration, userId: session.user.id, audioSha256, audioBytes: actualSize })
-      : null;
-    /* 기존 contrib_detail(사운드 디렉팅·권리 확인 기록)은 그대로 두고 receipt 만 더한다. */
-    const nextContrib = receipt ? { ...prevContrib, receipt } : null;
-
     const finalKey = buildFinalSongKey();
     await copyObject(uploadKey, finalKey);
     await deleteObject(uploadKey).catch(() => undefined);
@@ -521,12 +508,34 @@ export async function PUT(req: Request) {
         sample_rate: header.sampleRate,
         bit_depth: header.bitDepth,
         updated_at: new Date().toISOString(),
-        ...(nextContrib ? { contrib_detail: nextContrib } : {}),
       })
       .eq("id", songId)
       .select("*")
       .single();
     if (updateError) return serverFail("song_update_failed", updateError);
+
+    /* 🧾 동의 영수증 — 복사·저장을 마친 최종 파일(songs/{uuid}.wav)을 다시 읽어 전체 바이트의 SHA-256 을 만든다
+     *   (스트림 해시 · 20초 제한). 곡 저장 '뒤에' 따로 한다: 해시가 실패하거나 시간 초과해도 한도 차감과 업로드 저장은
+     *   이미 끝나 있어 업로드가 미완료로 남지 않는다. 읽은 바이트 수가 저장한 크기(actualSize)와 다르면 영수증을 만들지 않는다.
+     *   POST 때 저장한 동의 기록(정책 버전·동의 문구 해시·동의 시각·응답)과 묶는다 — 이 기능 도입 전 기록이면 영수증이 없다. */
+    const prevContrib = (row.contrib_detail && typeof row.contrib_detail === "object" ? row.contrib_detail : {}) as Record<string, unknown>;
+    const storedDeclaration = prevContrib.rightsDeclaration as (Partial<StoredRightsDeclaration> & { consentTextSha256?: string }) | undefined;
+    try {
+      const hashed = await hashObjectSha256(finalKey, { timeoutMs: 20000 });
+      if (hashed.bytes !== actualSize) {
+        console.warn("[upload] receipt skipped: byte mismatch", hashed.bytes, actualSize);
+      } else {
+        const receipt = buildRightsReceipt({ stored: storedDeclaration, userId: session.user.id, audioSha256: hashed.sha256, audioBytes: actualSize });
+        if (receipt) {
+          /* 기존 contrib_detail(사운드 디렉팅·권리 확인 기록)은 그대로 두고 receipt 만 더한다. */
+          const nextContrib = { ...prevContrib, receipt };
+          const { error: receiptError } = await db.from("songs").update({ contrib_detail: nextContrib }).eq("id", songId);
+          if (receiptError) console.error("[upload] receipt save failed:", receiptError.message);
+        }
+      }
+    } catch (receiptErr) {
+      console.error("[upload] audio receipt hash failed:", (receiptErr as Error).message);
+    }
 
     const song: Song = {
       id: String(updated.id),

@@ -170,6 +170,8 @@ export interface Song {
   rightsDeclared?: boolean;
   /** 🧾 저장된 영수증을 서버가 다시 계산해 확인한 결과(변조 없음=true) — 영수증이 없으면 null/미포함 */
   rightsReceiptVerified?: boolean | null;
+  /** 🧾 receipt 칸에 값은 있는데 형식이 깨져 읽을 수 없는 경우(손상) — '없음'으로 표시하지 않는다 */
+  rightsReceiptDamaged?: boolean;
 }
 
 export interface StageStatus {

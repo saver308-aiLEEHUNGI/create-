@@ -162,13 +162,15 @@ test("🚦 노랑 — YouTube Content ID 등록 곡 · AI 활용 방식 '기타�
   assert.ok(a.todo && a.todo.includes("AI 활용 방식"), a.todo);
 });
 
-test("🚦 노랑 — YouTube 주소↔타 사이트 답 모순은 노란불 + 고치는 방법 한 줄", () => {
+test("🚦 빨강 — YouTube 주소↔타 사이트 답 모순은 실제로 제출을 막으므로 빨강 + 고치는 방법 한 줄", () => {
   const YT = "https://www.youtube.com/watch?v=abc123";
   for (const pr of ["none", "distributor", "unknown"]) {
     const s = light({ platformRelease: pr }, { ...ALL_OK }, { youtubeUrl: YT });
-    assert.equal(s.level, "yellow", `${pr}: ${JSON.stringify(s)}`);
+    assert.equal(s.level, "red", `${pr}: ${JSON.stringify(s)}`);
+    assert.equal(s.label, "올릴 수 없음");
     assert.equal(s.code, "youtube_conflict", pr);
-    assert.ok(s.todo && s.todo.includes("YouTube 주소") && s.todo.includes("고쳐야 업로드됩니다"), s.todo);
+    assert.ok(s.summary.includes("고쳐야 업로드됩니다"), s.summary);
+    assert.equal(s.todo, youtubePlatformConflictError(YT, pr), "업로드 버튼이 보여 줄 안내와 같은 문장이어야 합니다");
     assert.ok(youtubePlatformConflictError(YT, pr), "서버·화면 차단 함수와 같은 규칙이어야 합니다");
   }
   for (const pr of ["youtube", "both"]) {
@@ -262,25 +264,31 @@ test("🚦 정합 — 빨강 ⟺ validateRightsAnswers 가 안내를 돌려준�
     { ...ALL_OK, liabilityAgreed: false },
     { ...ALL_OK, exclusiveContractFree: false },
   ];
+  const YT = "https://www.youtube.com/watch?v=abc123";
   let checked = 0;
   for (const membership of memberships) {
     for (const platformRelease of platforms) {
       for (const plan of plans) {
         for (const consent of consents) {
-          const a = ans({ membership, platformRelease, ...plan });
-          const v = validateRightsAnswers(a, consent);
-          const s = computeRightsStatus({ ...a, consent });
-          assert.equal(s.level === "red", Boolean(v), `${membership}/${platformRelease}/${JSON.stringify(plan)}: ${JSON.stringify(s)} vs ${v}`);
-          if (s.level != "red") {
-            assert.ok(s.todo === null || s.level === "yellow");
-            assert.ok(consent === ALL_OK || !needsPlatformWarning(platformRelease), "확인 체크가 빠졌는데 노랑·초록이면 안 됩니다");
+          for (const youtubeUrl of ["", YT]) {
+            const a = ans({ membership, platformRelease, ...plan });
+            const v = validateRightsAnswers(a, consent);
+            const ytErr = youtubePlatformConflictError(youtubeUrl, platformRelease);
+            const s = computeRightsStatus({ ...a, consent, youtubeUrl });
+            assert.equal(s.level === "red", Boolean(v || ytErr), `${membership}/${platformRelease}/${JSON.stringify(plan)}/yt=${Boolean(youtubeUrl)}: ${JSON.stringify(s)} vs ${v}`);
+            if (!v && ytErr) assert.equal(s.code, "youtube_conflict");
+            if (s.level != "red") {
+              assert.ok(s.todo === null || s.level === "yellow");
+              assert.ok(consent === ALL_OK || !needsPlatformWarning(platformRelease), "확인 체크가 빠졌는데 노랑·초록이면 안 됩니다");
+              assert.equal(Boolean(ytErr), false);
+            }
+            checked += 1;
           }
-          checked += 1;
         }
       }
     }
   }
-  assert.ok(checked >= 900, `조합 수가 너무 적습니다: ${checked}`);
+  assert.ok(checked >= 1900, `조합 수가 너무 적습니다: ${checked}`);
 });
 
 test("🚦 정합 — 초록은 언제나 업로드를 통과한다 · 노랑은 업로드를 막지 않는다 (표본)", () => {
@@ -479,25 +487,33 @@ test("🧾 서버 가드 — 업로드 라우트가 실제 음원 바이트 SHA-
   for (const must of [
     "hashObjectSha256",
     "consentTextSha256For(storedRightsBase)",
-    "buildRightsReceipt({ stored: storedRights, userId: session.user.id, audioSha256, audioBytes: actualSize })",
-    "buildRightsReceipt({ stored: storedDeclaration, userId: session.user.id, audioSha256, audioBytes: actualSize })",
-    "audioSha256 = await hashObjectSha256(uploadKey);",
-    "const audioSha256 = await hashObjectSha256(finalKey);",
-    "const nextContrib = receipt ? { ...prevContrib, receipt } : null;",
-    "...(nextContrib ? { contrib_detail: nextContrib } : {})",
+    "buildRightsReceipt({ stored: storedRights, userId: session.user.id, audioSha256: hashed.sha256, audioBytes: actualSize })",
+    "buildRightsReceipt({ stored: storedDeclaration, userId: session.user.id, audioSha256: hashed.sha256, audioBytes: actualSize })",
+    'db.from("songs").update({ contrib_detail: nextContrib }).eq("id", songId)',
+    "const nextContrib = { ...prevContrib, receipt };",
     "...(studioReceipt ? { receipt: studioReceipt } : {})",
     "rightsDeclaration: storedRights",
     "const storedRights = { ...storedRightsBase, consentTextSha256: consentTextSha256For(storedRightsBase) };",
   ]) {
     assert.ok(route.includes(must), `업로드 라우트에 「${must}」 가 없습니다`);
   }
-  /* 해시는 검사를 통과한 뒤에만 · 저장(업데이트) 전에 만들어진다 */
-  assert.ok(route.indexOf("validateWavAgainstPolicy(header") < route.indexOf("audioSha256 = await hashObjectSha256(uploadKey)"));
-  assert.ok(route.indexOf("audioSha256 = await hashObjectSha256(uploadKey)") < route.indexOf("...(nextContrib ? { contrib_detail: nextContrib } : {})"));
-  /* R2 해시 함수는 스트림으로 전체 바이트를 읽어 createHash('sha256') */
+  /* ★ 해시는 '복사 → 곡 저장' 뒤에 최종 파일(finalKey)로 한다 — 해시가 실패·시간 초과해도 한도 차감·업로드 저장이 미완료로 남지 않는다 */
+  const putStart = route.indexOf("export async function PUT");
+  const put = route.slice(putStart);
+  assert.ok(put.indexOf("validateWavAgainstPolicy(header") < put.indexOf("await copyObject(uploadKey, finalKey);"));
+  assert.ok(put.indexOf("await copyObject(uploadKey, finalKey);") < put.indexOf('if (updateError) return serverFail("song_update_failed", updateError);'));
+  assert.ok(put.indexOf('if (updateError) return serverFail("song_update_failed", updateError);') < put.indexOf("await hashObjectSha256(finalKey, { timeoutMs: 20000 })"));
+  assert.ok(put.indexOf("await hashObjectSha256(finalKey, { timeoutMs: 20000 })") < put.indexOf('db.from("songs").update({ contrib_detail: nextContrib })'));
+  assert.equal(put.includes("hashObjectSha256(uploadKey"), false, "업로드 임시 키를 해시하면 복사 전 바꿔치기에 영수증이 속는다 — 최종 파일을 해시해야 합니다");
+  /* 해시는 20초 제한 + 읽은 바이트 수 확인 — 다르면 영수증을 만들지 않는다 */
+  assert.equal(route.split("hashObjectSha256(finalKey, { timeoutMs: 20000 })").length - 1, 2, "스튜디오·PUT 두 경로 모두 시간 제한을 둬야 합니다");
+  assert.ok(route.includes("if (hashed.bytes === actualSize) {"));
+  assert.ok(put.includes("if (hashed.bytes !== actualSize) {"));
+  /* R2 해시 함수는 스트림으로 전체 바이트를 읽어 createHash('sha256') · AbortController 시간 제한 · 바이트 수 반환 */
   const r2 = read("src/lib/r2.ts");
-  assert.ok(r2.includes('createHash("sha256")') && r2.includes("export async function hashObjectSha256(key: string)"));
+  assert.ok(r2.includes('createHash("sha256")') && r2.includes("export async function hashObjectSha256(key: string, opts: { timeoutMs?: number } = {}): Promise<{ sha256: string; bytes: number }>"));
   assert.ok(r2.includes("transformToWebStream") && r2.includes("reader.read()"));
+  assert.ok(r2.includes("new AbortController()") && r2.includes("setTimeout(() => ac.abort(), timeoutMs)"));
   /* 영수증 모듈은 node:crypto createHash('sha256') — 다른 해시·가짜 값이 아니다 */
   const receiptLib = read("src/lib/rights-receipt.ts");
   assert.ok(receiptLib.includes('crypto.createHash("sha256")'));
@@ -547,17 +563,68 @@ test("🧾 화면 가드 — 내 방에서 영수증을 보여 주고 · 과거 
   ]) {
     assert.ok(box.includes(must), `영수증 상자에 「${must}」 가 없습니다`);
   }
+  /* 배지 문구는 낮춰서 — '기록 해시 일치' (음원·권리까지 확인했다는 뜻으로 읽히는 '검증됨' 금지) + 한계 문장 */
+  assert.ok(box.includes("✅ 기록 해시 일치"));
+  assert.equal(box.includes("✅ 검증됨"), false, "'검증됨' 배지는 과장입니다 — '기록 해시 일치'로");
+  assert.ok(box.includes("음원 파일을 다시 대조하거나 권리를 확인한 것은 아닙니다"));
+  assert.ok(box.includes("운영자가 기록 전체를 다시 쓰면 이 검사로는 알 수 없습니다"));
   /* 영수증이 없으면 해시를 지어내지 않는다 — 그리기 전에 return(없음 표시) */
   const noneBranch = box.slice(box.indexOf("if (!receipt)"), box.indexOf("const flash"));
   assert.ok(noneBranch.includes("data-rights-receipt=\"none\"") && noneBranch.includes("LEGACY_RECEIPT_LABEL"));
   assert.equal(noneBranch.includes("receiptHash"), false);
   /* /api/songs 는 본인 곡 목록에만 receipt 를 붙인다 */
   const songsRoute = read("src/app/api/songs/route.ts");
-  assert.ok(songsRoute.includes("readRightsReceipt(contrib)") && songsRoute.includes("rightsReceipt: receipt, rightsReceiptVerified: receiptVerified, rightsDeclared: declared"));
+  assert.ok(songsRoute.includes("readRightsReceipt(contrib)") && songsRoute.includes("rightsReceipt: receipt,") && songsRoute.includes("rightsReceiptVerified: receiptVerified,") && songsRoute.includes("rightsDeclared: declared,"));
   /* 저장된 영수증을 서버가 다시 계산해 확인(변조 감지)하고 그 결과를 화면에 내려 준다 */
   assert.ok(songsRoute.includes("verifyRightsReceipt(receipt)"));
   assert.ok(room.includes("verified={song.rightsReceiptVerified ?? null}"));
-  for (const must of ["data-receipt-verified", "해시 검증 통과", "해시 불일치", "data-receipt-verified-badge"]) {
+  for (const must of ["data-receipt-verified", "기록 해시 일치", "해시 불일치", "data-receipt-verified-badge"]) {
     assert.ok(box.includes(must), `영수증 상자에 「${must}」 가 없습니다`);
   }
+  /* receipt 값은 있는데 형식이 깨진 경우 — '없음'이 아니라 '손상'으로 표시한다(서버가 damaged 를 내려 준다) */
+  assert.ok(songsRoute.includes("const receiptDamaged = rawReceipt !== undefined && rawReceipt !== null && receipt === null;"));
+  assert.ok(songsRoute.includes("rightsReceiptDamaged: receiptDamaged"));
+  assert.ok(room.includes("damaged={Boolean(song.rightsReceiptDamaged)}"));
+  assert.ok(box.includes('data-rights-receipt="damaged"') && box.includes("영수증 손상"));
+  const damagedBranch = box.slice(box.indexOf("if (damaged) {"), box.indexOf('data-rights-receipt="none"'));
+  assert.ok(damagedBranch.length > 0 && damagedBranch.indexOf("LEGACY_RECEIPT_LABEL") < 0, "손상 영수증이 '도입 전 등록곡'으로 보이면 안 됩니다");
+});
+
+test("🧾 공개 경로 가드 — 영수증·권리 기록은 본인 경로(/api/songs · /api/mix-history) 밖으로 나가지 않는다", () => {
+  const apiRoot = path.join(ROOT, "src", "app", "api");
+  const files = [];
+  (function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else if (e.name.endsWith(".ts")) files.push({ rel: path.relative(ROOT, full).split(path.sep).join("/"), text: fs.readFileSync(full, "utf8") });
+    }
+  })(apiRoot);
+  /* rightsReceipt 필드를 응답에 넣는 곳은 내 방 목록(/api/songs — 본인 곡만 select) 하나뿐이다 */
+  const withReceiptField = files.filter((f) => f.text.includes("rightsReceipt")).map((f) => f.rel);
+  assert.deepEqual(withReceiptField, ["src/app/api/songs/route.ts"], `rightsReceipt 가 다른 라우트로도 나갑니다: ${withReceiptField.join(", ")}`);
+  /* mapSongRow(모든 곡 응답 매퍼)는 contrib_detail·receipt 를 옮기지 않는다 */
+  const mappers = read("src/lib/mappers.ts");
+  assert.equal(mappers.includes("contrib_detail"), false);
+  assert.equal(mappers.includes("receipt"), false);
+  assert.equal(mappers.includes("rightsDeclaration"), false);
+  /* 공개 차트 라우트 — contrib_detail 은 보류 필터에만 쓰고 응답·매퍼에 싣지 않는다 */
+  const chart = read("src/app/api/chart/route.ts");
+  assert.ok(chart.includes("isMembershipHold(r.contrib_detail)"));
+  assert.equal(chart.includes("rightsReceipt"), false);
+  assert.equal(chart.includes("rightsDeclaration"), false);
+  assert.equal(chart.includes("mapSongRow"), false, "차트는 mapChartRow 만 쓴다");
+  /* 매장 BGM 트랙은 contrib_detail 을 읽지도 않는다 */
+  const bgm = read("src/app/api/bgm/tracks/route.ts");
+  assert.equal(bgm.includes("contrib_detail"), false);
+  assert.equal(bgm.includes("receipt"), false);
+  /* /api/mix-history 는 contrib_detail 을 내려주지만 반드시 본인(user_id = session.user.id) 것만 읽는다 */
+  const mix = read("src/app/api/mix-history/route.ts");
+  assert.ok(mix.includes('.eq("user_id", userId)'));
+  /* 앞선 업로드 완료·심사 진행 응답도 mapSongRow(Song)만 — receipt 없음 */
+  const advance = read("src/app/api/songs/[id]/advance/route.ts");
+  assert.ok(advance.includes("mapSongRow("));
+  assert.equal(advance.includes("rightsReceipt"), false);
+  const upload = read("src/app/api/songs/upload/route.ts");
+  assert.equal(upload.includes("rightsReceipt"), false, "업로드 응답에 receipt 객체를 직접 싣지 않는다(내 방 목록에서만)");
 });

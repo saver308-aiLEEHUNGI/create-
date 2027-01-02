@@ -106,20 +106,35 @@ export async function getObjectStream(key: string, range?: { start: number; end:
 /**
  * 🧾 오브젝트 전체 바이트의 SHA-256 — 동의 영수증(음원 지문)용.
  *  · R2 에서 스트림으로 조금씩 읽어 해시하므로 150MB WAV 도 메모리를 적게 쓴다.
- *  · 읽기에 실패하면 예외를 던진다(호출한 라우트가 로그를 남기고 영수증 없이 계속한다).
+ *  · timeoutMs 안에 끝나지 않으면 AbortController 로 읽기를 중단하고 예외를 던진다
+ *    (호출한 라우트는 로그만 남기고 영수증 없이 계속한다 — 해시 때문에 업로드가 멈추지 않는다).
+ *  · 실제로 읽은 바이트 수(bytes)를 함께 돌려준다 — 저장한 크기(actualSize)와 다르면 영수증을 만들지 않는다.
  */
-export async function hashObjectSha256(key: string): Promise<string> {
-  const res = await r2().send(new GetObjectCommand({ Bucket: env.r2Bucket, Key: key }));
-  const body = res.Body as { transformToWebStream?: () => ReadableStream<Uint8Array> } | undefined;
-  if (!body?.transformToWebStream) throw new Error("R2 응답 본문을 스트리밍할 수 없습니다.");
-  const reader = body.transformToWebStream().getReader();
-  const hash = createHash("sha256");
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value && value.byteLength > 0) hash.update(value);
+export async function hashObjectSha256(key: string, opts: { timeoutMs?: number } = {}): Promise<{ sha256: string; bytes: number }> {
+  const timeoutMs = opts.timeoutMs ?? 20000;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const res = await r2().send(new GetObjectCommand({ Bucket: env.r2Bucket, Key: key }), { abortSignal: ac.signal });
+    const body = res.Body as { transformToWebStream?: () => ReadableStream<Uint8Array> } | undefined;
+    if (!body?.transformToWebStream) throw new Error("R2 응답 본문을 스트리밍할 수 없습니다.");
+    const reader = body.transformToWebStream().getReader();
+    const hash = createHash("sha256");
+    let bytes = 0;
+    for (;;) {
+      if (ac.signal.aborted) throw new Error(`R2 해시 시간 초과(${timeoutMs}ms)`);
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        hash.update(value);
+        bytes += value.byteLength;
+      }
+    }
+    if (ac.signal.aborted) throw new Error(`R2 해시 시간 초과(${timeoutMs}ms)`);
+    return { sha256: hash.digest("hex"), bytes };
+  } finally {
+    clearTimeout(timer);
   }
-  return hash.digest("hex");
 }
 
 /** 오브젝트 실제 크기(바이트). 없으면 null */

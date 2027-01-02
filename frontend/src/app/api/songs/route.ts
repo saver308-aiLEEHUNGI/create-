@@ -79,10 +79,19 @@ export async function GET(req: Request) {
       const receipt = readRightsReceipt(contrib);
       /* 저장된 영수증을 서버가 다시 계산해 확인한다(정규화 JSON + receipt_hash) — 내용이 바뀌었으면 false. */
       const receiptVerified = receipt ? verifyRightsReceipt(receipt) : null;
+      /* receipt 칸에 값은 있는데 형식이 맞지 않으면 '없음'이 아니라 '손상'으로 표시한다 — 지어내거나 숨기지 않는다. */
+      const rawReceipt = contrib && typeof contrib === "object" ? (contrib as { receipt?: unknown }).receipt : undefined;
+      const receiptDamaged = rawReceipt !== undefined && rawReceipt !== null && receipt === null;
       const declared = Boolean(
         contrib && typeof contrib === "object" && (contrib as { rightsDeclaration?: unknown }).rightsDeclaration,
       );
-      return { ...applyChartRank(song, rankMap.get(song.id)), rightsReceipt: receipt, rightsReceiptVerified: receiptVerified, rightsDeclared: declared };
+      return {
+        ...applyChartRank(song, rankMap.get(song.id)),
+        rightsReceipt: receipt,
+        rightsReceiptVerified: receiptVerified,
+        rightsReceiptDamaged: receiptDamaged,
+        rightsDeclared: declared,
+      };
     });
     return json({ songs: songs.map((song: Song) => ({ song, stages: stageStatuses(song) })), demo: false });
   } catch (err) {

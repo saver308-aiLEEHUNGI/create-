@@ -673,8 +673,8 @@ export interface RightsTrafficStatus {
 /** 🚦 신호등 판정 — 답을 고르는 즉시 다시 계산한다(순수 함수).
  *  · 초록: 필수 답·동의 완료 + 유료 상업권리 확인(또는 AI 미사용) + 타 사이트 미등록(또는 YouTube만·Content ID 미등록)
  *          + AI 미사용/유료 확인 + 신탁계약 없음(비회원).
- *  · 노랑: 업로드는 되지만 확인이 필요(잘 모름 · 유통사·Content ID 확인 필요 · 회원·가입 예정·모름은 공개 보류 · YouTube 주소↔답 모순).
- *  · 빨강: 지금 이대로는 올릴 수 없음(무료 플랜 곡 · 답 모순 · 필수 동의 미체크 · 아직 고르지 않은 항목).
+ *  · 노랑: 업로드는 되지만 확인이 필요(잘 모름 · 유통사·Content ID 확인 필요 · 회원·가입 예정·모름은 공개 보류).
+ *  · 빨강: 지금 이대로는 올릴 수 없음(무료 플랜 곡 · 답 모순 · 필수 동의 미체크 · 아직 고르지 않은 항목 · YouTube 주소↔답 모순).
  *  실제 차단(validateRightsAnswers / 서버 422)과 같은 규칙을 그대로 쓴다 — 빨강이면 validateRightsAnswers 도 안내를 돌려준다. */
 export function computeRightsStatus(answers: RightsTrafficAnswers): RightsTrafficStatus {
   const purpose: UploadPurpose = answers.purpose ?? "review";
@@ -726,16 +726,14 @@ export function computeRightsStatus(answers: RightsTrafficAnswers): RightsTraffi
     );
   }
 
-  /* 5) 노란불 — 업로드는 되지만 손볼 것이 있다. 첫 항목을 '해야 할 일 딱 한 줄'로, 나머지는 notes 로. */
-  const yellows: { code: string; summary: string; text: string }[] = [];
+  /* 5) YouTube 주소와 타 사이트 답이 어긋난다 — 업로드 버튼과 서버(422)가 같은 함수로 막으므로 빨강이다. */
   const ytConflict = youtubePlatformConflictError(answers.youtubeUrl, answers.platformRelease);
   if (ytConflict) {
-    yellows.push({
-      code: "youtube_conflict",
-      summary: "YouTube 주소와 답이 어긋났습니다.",
-      text: "YouTube 주소를 넣었으면 타 사이트 답을 'YouTube만' 또는 '둘 다'로 바꾸거나 주소를 비워 주세요 (고쳐야 업로드됩니다).",
-    });
+    return red("youtube_conflict", "YouTube 주소와 답이 어긋났습니다 — 고쳐야 업로드됩니다.", ytConflict);
   }
+
+  /* 6) 노란불 — 업로드는 되지만 손볼 것이 있다. 첫 항목을 '해야 할 일 딱 한 줄'로, 나머지는 notes 로. */
+  const yellows: { code: string; summary: string; text: string }[] = [];
   if (needsMemberCheck(answers.membership)) {
     if (answers.membership === "unknown") {
       yellows.push({
@@ -822,7 +820,7 @@ export const LEGACY_RECEIPT_LABEL = "영수증 기능 도입 전 등록곡";
 export const MISSING_RECEIPT_LABEL = "이 곡은 권리 확인 기록만 있고 동의 영수증(해시)이 생성되지 않았습니다";
 /** 영수증 SHA-256 이 검증되지 않았을 때의 안내 */
 export const RECEIPT_VERIFY_HINT =
-  "영수증 해시는 저장된 내용을 정규화한 JSON 의 SHA-256 입니다. 내용을 한 글자라도 바꾸면 해시가 달라집니다. 다만 이 기록이 법적 공증 효력을 보장하지는 않습니다.";
+  "영수증 해시는 저장된 내용을 정규화한 JSON 의 SHA-256 입니다. 내용을 한 글자라도 바꾸면 해시가 달라집니다. 다만 저장된 기록끼리 맞는지만 확인한 것이며, 음원 파일을 다시 대조하거나 권리를 확인한 것은 아니고 법적 공증 효력을 보장하지도 않습니다. 운영자가 기록 전체를 다시 쓰면 이 검사로는 알 수 없습니다.";
 
 /** 핵심 응답 — 영수증 해시의 입력에도 들어간다 */
 export interface RightsReceiptCore {

@@ -1426,7 +1426,7 @@ export function RoomView() {
 
             {/* 🧾 동의 영수증 — 업로드 때 서버가 만든 해시 기록. 없는 곡(과거 등록곡)은 그대로 그렇게 표시한다 */}
             {!data.demo ? (
-              <RightsReceiptBox receipt={song.rightsReceipt ?? null} verified={song.rightsReceiptVerified ?? null} declared={Boolean(song.rightsDeclared)} title={song.title} />
+              <RightsReceiptBox receipt={song.rightsReceipt ?? null} verified={song.rightsReceiptVerified ?? null} damaged={Boolean(song.rightsReceiptDamaged)} declared={Boolean(song.rightsDeclared)} title={song.title} />
             ) : null}
 
             <div className="mt-2 flex flex-wrap gap-1.5">
