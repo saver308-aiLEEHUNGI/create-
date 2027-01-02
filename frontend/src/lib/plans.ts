@@ -35,7 +35,7 @@ export const PLANS: Record<PlanTier, PlanInfo> = {
     simpleStudio: "full",
     proStudio: "preview",
     extraUploadPointCost: 200,
-    note: "월 20곡 · 간편 원클릭 마스터링 무제한 · 전문가용 화면 미리보기",
+    note: "월 20곡 · 곡당 재처리 1회 · 간편 원클릭 마스터링(월 20곡 내) · 전문가용 화면 미리보기",
   },
   silver: {
     tier: "silver",

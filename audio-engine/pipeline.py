@@ -82,6 +82,30 @@ class RenderResult:
     report: dict[str, Any] = field(default_factory=dict)
 
 
+# --------------------------------------------------------------------------- #
+# 음질 검증 안전장치 (LUFS · 트루피크 · 과도한 리미팅)
+# --------------------------------------------------------------------------- #
+# 출력 검증: 목표 LUFS 와 ±1.0 LU 이내, 트루피크는 천장 +0.2 dBTP 이내.
+QUALITY_LUFS_TOL = 1.0
+QUALITY_TP_TOL = 0.2
+# 리미터가 음압을 깎아낸 양(pre-limiter LUFS − 최종 LUFS)이 이 값을 넘으면 '과도한 리미팅'으로 본다.
+MAX_LIMITING_DB = 3.0
+# 검증 실패/과도한 리미팅 시 자동 재처리 횟수(최대 1회)와 목표 음압 조정 한도(±2 dB 이내)
+MAX_QUALITY_RETRIES = 1
+RETRY_TARGET_STEP_DB = 1.5
+RETRY_TARGET_MAX_SHIFT_DB = 2.0
+
+
+class QualityVerificationError(RuntimeError):
+    """출력 음질 검증(LUFS·트루피크·과도한 리미팅)이 최종 실패했을 때 — 거짓 성공(completed)을 막는다."""
+
+    def __init__(self, message: str, detail: dict[str, Any] | None = None, code: str = "AUDIO_VERIFY_FAILED"):
+        super().__init__(message)
+        self.code = code
+        self.message_ko = message
+        self.detail = detail or {}
+
+
 def _load(path: str) -> tuple[np.ndarray, int]:
     data, sr = sf.read(path, always_2d=True, dtype="float32")
     return ensure_stereo(data.T), int(sr)
@@ -107,7 +131,8 @@ def _pan_gains(pan: float) -> tuple[float, float]:
 
 
 # #5 숨은 버그 수리 — 스템 이름 별칭(alias).
-# Demucs 6스템 분리는 htdemucs 의 `other` 를 우리 이름 `chorus` 로 매핑한다(separator.py).
+# Demucs 6스템 분리는 htdemucs 의 `other`(코러스 전용이 아닌 기타 악기·신스·코러스 등 나머지)를
+# 내부 호환 이름 `chorus` 로 매핑한다(separator.py).
 # 그런데 기본 프리셋/화면 설정은 4스템 시절 이름 `other`(반주)를 보내서 stems.get("other") 가
 # 조용히 None 이 되고 -0.6 dB 반주 감쇄가 전혀 적용되지 않았다. 아래 별칭으로 어느 쪽 이름이
 # 와도 실제 스템에 연결하고, 연결된 실제 스템 이름을 리포트에 남긴다.
@@ -233,13 +258,42 @@ def _quick_chain(vocal: np.ndarray, inst: np.ndarray, sr: int, params: dict, rep
 
     # 3) 2스템 합성 (보컬은 중앙, 반주는 그대로)
     n = max(vocal.shape[-1], inst.shape[-1])
-    mix = _fit(vocal, n) + _fit(inst, n)
+    vocal_f, inst_f = _fit(vocal, n), _fit(inst, n)
+    mix = vocal_f + inst_f
 
-    # 보컬 제거(MR) 요청 시 중앙 성분 상쇄
+    # 보컬 제거(MR) 요청 — 이미 분리된 반주(instrumental) 파일이 있으므로
+    # 중앙 위상 상쇄(center_cancel)를 쓰지 않고 '보컬 스템만 뺀 반주 트랙'을 그대로 출력한다.
+    # (center_cancel 은 L-R 차 신호라 가운데에 있는 킥·베이스까지 사라지고 모노 합이 0이 된다.
+    #  분리 스템이 없는 비상 폴백에서만 경고와 함께 남긴다.)
     muted = [s for s in (params.get("stems") or []) if s.get("muted")]
-    if any(s.get("name") == "vocals" for s in muted):
-        mix = center_cancel(mix)
+    muted_names = {str(s.get("name")) for s in muted}
+    vocals_muted = bool(muted_names & {"vocals", "vocal"})
+    inst_explicitly_muted = bool(muted_names & {"instrumental", "inst", "accompaniment"})
+    if vocals_muted and not inst_explicitly_muted:
+        if inst_f is not None and float(np.max(np.abs(inst_f))) > 0.0:
+            mix = inst_f
+            report["applied"]["vocal_cancel"] = "instrumental-stem"
+            report["applied"]["vocal_cancel_note"] = (
+                "분리된 반주(instrumental) 스템만 출력 — 중앙 상쇄(center_cancel) 미사용으로 킥·베이스·모노 신호 보존"
+            )
+        else:
+            # 반주 스템이 비어 있을 때만의 비상 폴백
+            mix = center_cancel(vocal_f + inst_f)
+            report["applied"]["vocal_cancel"] = "center-cancel"
+            report["applied"].setdefault("warnings", []).append(
+                "반주(instrumental) 스템이 비어 있어 부득이 중앙 위상 상쇄(center_cancel)로 보컬을 제거했습니다. "
+                "가운데에 있는 킥·베이스도 함께 줄어들 수 있습니다."
+            )
+    elif inst_explicitly_muted and not vocals_muted:
+        mix = vocal_f
+        report["applied"]["vocal_cancel"] = "vocal-only"
+    elif vocals_muted and inst_explicitly_muted:
+        # 둘 다 음소거 — 남는 스템이 없어 비상 폴백(경고 동반)
+        mix = center_cancel(vocal_f + inst_f)
         report["applied"]["vocal_cancel"] = "center-cancel"
+        report["applied"].setdefault("warnings", []).append(
+            "보컬과 반주가 모두 음소거되어 부득이 중앙 위상 상쇄(center_cancel)로 처리했습니다."
+        )
 
     mix = compress(mix, sr, ratio=comp_ratio, threshold_db=-18.0)
     mix = add_reverb(mix, sr, reverb)
@@ -339,6 +393,91 @@ def _master_chain(x: np.ndarray, sr: int, params: dict, report: dict) -> np.ndar
     return x
 
 
+def _apply_loudness_stage(
+    x: np.ndarray,
+    sr: int,
+    target_lufs: float,
+    ceiling: float,
+    limiter_opts: dict[str, Any] | None = None,
+) -> tuple[np.ndarray, float, float | None, float, int, float, float | None]:
+    """목표 LUFS · 트루피크(TP) 마감 루프.
+
+    반환: (출력, 트루피크 dBTP, 달성 LUFS, 적용 게인 dB, 반복 횟수, 리미팅으로 깎인 dB, 측정 전 LUFS)
+    """
+    opts = limiter_opts or {}
+    measured_lufs = integrated_lufs(x, sr)
+    tp = true_peak_db(x, sr)
+    x_orig = x
+    achieved = measured_lufs
+    gain_db = 0.0
+    passes = 0
+    limiting_db = 0.0
+    MAX_PASSES = 12
+    TOL_LU = 0.08
+
+    def _limit(arr: np.ndarray) -> tuple[np.ndarray, float]:
+        return limit_true_peak(arr, sr, ceiling_db=ceiling, **opts)
+
+    if measured_lufs is None:
+        # 무음·초단편 파일: 기존 RMS 기반 폴백
+        y, _, gain_db = normalize_lufs(x, sr, target_lufs)
+        y, tp_y = _limit(y)
+        achieved_y = integrated_lufs(y, sr)
+        passes = 1
+        return y, tp_y, achieved_y, gain_db, passes, 0.0, measured_lufs
+
+    gain_db = target_lufs - measured_lufs
+    best = (x, tp, achieved, gain_db, limiting_db)
+    for i in range(MAX_PASSES):
+        cand = (x_orig * db_to_lin(gain_db)).astype(np.float32)
+        y, tp_y = _limit(cand)
+        lufs_y = integrated_lufs(y, sr)
+        passes = i + 1
+        # 선형 게인은 음압을 그대로 옮긴다 → 리미터 투입 전 예상 음압 = measured_lufs + gain_db
+        lim_db = max(0.0, (measured_lufs + gain_db) - lufs_y) if lufs_y is not None else 0.0
+        best = (y, tp_y, lufs_y, gain_db, lim_db)
+        if lufs_y is None:
+            break
+        diff = target_lufs - lufs_y
+        if abs(diff) <= TOL_LU:
+            break
+        if diff > 0:
+            gain_db += diff          # 부족분만 추가 (목표를 넘기지 않음)
+        else:
+            gain_db += diff * 0.6    # 미세 초과 시 백오프
+    y, tp_y, achieved_y, gain_db, limiting_db = best
+    return y, tp_y, achieved_y, gain_db, passes, limiting_db, measured_lufs
+
+
+def _quality_check(
+    achieved_lufs: float | None,
+    tp: float,
+    limiting_db: float,
+    target_lufs: float,
+    ceiling: float,
+    unmeasurable: bool = False,
+) -> dict[str, Any]:
+    """음질 검증 판정 — LUFS 목표 도달 · 트루피크 천장 · 과도한 리미팅 여부."""
+    lufs_ok = True if unmeasurable else (achieved_lufs is not None and abs(achieved_lufs - target_lufs) <= QUALITY_LUFS_TOL)
+    tp_ok = tp <= ceiling + QUALITY_TP_TOL
+    limiting_ok = limiting_db <= MAX_LIMITING_DB
+    return {
+        "passed": bool(lufs_ok and tp_ok and limiting_ok),
+        "lufs_ok": bool(lufs_ok),
+        "true_peak_ok": bool(tp_ok),
+        "limiting_ok": bool(limiting_ok),
+        "target_lufs": round(float(target_lufs), 2),
+        "achieved_lufs": round(achieved_lufs, 2) if achieved_lufs is not None else None,
+        "true_peak_dbtp": round(float(tp), 2),
+        "ceiling_dbtp": round(float(ceiling), 2),
+        "limiting_db": round(float(limiting_db), 2),
+        "max_limiting_db": MAX_LIMITING_DB,
+        "lufs_tolerance": QUALITY_LUFS_TOL,
+        "true_peak_tolerance": QUALITY_TP_TOL,
+        "unmeasurable": bool(unmeasurable),
+    }
+
+
 def render(
     request: dict[str, Any],
     input_paths: dict[str, str],
@@ -387,6 +526,7 @@ def render(
         x = _simple_chain(x, sr, params, report)
 
     step(55)
+    warnings: list[str] = list(report["applied"].pop("warnings", []) or [])
     shifted, shift_ok, shift_engine = pitch_shift(x, sr, float(params.get("key_shift", 0.0)))
     x = shifted
     semitones = float(params.get("key_shift", 0.0))
@@ -397,6 +537,17 @@ def render(
         "rubberband" if shift_engine == "rubberband" else ("none" if abs(semitones) < 1e-6 else "fallback")
     )
     report["applied"]["pitch_engine_detail"] = shift_engine
+    if abs(semitones) >= 1e-6:
+        if not shift_ok:
+            report["applied"]["key_shift_warning"] = (
+                f"키 조절({semitones:+.1f}반음)을 적용하지 못했습니다: 피치 엔진(rubberband/pedalboard)을 사용할 수 없어 원음 그대로 처리했습니다."
+            )
+            warnings.append(report["applied"]["key_shift_warning"])
+        elif shift_engine == "pedalboard":
+            report["applied"]["key_shift_warning"] = (
+                f"키 조절({semitones:+.1f}반음)을 폴백 엔진(pedalboard)으로 적용했습니다. 포먼트 보존 엔진(rubberband)보다 음질이 다소 낮을 수 있습니다."
+            )
+            warnings.append(report["applied"]["key_shift_warning"])
 
     # 레퍼런스 곡 매칭 — 6-Band EQ/멀티밴드 뒤, LUFS 리미터 앞에서 톤·밀도를 맞춘다.
     strength = float(params.get("match_strength", 0.0) or 0.0)
@@ -409,11 +560,15 @@ def render(
             x, ref_report = apply_reference_match(x, sr, profile, strength)
             report["applied"]["reference_match"] = ref_report
         except Exception as exc:  # noqa: BLE001 — 레퍼런스 매칭 실패가 전체 렌더를 죽이지 않게
+            err = f"{type(exc).__name__}: {exc}"
+            warn = f"레퍼런스 곡 매칭에 실패해 기준 곡 없이 처리했습니다: {err}"
             report["applied"]["reference_match"] = {
                 "enabled": False,
                 "strength": strength,
-                "error": f"{type(exc).__name__}: {exc}",
+                "error": err,
+                "warning": warn,
             }
+            warnings.append(warn)
 
     step(70)
     if str(params.get("phase_mode")) == "analog":
@@ -453,49 +608,83 @@ def render(
     #    리미터가 깎은 만큼만 게인을 더한다. (dLUFS/d게인 <= 1 이라 목표를 넘지 않는다)
     # 3) 이미 목표보다 큰 곡(예: Suno 완성곡 -9~-11 LUFS)은 목표 위로 올리지 않고
     #    게인만 맞춘다(리미터가 걸리지 않아 다이내믹이 그대로 유지된다).
-    measured_lufs = integrated_lufs(x, sr)
-    tp = true_peak_db(x, sr)
-    x_orig = x
-    achieved = measured_lufs
-    gain_db = 0.0
-    passes = 0
-    MAX_PASSES = 12
-    TOL_LU = 0.08
+    x_pre_loud = x
+    unmeasurable = integrated_lufs(x_pre_loud, sr) is None
+    effective_target = target_lufs
+    quality_retries = 0
+    x, tp, achieved, gain_db, passes, limiting_db, measured_lufs = _apply_loudness_stage(
+        x_pre_loud, sr, effective_target, ceiling
+    )
+    quality = _quality_check(achieved, tp, limiting_db, effective_target, ceiling, unmeasurable=unmeasurable)
+    quality["requested_target_lufs"] = round(float(target_lufs), 2)
+    quality["effective_target_lufs"] = round(float(effective_target), 2)
+    quality["retries"] = 0
+    quality["retry_adjusted"] = False
 
-    if measured_lufs is None:
-        # 무음·초단편 파일: 기존 RMS 기반 폴백
-        x, _, gain_db = normalize_lufs(x, sr, target_lufs)
-        x, tp = limit_true_peak(x, sr, ceiling_db=ceiling)
-        achieved = integrated_lufs(x, sr)
-        passes = 1
-    else:
-        gain_db = target_lufs - measured_lufs
-        best = (x, tp, achieved, gain_db)
-        for i in range(MAX_PASSES):
-            cand = (x_orig * db_to_lin(gain_db)).astype(np.float32)
-            y, tp_y = limit_true_peak(cand, sr, ceiling_db=ceiling)
-            lufs_y = integrated_lufs(y, sr)
-            passes = i + 1
-            best = (y, tp_y, lufs_y, gain_db)
-            if lufs_y is None:
-                break
-            diff = target_lufs - lufs_y
-            if abs(diff) <= TOL_LU:
-                break
-            if diff > 0:
-                gain_db += diff          # 부족분만 추가 (목표를 넘기지 않음)
-            else:
-                gain_db += diff * 0.6    # 미세 초과 시 백오프
-        x, tp, achieved, gain_db = best
+    # --- 음질 검증 실패 · 과도한 리미팅 시 제한 범위(±2 dB) 안에서 자동 재처리(최대 1회) ---
+    while (not quality["passed"]) and quality_retries < MAX_QUALITY_RETRIES:
+        quality_retries += 1
+        step(84)
+        step_db = min(RETRY_TARGET_STEP_DB, RETRY_TARGET_MAX_SHIFT_DB)
+        if achieved is not None and achieved > target_lufs + QUALITY_LUFS_TOL:
+            # 목표보다 크게 나온 경우 → 목표를 조금 올려 다시 맞춘다
+            candidate_target = min(-6.0, max(-24.0, target_lufs + step_db))
+        else:
+            # 목표 미달 · 트루피크 초과 · 과도한 리미팅 → 목표를 낮춰 더 자연스러운 설정으로
+            candidate_target = min(-6.0, max(-24.0, target_lufs - step_db))
+        candidate_target = round(
+            min(max(candidate_target, target_lufs - RETRY_TARGET_MAX_SHIFT_DB), target_lufs + RETRY_TARGET_MAX_SHIFT_DB), 2
+        )
+        # 더 부드러운 리미터(긴 룩어헤드·어택·릴리즈)로 다시 마감한다
+        limiter_opts = {"lookahead_ms": 5.0, "attack_ms": 3.0, "release_ms": 150.0}
+        x, tp, achieved, gain_db, passes, limiting_db, measured_lufs = _apply_loudness_stage(
+            x_pre_loud, sr, candidate_target, ceiling, limiter_opts
+        )
+        effective_target = candidate_target
+        quality = _quality_check(achieved, tp, limiting_db, effective_target, ceiling, unmeasurable=unmeasurable)
+        quality["requested_target_lufs"] = round(float(target_lufs), 2)
+        quality["effective_target_lufs"] = round(float(effective_target), 2)
+        quality["retries"] = quality_retries
+        quality["retry_adjusted"] = True
+        quality["retry_adjusted_target_db"] = round(float(effective_target - target_lufs), 2)
+
+    if not quality["passed"]:
+        reasons: list[str] = []
+        if not quality["lufs_ok"]:
+            reasons.append(
+                f"목표 음압 {quality['effective_target_lufs']} LUFS 에 닿지 못함(실측 {quality['achieved_lufs']} LUFS)"
+            )
+        if not quality["true_peak_ok"]:
+            reasons.append(f"트루피크 {quality['true_peak_dbtp']} dBTP 가 천장 {ceiling} dBTP 를 넘음")
+        if not quality["limiting_ok"]:
+            reasons.append(f"과도한 리미팅({quality['limiting_db']} dB > {MAX_LIMITING_DB} dB)")
+        msg = (
+            "음질 검증(LUFS·트루피크·리미팅)을 통과하지 못해 마스터링을 완성하지 못했습니다"
+            + (f" — {' / '.join(reasons)}" if reasons else "")
+            + ". 자동 재처리 1회까지 시도했으며 이용 횟수는 차감되지 않았습니다. 목표 음압을 낮추거나 다른 곡으로 다시 시도해 주세요."
+        )
+        report["quality"] = quality
+        report["warnings"] = warnings
+        raise QualityVerificationError(msg, detail={**quality, "warnings": warnings})
+
+    if quality.get("retry_adjusted"):
+        warnings.append(
+            f"음질 검증에서 목표에 닿지 못하거나 리미팅이 과해, 목표 음압을 {quality['requested_target_lufs']} → "
+            f"{quality['effective_target_lufs']} LUFS로 조정해 1회 자동 재처리했습니다(리미팅 {quality['limiting_db']} dB)."
+        )
 
     report["applied"]["lufs_normalize"] = {
         "measured_before": measured_lufs,
-        "target": target_lufs,
+        "target": round(float(effective_target), 2),
+        "requested_target": round(float(target_lufs), 2),
         "achieved": round(achieved, 2) if achieved is not None else None,
         "gain_db": round(gain_db, 2),
         "passes": passes,
+        "limiting_db": round(limiting_db, 2),
     }
     report["applied"]["true_peak_limiter"] = {"ceiling_dbtp": ceiling, "measured_dbtp": tp}
+    report["quality"] = quality
+    report["warnings"] = warnings
     x = fade(x, sr)
 
     step(92)
@@ -510,7 +699,8 @@ def render(
     report["input_lufs"] = input_metrics.get("lufs")
     report["output_lufs"] = out_metrics.get("lufs")
     report["request"] = {
-        "target_lufs": target_lufs,
+        "target_lufs": round(float(target_lufs), 2),
+        "effective_target_lufs": round(float(effective_target), 2),
         "true_peak_dbtp": ceiling,
         "output_mode": params.get("output_mode"),
         "genre": params.get("genre"),

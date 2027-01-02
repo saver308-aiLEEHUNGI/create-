@@ -380,11 +380,15 @@ export function MasterPanel({
 
       <div className="step-box flex flex-col gap-1.5">
         <b className="text-[0.8rem]">🎛️ 6스템 AI 풀 믹서 (볼륨 · 제거)</b>
+        <p className="text-[0.66rem] leading-snug text-muted">
+          AI가 나눈 실제 스템 이름 그대로예요 — 보컬에는 리드와 화음이 섞일 수 있고, ‘기타 악기·신스·코러스 등’은 나머지 소리를
+          묶은 스템입니다.
+        </p>
         {STEM_NAMES.map((name) => {
           const stem = stems.find((s) => s.name === name)!;
           return (
             <div key={name} className="flex items-center gap-2 border-b border-dashed border-line py-1 last:border-0">
-              <span className="w-[92px] shrink-0 text-[0.74rem]">{STEM_LABELS[name]}</span>
+              <span className="w-[108px] shrink-0 text-[0.7rem] font-semibold leading-tight [word-break:keep-all]">{STEM_LABELS[name]}</span>
               <input
                 type="range"
                 min={-12}

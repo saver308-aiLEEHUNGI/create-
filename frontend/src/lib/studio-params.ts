@@ -44,9 +44,13 @@ export const DEFAULT_EQ_BANDS: EqBand[] = [
 export const STEM_NAMES = ["vocals", "chorus", "drums", "bass", "guitar", "keys"] as const;
 export type StemName = (typeof STEM_NAMES)[number];
 
+// 실제 Demucs htdemucs_6s 출력과 정직하게 맞춘 표기:
+//  · Vocals = 리드 + 화음이 섞일 수 있는 보컬 전체
+//  · Other(내부 키 chorus) = 코러스 전용이 아니라 기타 악기·신스·코러스 등 나머지
+//  · Piano(내부 키 keys) = 피아노(+신스 계열)
 export const STEM_LABELS: Record<StemName, string> = {
-  vocals: "🎤 리드 보컬",
-  chorus: "🎶 코러스·화음",
+  vocals: "🎤 보컬(리드·화음 포함)",
+  chorus: "🎶 기타 악기·신스·코러스 등",
   drums: "🥁 드럼·퍼커션",
   bass: "🎸 베이스",
   guitar: "🎸 기타",

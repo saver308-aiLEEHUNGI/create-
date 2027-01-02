@@ -144,14 +144,10 @@ def apply_adaptive_cleanup(
     if abs(mud_cut_db) >= 0.05:
         bands.append({"type": "peak", "freq": MUD_FREQ, "gain_db": mud_cut_db, "q": 1.0})
 
-    # dsp.apply_eq 의 phase_mode='linear' 는 sosfiltfilt(정방향+역방향) 이라
-    # 진폭 응답이 |H|² 로 두 배가 된다(요청 -2.5 dB → 실제 -5.0 dB).
-    # "최대 -2.5 dB" 상한을 정확히 지키기 위해 필터 계수에는 절반 게인을 넣어
-    # 결과 진폭이 요청한 deharsh_db / mud_cut_db 와 같도록 보정한다(제로 위상 유지).
-    eq_bands = [
-        {**b, "gain_db": b["gain_db"] * 0.5} for b in bands
-    ]
-    y = apply_eq(x, sr, eq_bands, phase_mode="linear") if bands else x
+    # dsp.apply_eq 가 phase_mode='linear' (sosfiltfilt 2회 적용)의 2배 게인(|H|²)을
+    # 공통 엔진에서 이미 절반 게인으로 보정한다. 여기서 또 0.5 를 곱하면 이중 보정이 되어
+    # 감쇄가 절반(-2.5 dB → -1.25 dB)으로 밀리므로 gain_db 를 그대로 넘긴다.
+    y = apply_eq(x, sr, bands, phase_mode="linear") if bands else x
     after = spectral_band_shares(y, sr) if bands else shares
     report = {
         "enabled": True,
@@ -162,7 +158,6 @@ def apply_adaptive_cleanup(
         "harsh_share_after": round(after["harsh"], 4),
         "mud_share_after": round(after["mud"], 4),
         "bands": bands,
-        "linear_phase_compensation": 0.5,
         "max_clean_db": float(np.clip(abs(max_db), 0.0, MAX_CLEAN_DB)),
     }
     return y, report

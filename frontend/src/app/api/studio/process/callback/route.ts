@@ -21,6 +21,8 @@ const callbackSchema = z.object({
   result_bytes: z.number().int().nonnegative().nullish(),
   report: z.record(z.unknown()).nullish(),
   error: z.string().max(2000).nullish(),
+  /** 구조화된 오류 코드(예: AUDIO_VERIFY_FAILED · RENDER_FAILED) — error 문구 앞에도 붙지만 별도로 보관한다 */
+  error_code: z.string().max(64).nullish(),
 });
 
 export async function POST(req: Request) {
@@ -66,8 +68,21 @@ export async function POST(req: Request) {
   if (parsed.data.result_key) patch.result_key = parsed.data.result_key;
   if (parsed.data.result_bytes != null) patch.result_bytes = parsed.data.result_bytes;
   if (parsed.data.report) patch.report = parsed.data.report;
+  if (parsed.data.error_code) {
+    patch.report = { ...((parsed.data.report as Record<string, unknown> | null) ?? {}), error_code: parsed.data.error_code };
+  }
   if (parsed.data.error) patch.error = parsed.data.error;
   if (parsed.data.status === "succeeded" || parsed.data.status === "failed") patch.finished_at = now;
+  // failed 작업은 월 한도 집계(dispatched·running·succeeded)에서 빠져 이용 횟수가 자동 복구(환불)된다.
+  if (parsed.data.status === "failed") {
+    patch.report = {
+      ...((patch.report as Record<string, unknown> | undefined) ?? {}),
+      quota_refund: {
+        refunded: true,
+        reason: "failed 작업은 월 처리 한도·곡당 재처리 횟수 집계에서 제외되어 이용 횟수가 차감되지 않습니다.",
+      },
+    };
+  }
 
   Object.keys(patch).forEach((k) => patch[k] === undefined && delete patch[k]);
 

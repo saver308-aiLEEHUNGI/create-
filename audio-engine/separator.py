@@ -1,12 +1,16 @@
 """
 스템 분리 — Demucs htdemucs_6s (GPU/CPU).
 
-반환하는 6스템 이름은 UI/DB와 동일하다:
+반환하는 6스템 이름은 내부 키/DB와 동일하다(화면 표기는 다름):
   vocals, chorus, drums, bass, guitar, keys
 
 · demucs 4.0.1 에는 demucs.api 모듈이 없다 → demucs.pretrained.get_model("htdemucs_6s") +
   demucs.apply.apply_model 로 직접 실행한다 (모델 입력 정규화도 demucs Separator 와 같게).
   htdemucs_6s 의 (drums, bass, other, vocals, guitar, piano) → keys←piano, chorus←other.
+  주의: 모델의 `other` 는 코러스·화음 전용 분리가 아니라 기타 악기·신스·코러스 등 나머지 소리이고,
+  `vocals` 에도 리드와 화음이 섞일 수 있다. 내부 키 `chorus` 는 기존 호환용 이름일 뿐이며,
+  화면에는 정직하게 `보컬(리드·화음 포함)` / `기타 악기·신스·코러스 등` 으로 표시한다
+  (frontend/src/lib/studio-params.ts STEM_LABELS).
 · 분리에 실패하면 조용히 다른 방식으로 바꾸지 않고 예외를 그대로 올려 작업을 실패 처리한다.
   (리포트 applied.separation = "demucs")
 · band_split_stems 는 악기 분리가 아닌 테스트·로컬 개발용 대체 모드(prefer="bandsplit")로만 남긴다.

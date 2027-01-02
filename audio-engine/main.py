@@ -44,7 +44,7 @@ from pydantic import BaseModel, Field
 
 from analysis import analyze_file
 from dsp import available_pitch_engine
-from pipeline import render, verify_output
+from pipeline import QualityVerificationError, render, verify_output
 
 APP_VERSION = "0.3.0"
 ENGINE_API_KEY = os.environ.get("ENGINE_API_KEY", "").strip()
@@ -309,7 +309,19 @@ def run_job(req: ProcessRequest) -> None:
 
         result = render(req.model_dump(), paths, workdir, progress=progress, reference_path=reference_path)
         report = result.report
-        report["verify"] = verify_output(result.path, float(req.params.target_lufs), float(req.params.true_peak_dbtp))
+        quality = report.get("quality") or {}
+        effective_target = float(quality.get("effective_target_lufs", req.params.target_lufs))
+        verify = verify_output(result.path, effective_target, float(req.params.true_peak_dbtp))
+        verify["target_used"] = round(effective_target, 2)
+        verify["unmeasurable"] = bool(quality.get("unmeasurable"))
+        report["verify"] = verify
+        # 최종 WAV 재검증 — 파이프라인 검증을 통과했더라도 파일 기준으로 한 번 더 확인해 거짓 succeeded 를 막는다
+        if not verify["true_peak_ok"] or (not verify["lufs_ok"] and not verify["unmeasurable"]):
+            raise QualityVerificationError(
+                "최종 WAV 검증(LUFS·트루피크)을 통과하지 못해 완료 처리하지 않았습니다. 이용 횟수는 차감되지 않았습니다. "
+                f"(목표 {round(effective_target, 2)} LUFS · 실측 {verify.get('lufs')} LUFS, 트루피크 {verify.get('true_peak_dbtp')} dBTP)",
+                detail={"verify": verify, **quality},
+            )
         report["elapsed_sec"] = round(time.time() - started, 1)
 
         result_key = req.output.result_key
@@ -328,6 +340,27 @@ def run_job(req: ProcessRequest) -> None:
                 "report": report,
             },
         )
+    except QualityVerificationError as exc:
+        # 음질 검증 최종 실패 — 명확한 오류 코드·한국어 메시지로 failed 통보(이용 횟수는 차감되지 않아 자동 복구된다)
+        post_callback(
+            req.callback_url,
+            {
+                "job_id": req.job_id,
+                "status": "failed",
+                "progress": 0,
+                "error": f"[{exc.code}] {exc.message_ko}",
+                "error_code": exc.code,
+                "report": {
+                    "error_code": exc.code,
+                    "message": exc.message_ko,
+                    "quality": exc.detail,
+                    "quota_refund": {
+                        "refunded": True,
+                        "reason": "failed 작업은 월 처리 한도·곡당 재처리 횟수 집계(dispatched·running·succeeded)에서 제외되어 차감이 복구됩니다.",
+                    },
+                },
+            },
+        )
     except Exception as exc:  # noqa: BLE001
         post_callback(
             req.callback_url,
@@ -335,8 +368,16 @@ def run_job(req: ProcessRequest) -> None:
                 "job_id": req.job_id,
                 "status": "failed",
                 "progress": 0,
-                "error": f"{type(exc).__name__}: {exc}",
-                "report": {"traceback": traceback.format_exc()[-4000:]},
+                "error": f"[RENDER_FAILED] 마스터링 처리 중 오류가 발생했습니다: {type(exc).__name__}: {exc}",
+                "error_code": "RENDER_FAILED",
+                "report": {
+                    "error_code": "RENDER_FAILED",
+                    "traceback": traceback.format_exc()[-4000:],
+                    "quota_refund": {
+                        "refunded": True,
+                        "reason": "failed 작업은 월 처리 한도·곡당 재처리 횟수 집계에서 제외되어 차감이 복구됩니다.",
+                    },
+                },
             },
         )
     finally:
@@ -368,7 +409,8 @@ def health() -> dict[str, Any]:
         "pitch_engine": available_pitch_engine(),
         "reference_match": "kaim-refmatch-32band-v1",
         "limiter": "lookahead-truepeak-v2",
-        "upgrades": "dynamic-breathing-v1,adaptive-cleanup-v1,stem-alias-v1",
+        "quality_gate": "lufs-tp-limiting-retry-v1",
+        "upgrades": "dynamic-breathing-v1,adaptive-cleanup-v1,stem-alias-v1,eq-linear-halfgain-v1,quick-mr-instrumental-v1,quality-verify-retry-v1",
         "run_sync": RUN_SYNC,
         "callback_signing": bool(CALLBACK_SECRET),
     }

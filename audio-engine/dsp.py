@@ -109,18 +109,29 @@ def _biquad(kind: str, freq: float, gain_db: float, q: float, sr: int) -> np.nda
 def apply_eq(x: np.ndarray, sr: int, bands: Iterable[dict], phase_mode: str = "linear") -> np.ndarray:
     """
     6-Band 파라메트릭 EQ.
+
     phase_mode='linear' → sosfiltfilt(제로 위상, 위상 왜곡 0)
-    phase_mode='analog' → sosfilt(최소 위상, 아날로그 느낌)
+        sosfiltfilt 는 필터를 정방향 + 역방향으로 두 번 적용한다. 진폭 응답은 |H|² 가 되어
+        dB 게인이 2배가 된다(요청 -3 dB → 실제 -6 dB). 그래서 linear 모드에서는 각 밴드의
+        gain_db 를 절반(/2)으로 넣어 biquad 를 설계해, 결과 진폭이 요청한 gain_db 와 같도록
+        바로잡는다(주파수·Q·위상 특성은 그대로).
+        · high_pass 는 게인이 아니라 차단 필터라 gain_db 를 쓰지 않는다 — 2회 적용으로
+          경사가 2차(-12 dB/oct) → 4차(-24 dB/oct)로 가팔라지는 제로 위상 4차 하이패스가
+          의도된 동작이다(30 Hz 서브컷이 더 단단해짐).
+    phase_mode='analog' → sosfilt(최소 위상, 아날로그 느낌) — gain_db 를 그대로 사용
     """
+    linear = phase_mode == "linear"
     y = np.asarray(x, dtype=np.float64).copy()
     for band in bands:
         gain = float(band.get("gain_db", band.get("gainDb", 0.0)))
         kind = str(band.get("type", "peak"))
         if kind != "high_pass" and abs(gain) < 0.01:
             continue
-        sos = _biquad(kind, float(band.get("freq", 1000)), gain, float(band.get("q", 0.707)), sr)
+        # 제로 위상(2회 적용)의 |H|² 2배 게인 보상 — 호출부에서 따로 0.5 를 곱하지 말 것(이중 보정 금지)
+        design_gain = gain / 2.0 if (linear and kind != "high_pass") else gain
+        sos = _biquad(kind, float(band.get("freq", 1000)), design_gain, float(band.get("q", 0.707)), sr)
         try:
-            y = sosfiltfilt(sos, y, axis=-1) if phase_mode == "linear" else sosfilt(sos, y, axis=-1)
+            y = sosfiltfilt(sos, y, axis=-1) if linear else sosfilt(sos, y, axis=-1)
         except ValueError:
             # 트랙이 필터 차수보다 짧은 경우
             y = sosfilt(sos, y, axis=-1)

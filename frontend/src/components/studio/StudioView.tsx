@@ -628,6 +628,18 @@ export function StudioView() {
           mud_cut_db?: number;
           other_gain_db?: number;
         };
+        /** 엔진 경고(키 조절·레퍼런스 매칭 실패, 자동 재처리 안내 등) — 조용히 무시하지 않고 화면에 보여 준다 */
+        warnings?: string[];
+        /** 음질 검증(LUFS·트루피크·리미팅) 결과 */
+        quality?: {
+          passed?: boolean;
+          retries?: number;
+          retry_adjusted?: boolean;
+          requested_target_lufs?: number;
+          effective_target_lufs?: number;
+          limiting_db?: number;
+          achieved_lufs?: number | null;
+        };
         demo?: boolean;
       }
     | null;
@@ -1176,6 +1188,9 @@ export function StudioView() {
           ) : job.status === "failed" ? (
             <Alert tone="error">
               처리에 실패했어요: {job.error ?? "알 수 없는 오류"} — 위의 [▶ AI 믹싱·마스터링 시작]을 다시 눌러 주세요.
+              <span className="mt-1 block text-[0.72rem] opacity-90">
+                실패한 작업은 이번 달 이용 횟수(곡 수)와 곡당 재처리 횟수에 차감되지 않아 자동으로 복구됩니다.
+              </span>
             </Alert>
           ) : jobActive ? (
             <>
@@ -1231,6 +1246,26 @@ export function StudioView() {
                   </div>
                 ) : null}
               </div>
+
+              {/* 엔진 경고(키 조절·레퍼런스 매칭 실패, 자동 재처리 안내 등) — 조용히 넘기지 않고 보여 준다 */}
+              {report?.warnings && report.warnings.length > 0 ? (
+                <Alert tone="warn" role="alert">
+                  <b>⚠️ 확인이 필요한 안내</b>
+                  <ul className="mt-1 list-disc pl-4 text-[0.74rem] leading-relaxed">
+                    {report.warnings.map((w) => (
+                      <li key={w}>{w}</li>
+                    ))}
+                  </ul>
+                </Alert>
+              ) : null}
+
+              {/* 음질 검증 결과 요약 */}
+              {report?.quality ? (
+                <p className="text-[0.7rem] leading-relaxed text-muted" data-testid="quality-report">
+                  ✅ 음질 검증 {report.quality.passed === false ? "미통과" : "통과"} · 목표 {report.quality.effective_target_lufs ?? job.targetLufs} LUFS · 리미팅{" "}
+                  {report.quality.limiting_db ?? 0} dB · 자동 재처리 {report.quality.retries ?? 0}회
+                </p>
+              ) : null}
 
               {/* 🎛️ 이번 작업의 사운드 디렉팅 기록 */}
               <div className="step-box mt-3 text-[0.74rem]" data-mix="studio-recorded">

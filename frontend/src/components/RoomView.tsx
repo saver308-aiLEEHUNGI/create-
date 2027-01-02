@@ -179,9 +179,9 @@ const MIX_MODE_LABEL: Record<string, string> = {
 };
 
 const MIX_STEM_LABEL: Record<string, string> = {
-  vocals: "리드 보컬",
+  vocals: "보컬(리드·화음 포함)",
   vocal: "보컬",
-  chorus: "코러스·화음",
+  chorus: "기타 악기·신스·코러스 등",
   drums: "드럼·퍼커션",
   bass: "베이스",
   guitar: "기타",
