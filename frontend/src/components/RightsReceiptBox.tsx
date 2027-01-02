@@ -103,11 +103,14 @@ export function RightsReceiptBox({
   receipt,
   declared = false,
   title = "",
+  verified = null,
 }: {
   receipt?: RightsReceipt | null;
   /** 곡에 권리 확인 기록(rightsDeclaration)이 저장돼 있는지 — 영수증이 없을 때 표시를 가른다 */
   declared?: boolean;
   title?: string;
+  /** 서버(/api/songs)가 저장된 영수증을 다시 계산해 확인한 결과 — true 변조 없음, false 불일치 */
+  verified?: boolean | null;
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
@@ -146,11 +149,27 @@ export function RightsReceiptBox({
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left font-extrabold"
       >
-        <span>🧾 동의 영수증 (SHA-256) · {receipt.policyVersion}</span>
+        <span>
+          🧾 동의 영수증 (SHA-256) · {receipt.policyVersion}
+          {verified === true ? <span data-receipt-verified-badge="1" className="ml-1 text-[0.66rem] font-bold text-emerald-700 dark:text-emerald-300">✅ 검증됨</span> : null}
+          {verified === false ? <span data-receipt-verified-badge="0" className="ml-1 text-[0.66rem] font-bold text-danger">⚠️ 해시 불일치</span> : null}
+        </span>
         <span className="shrink-0 text-[0.68rem] font-bold text-muted">{open ? "접기 ▾" : "열기 ▸"}</span>
       </button>
       {open ? (
         <div data-rights-receipt-panel className="flex flex-col gap-1.5 border-t border-emerald-600/30 px-2.5 py-2">
+          <p
+            data-receipt-verified={verified === true ? "1" : verified === false ? "0" : "unknown"}
+            className={`rounded-lg px-2 py-1 text-[0.68rem] font-bold ${
+              verified === false ? "border border-danger bg-danger/10 text-danger" : "border border-line bg-surface text-muted"
+            }`}
+          >
+            {verified === true
+              ? "✅ 해시 검증 통과 — 저장된 내용을 다시 계산한 receipt_hash 가 저장된 값과 같습니다."
+              : verified === false
+                ? "⚠️ 해시 불일치 — 저장된 영수증 내용이 receipt_hash 와 맞지 않습니다. 변조되었거나 손상되었을 수 있습니다."
+                : "해시 검증 결과를 불러오지 못했습니다."}
+          </p>
           <div className="grid gap-0.5">
             <span className="text-[0.66rem] font-bold text-muted">정책 버전</span>
             <span data-receipt-policy className="break-all font-mono font-bold">{receipt.policyVersion}</span>

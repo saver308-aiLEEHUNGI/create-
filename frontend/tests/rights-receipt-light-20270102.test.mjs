@@ -168,7 +168,7 @@ test("🚦 노랑 — YouTube 주소↔타 사이트 답 모순은 노란불 + �
     const s = light({ platformRelease: pr }, { ...ALL_OK }, { youtubeUrl: YT });
     assert.equal(s.level, "yellow", `${pr}: ${JSON.stringify(s)}`);
     assert.equal(s.code, "youtube_conflict", pr);
-    assert.ok(s.todo && s.todo.includes("YouTube 주소"), s.todo);
+    assert.ok(s.todo && s.todo.includes("YouTube 주소") && s.todo.includes("고쳐야 업로드됩니다"), s.todo);
     assert.ok(youtubePlatformConflictError(YT, pr), "서버·화면 차단 함수와 같은 규칙이어야 합니다");
   }
   for (const pr of ["youtube", "both"]) {
@@ -553,5 +553,11 @@ test("🧾 화면 가드 — 내 방에서 영수증을 보여 주고 · 과거 
   assert.equal(noneBranch.includes("receiptHash"), false);
   /* /api/songs 는 본인 곡 목록에만 receipt 를 붙인다 */
   const songsRoute = read("src/app/api/songs/route.ts");
-  assert.ok(songsRoute.includes("readRightsReceipt(contrib)") && songsRoute.includes("rightsReceipt: receipt, rightsDeclared: declared"));
+  assert.ok(songsRoute.includes("readRightsReceipt(contrib)") && songsRoute.includes("rightsReceipt: receipt, rightsReceiptVerified: receiptVerified, rightsDeclared: declared"));
+  /* 저장된 영수증을 서버가 다시 계산해 확인(변조 감지)하고 그 결과를 화면에 내려 준다 */
+  assert.ok(songsRoute.includes("verifyRightsReceipt(receipt)"));
+  assert.ok(room.includes("verified={song.rightsReceiptVerified ?? null}"));
+  for (const must of ["data-receipt-verified", "해시 검증 통과", "해시 불일치", "data-receipt-verified-badge"]) {
+    assert.ok(box.includes(must), `영수증 상자에 「${must}」 가 없습니다`);
+  }
 });

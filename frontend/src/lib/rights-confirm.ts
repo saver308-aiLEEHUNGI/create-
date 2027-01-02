@@ -733,7 +733,7 @@ export function computeRightsStatus(answers: RightsTrafficAnswers): RightsTraffi
     yellows.push({
       code: "youtube_conflict",
       summary: "YouTube 주소와 답이 어긋났습니다.",
-      text: "YouTube 주소를 넣었으면 타 사이트 답을 'YouTube만' 또는 '둘 다'로 바꾸거나, 주소를 비워 주세요.",
+      text: "YouTube 주소를 넣었으면 타 사이트 답을 'YouTube만' 또는 '둘 다'로 바꾸거나 주소를 비워 주세요 (고쳐야 업로드됩니다).",
     });
   }
   if (needsMemberCheck(answers.membership)) {

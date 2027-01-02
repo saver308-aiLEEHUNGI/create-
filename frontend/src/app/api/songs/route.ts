@@ -7,7 +7,7 @@ import { stageStatuses } from "@/lib/review-pipeline";
 import { DEMO_CHART, DEMO_MY_SONGS } from "@/lib/demo-data";
 import { demoUploadToSong, demoSongsWithStage, readDemoStages, readDemoUploads } from "@/lib/demo-state";
 import { buildChartRankMap, fetchChartRankMap, type ChartRankInfo } from "@/lib/chart-rank";
-import { readRightsReceipt } from "@/lib/rights-receipt";
+import { readRightsReceipt, verifyRightsReceipt } from "@/lib/rights-receipt";
 import type { Song } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -77,10 +77,12 @@ export async function GET(req: Request) {
       /* 🧾 동의 영수증 — 내 방(본인 곡 목록)에만 내려준다. 과거 곡은 receipt 가 없어 그대로 null 이다(지어내지 않음). */
       const contrib = (row as { contrib_detail?: unknown }).contrib_detail;
       const receipt = readRightsReceipt(contrib);
+      /* 저장된 영수증을 서버가 다시 계산해 확인한다(정규화 JSON + receipt_hash) — 내용이 바뀌었으면 false. */
+      const receiptVerified = receipt ? verifyRightsReceipt(receipt) : null;
       const declared = Boolean(
         contrib && typeof contrib === "object" && (contrib as { rightsDeclaration?: unknown }).rightsDeclaration,
       );
-      return { ...applyChartRank(song, rankMap.get(song.id)), rightsReceipt: receipt, rightsDeclared: declared };
+      return { ...applyChartRank(song, rankMap.get(song.id)), rightsReceipt: receipt, rightsReceiptVerified: receiptVerified, rightsDeclared: declared };
     });
     return json({ songs: songs.map((song: Song) => ({ song, stages: stageStatuses(song) })), demo: false });
   } catch (err) {

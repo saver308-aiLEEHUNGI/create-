@@ -168,6 +168,8 @@ export interface Song {
   rightsReceipt?: RightsReceipt | null;
   /** 이 곡에 권리 확인 기록(rightsDeclaration)이 저장돼 있는지 — 영수증이 없을 때 표시를 가른다 */
   rightsDeclared?: boolean;
+  /** 🧾 저장된 영수증을 서버가 다시 계산해 확인한 결과(변조 없음=true) — 영수증이 없으면 null/미포함 */
+  rightsReceiptVerified?: boolean | null;
 }
 
 export interface StageStatus {
