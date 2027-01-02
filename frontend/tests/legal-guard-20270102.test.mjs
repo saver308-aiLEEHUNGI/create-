@@ -1,4 +1,7 @@
 // 2027-01-02 법무 차단선 회귀 방지 가드 — 매장 BGM 보장성 문구 재유입 · 6스템 판매/제공 재유입 차단
+//   · 2027-01-02.3 추가 — 약관규제법 제7조(면책조항의 금지) 관점에서 무효 소지가 큰 과도 면책 문구
+//     ("일체 책임을 지지" · "민형사상 책임을 지지" · "어떠한 책임도 지지") 재유입 차단.
+//     허용은 "회사의 고의 또는 중대한 과실이 없는 한 … 회원이 자신의 비용과 책임으로 해결합니다" 표준 문구뿐이다.
 //
 //  ① 매장 BGM — 2027-01-04 음저협(KOMCA) AI 활용곡 신탁 등록 시행 전 정리
 //     · '공연권료 0원' · '공연권료 면제' · '공연권료가 부과되지 않습니다' · '협회 미신탁' · '미신탁 확인서' ·
@@ -21,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { PLANS, positionCards, studioEntitlement } from "../src/lib/plans.ts";
 import { STUDIO_MODES, STEM6_DISABLED_MESSAGE } from "../src/lib/studio-params.ts";
 import { BGM_LEGAL, BGM_ENROLLMENT_OPEN, isBgmOperator } from "../src/lib/bgm-legal.ts";
+import { LIABILITY_AGREED_TEXT } from "../src/lib/rights-confirm.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
@@ -367,4 +371,58 @@ test("② 요금제·설문 문구 — 6스템 판매·약속 문구 제거(가�
   // 가격 숫자·베타 기간은 별도 결정 전까지 그대로
   assert.equal(PLANS.gold.priceKrw, 20000);
   assert.equal(PLANS.silver.priceKrw, 15000);
+});
+
+/* ------------------------------------------------------------------ */
+/* ③ 약관규제법 제7조 — 과도 면책 문구 재유입 차단                       */
+/* ------------------------------------------------------------------ */
+
+// 무효 소지가 큰 과도 면책 표현 — "회사의 고의 또는 중대한 과실이 없는 한" 같은 법정 한계를 벗어난 단정
+const OVERBROAD_IMMUNITY =
+  /일체의?\s*(?:민[·.]?형사상\s*)?책임(?:을|도)?\s*(?:일체\s*)?지지|민[·.]?형사상\s*책임(?:을|도)?\s*지지|어떠한\s*책임도\s*지지|어떤\s*책임도\s*지지|책임(?:을|도)\s*일체\s*지지/;
+// 허용 문구 — 약관규제법 제7조에 맞춘 표준 면책 문장에서만 나오는 구절
+const IMMUNITY_ALLOWED_SEGMENTS = [
+  /회사의 고의 또는 중대한 과실이 없는 한[^\n]{0,120}회사는 책임을 지지 않고 회원이 자신의 비용과 책임으로 해결합니다/,
+];
+
+function overbroadImmunityViolations(lines) {
+  const out = [];
+  for (const { rel, lines: ls } of lines) {
+    ls.forEach((line, idx) => {
+      let rest = line;
+      for (const re of IMMUNITY_ALLOWED_SEGMENTS) rest = rest.replace(new RegExp(re.source, "g"), " ");
+      if (OVERBROAD_IMMUNITY.test(rest)) out.push(`${rel}:${idx + 1} | ${line.trim().slice(0, 140)}`);
+    });
+  }
+  return out;
+}
+
+test("③ 과도 면책 문구('일체 책임을 지지'·'민형사상 책임을 지지'·'어떠한 책임도 지지')가 src 에 다시 들어오면 실패", () => {
+  const violations = overbroadImmunityViolations(FILES);
+  assert.deepEqual(violations, [], `약관규제법 제7조상 무효 소지가 큰 면책 문구가 있습니다:\n${violations.join("\n")}`);
+});
+
+test("③ 가드 자체 점검 — 과도 면책 변형은 잡고, 표준 문구(고의·중대한 과실 한계 포함)만 통과한다", () => {
+  for (const trap of [
+    '"회사는 어떤 책임도 지지 않습니다."',
+    '"회사는 민형사상 책임을 지지 않습니다."',
+    '"회사는 민·형사상 책임을 지지 않는다."',
+    '"회사는 일체 책임을 지지 않으며, 회원이 해결합니다."',
+    '"회사는 일체의 책임을 지지 합니다."',
+    '"책임을 일체 지지 않습니다."',
+  ]) {
+    assert.equal(overbroadImmunityViolations([{ rel: "trap.ts", lines: [trap] }]).length, 1, `가드가 과도 면책 문구를 놓쳤습니다: ${trap}`);
+  }
+  // 표준 문구(약관규제법 제7조 한계 명시)는 통과해야 한다
+  for (const ok of [
+    `"${LIABILITY_AGREED_TEXT}"`,
+    '① 회사는 회원이 업로드한 음원의 내용·권리 및 그로 인한 분쟁에 대하여 책임을 지지 않습니다.',
+    '③ 무료로 제공되는 서비스와 관련하여 회사의 고의 또는 중대한 과실이 없는 한 회사는 손해배상 책임을 지지 않습니다.',
+  ]) {
+    assert.equal(overbroadImmunityViolations([{ rel: "ok.ts", lines: [ok] }]).length, 0, `표준·정상 문구를 잘못 막았습니다: ${ok}`);
+  }
+  // 실제 동의 문구가 표준 문구(고의·중대한 과실 한계)를 포함하고, 권리 확인 상자가 이를 쓴다
+  assert.ok(LIABILITY_AGREED_TEXT.includes("회사의 고의 또는 중대한 과실이 없는 한"));
+  assert.ok(LIABILITY_AGREED_TEXT.includes("회원이 자신의 비용과 책임으로 해결합니다"));
+  assert.ok(read("src/components/RightsConfirmBox.tsx").includes("LIABILITY_AGREED_TEXT"));
 });

@@ -1,5 +1,15 @@
 /**
- * 🔐 권리·AI 활용 확인 (2027-01-04 음저협(KOMCA)·함저협(KOSCAP) AI 활용곡 등록 시행 대응)
+ * 🔐 권리·AI 활용 확인 (2027-01-04 음저협(KOMCA)·함저협(KOSCAP) AI 활용곡 등록 시행 대응 · 2027-01-02.3 유료 상업권리·타 사이트 유의점 강화)
+ *
+ *  · 2027-01-02.3 추가 — 모든 업로드 경로(내 방 심사·악보 만들기 새 음원) 공통:
+ *      ① 유료 요금제 · 정식 다운로드 상업적 이용 권리 확인(commercialRight) — AI 도구를 쓴 경우 해당 도구의
+ *         유료 요금제에서 정식 다운로드해 상업적 이용 권한이 있는 곡만(무료 플랜·타인 곡·무단 녹음 불가),
+ *         AI 미사용 본인 창작곡은 '해당 없음(AI 미사용)' 선택 가능(모순은 rightsConsistencyError 가 막는다).
+ *      ② 타 사이트(YouTube·음원유통사) 기등록 여부 5택(platformRelease) + 상세 유의점 고지 + 필수 확인(platformConsent)·
+ *         음원유통사·둘 다·잘 모름 선택 시 제한 가능성 경고 + 확인 체크(platformWarningAck).
+ *      ③ 책임·면책 원칙 동의(liabilityAgreed) — 약관규제법 제7조(면책조항의 금지)에 맞춰 "회사의 고의 또는 중대한 과실이
+ *         없는 한"을 명시한 표준 문구만 쓴다. "일체 책임을 지지"·"민형사상 책임을 지지" 같은 과도한 면책 표현은 금지(가드 시험).
+ *  · 매장 BGM 은 이 서약과 무관하게 계속 법무 검토 전까지 제공 중단(BGM_ENROLLMENT_OPEN=false) — 서약만 받고 재개하지 않는다.
  *
  *  · 기존 문항(곡 단위 신탁단체 확인)은 사람 단위 인별신탁 구조와 어긋나므로
  *    "음저협·함저협 신탁계약(회원) 여부 + 가사·작곡·편곡별 사람 기여 + 사용한 AI 도구·요금제·활용 방식·공식 다운로드 +
@@ -17,9 +27,11 @@
  *  · 이 기록은 협회 등록이나 저작권 인정을 보장하지 않는다.
  */
 
-export const RIGHTS_POLICY_VERSION = "2027-01-02.2";
+export const RIGHTS_POLICY_VERSION = "2027-01-02.3";
 
 export type Membership = "none" | "komca" | "koscap" | "pending" | "unknown" | "other_org";
+export type CommercialRight = "paid_official" | "na";
+export type PlatformRelease = "none" | "youtube" | "distributor" | "both" | "unknown";
 export type LyricsContribution = "human" | "ai_edited" | "ai" | "none";
 export type PartContribution = "human" | "ai_edited" | "ai";
 export type AiPlan = "paid" | "free" | "none";
@@ -42,12 +54,14 @@ export interface RightsAnswers {
   aiUsage: AiUsage | "";
   /** 유료 한도 내 공식 다운로드(Download) 여부 */
   officialDownload: OfficialDownload | "";
+  /** 유료 요금제 · 정식 다운로드 상업적 이용 권리 확인 — ""는 아직 고르지 않음 */
+  commercialRight: CommercialRight | "";
   /** 직접 창작한 내용 간단 메모 — 선택 */
   originalWork: string;
   /** 창작 과정 기록(작업 파일·수정 이력 등) 보유 여부 */
   processRecord: ProcessRecord | "";
-  /** 타 플랫폼 기발매 여부 — 악보 전용(/score)에서는 묻지 않으므로 null */
-  releasedElsewhere: boolean | null;
+  /** 타 사이트(YouTube·음원유통사) 기등록 여부 5택 — ""는 아직 고르지 않음(모든 업로드 경로 공통) */
+  platformRelease: PlatformRelease | "";
   /** 유튜브 Content ID 등록 여부 — 악보 전용(/score)에서는 묻지 않으므로 null */
   contentIdRegistered: boolean | null;
 }
@@ -61,8 +75,14 @@ export interface RightsConsent {
   exclusiveContractFree: boolean;
   /** ④ 이 기록은 협회 등록이나 저작권 인정을 보장하지 않음을 이해했습니다. */
   notGuaranteed: boolean;
-  /** ⑤ 허위 서약 시 책임 동의 */
+  /** 5. 허위 서약 시 책임 동의 */
   penaltyAgreed: boolean;
+  /** ⑥ 타 사이트 기등록 여부와 유의사항을 확인하고 사실대로 답했습니다. */
+  platformConsent: boolean;
+  /** ⑦ (음원유통사·둘 다·잘 모름 선택 시 필수) 확인 전까지 공개·매장 BGM 이용에 제한이 생길 수 있음을 확인합니다. */
+  platformWarningAck: boolean;
+  /** ⑧ 책임·면책 원칙 동의(약관규제법 제7조 준수 표준 문구) */
+  liabilityAgreed: boolean;
 }
 
 export const MEMBERSHIP_OPTIONS: { value: Membership; label: string }[] = [
@@ -120,6 +140,62 @@ export const RECORD_OPTIONS: { value: ProcessRecord; label: string }[] = [
   { value: "no", label: "없음" },
 ];
 
+export const COMMERCIAL_RIGHT_OPTIONS: { value: CommercialRight; label: string }[] = [
+  { value: "paid_official", label: "해당 있음 — 유료 요금제에서 정식 다운로드 · 상업적 이용 권한 있음" },
+  { value: "na", label: "해당 없음 (AI 미사용 본인 창작곡)" },
+];
+
+export const PLATFORM_RELEASE_OPTIONS: { value: PlatformRelease; label: string }[] = [
+  { value: "none", label: "아니요" },
+  { value: "youtube", label: "YouTube만" },
+  { value: "distributor", label: "음원유통사 배포 완료·예정" },
+  { value: "both", label: "둘 다" },
+  { value: "unknown", label: "잘 모름" },
+];
+
+/** 유료 요금제 · 정식 다운로드 상업적 이용 권리 확인 안내 */
+export const COMMERCIAL_RIGHT_NOTICE =
+  "AI 도구를 쓴 경우 해당 도구의 유료 요금제에서 정식 다운로드해 상업적 이용 권한이 있는 곡만 올릴 수 있습니다. Suno 무료 플랜으로 받은 곡, 타인 곡, 무단 녹음 곡은 올릴 수 없습니다. AI를 쓰지 않은 본인 창작곡은 '해당 없음(AI 미사용)'을 골라 주세요.";
+
+export const PLATFORM_RELEASE_QUESTION =
+  "이미 다른 사이트(YouTube, DistroKid·멜론·스포티파이 등 음원유통사)에 올렸거나 올릴 예정인가요?";
+
+export const PLATFORM_RELEASE_NOTICES: { title: string; body: string }[] = [
+  {
+    title: "독점 계약 충돌",
+    body: "음원유통사·레이블과 독점 계약을 맺었다면 다른 플랫폼 공개나 매장 BGM 이용이 계약 위반이 될 수 있습니다.",
+  },
+  {
+    title: "YouTube Content ID 자동 차단·수익 청구",
+    body: "Content ID에 등록된 곡은 다른 이용자 영상이나 매장 홍보 영상에서 저작권 경고·수익 귀속 충돌이 발생할 수 있습니다.",
+  },
+  {
+    title: "저작권·인접권 등록 확인",
+    body: "유통사 등록 과정에서 자동으로 신탁·관리 계약이 묶이는 경우가 있으니 계약서를 꼭 확인해 주세요.",
+  },
+  {
+    title: "허위·누락 시 조치",
+    body: "사실과 다르거나 빠뜨린 것이 확인되면 업로드 보류·비공개·삭제 조치가 되며, 분쟁이 생기면 회원이 자신의 비용과 책임으로 해결합니다.",
+  },
+];
+
+export const PLATFORM_DISTRIBUTOR_WARNING =
+  "유통사 비독점 여부·Content ID 설정 확인 전까지 공개·매장 BGM 이용에 제한이 생길 수 있습니다. 유통사·레이블 계약서에서 독점 여부와 YouTube Content ID 등록 설정을 확인해 주세요.";
+
+export const PLATFORM_CONSENT_TEXT =
+  "타 사이트(YouTube·음원유통사 등) 기등록 여부에 대한 위 유의사항을 확인했으며, 답변을 사실대로 적었습니다.";
+
+export const PLATFORM_WARNING_ACK_TEXT =
+  "유통사 비독점 여부·Content ID 설정을 확인하기 전까지 공개·매장 BGM 이용에 제한이 생길 수 있음을 확인합니다.";
+
+export const LIABILITY_AGREED_TEXT =
+  "[필수 동의] 허위·부정확한 확인이나 권한 없는 업로드가 확인되면 서비스 이용 제한·공개 중단·삭제 조치에 동의하며, 회사의 고의 또는 중대한 과실이 없는 한 그로 인한 제3자 분쟁·손해에 대해 회사는 책임을 지지 않고 회원이 자신의 비용과 책임으로 해결합니다.";
+
+/** 음원유통사·둘 다·잘 모름을 고르면 제한 가능성 경고와 확인 체크를 요구한다 */
+export function needsPlatformWarning(p: PlatformRelease | ""): boolean {
+  return p === "distributor" || p === "both" || p === "unknown";
+}
+
 /** 회원·가입 예정·모름일 때 보여 주는 정직한 안내 — 업로드는 받고 공개(심사·차트·매장)는 보류 */
 export const MEMBER_CHECK_NOTICE =
   "음저협·함저협 회원이거나 가입 예정·다른 단체 계약·확인 필요 상태입니다. 업로드는 가능하지만, 확인이 끝날 때까지 심사(블라인드·전문가)와 공개 차트·매장 BGM에 올라가지 않습니다. 비회원으로 확인되면 문의로 알려 주세요. 운영자가 확인한 뒤 보류를 풀어 드립니다. 협회 회원 곡은 이용 조건이 정해질 때까지 보류됩니다. K-AI MUSIC은 협회 등록을 대행하거나 보장하지 않습니다.";
@@ -163,15 +239,25 @@ export function initialRightsAnswers(): RightsAnswers {
     aiPlan: "",
     aiUsage: "",
     officialDownload: "",
+    commercialRight: "",
     originalWork: "",
     processRecord: "",
-    releasedElsewhere: null,
+    platformRelease: "",
     contentIdRegistered: null,
   };
 }
 
 export function initialRightsConsent(): RightsConsent {
-  return { noInfringement: false, trustDeclared: false, exclusiveContractFree: false, notGuaranteed: false, penaltyAgreed: false };
+  return {
+    noInfringement: false,
+    trustDeclared: false,
+    exclusiveContractFree: false,
+    notGuaranteed: false,
+    penaltyAgreed: false,
+    platformConsent: false,
+    platformWarningAck: false,
+    liabilityAgreed: false,
+  };
 }
 
 /** 사람이 고른 회원 여부가 비회원("none")이 아니면 확인 필요 안내와 공개 보류를 적용한다 */
@@ -200,22 +286,36 @@ export function validateRightsAnswers(a: RightsAnswers, c: RightsConsent, purpos
   if (!a.aiPlan) return "AI 요금제(사용 여부)를 선택해 주세요.";
   if (!a.aiUsage) return "AI 활용 방식을 선택해 주세요.";
   if (!a.officialDownload) return "공식 다운로드 여부를 선택해 주세요.";
+  if (!a.commercialRight) return "유료 요금제 · 정식 다운로드 상업적 이용 권리 확인을 선택해 주세요.";
   if (!a.processRecord) return "창작 과정 기록 보유 여부를 선택해 주세요.";
+  if (!a.platformRelease) return "이미 다른 사이트(YouTube·음원유통사)에 올렸거나 올릴 예정인지 선택해 주세요.";
   if (purpose === "review") {
-    if (a.releasedElsewhere === null) return "타 플랫폼 기발매 여부를 선택해 주세요.";
     if (a.contentIdRegistered === null) return "유튜브 Content ID 등록 여부를 선택해 주세요.";
   }
   const conflict = rightsConsistencyError(a);
   if (conflict) return conflict;
-  if (!c.noInfringement || !c.trustDeclared || !c.exclusiveContractFree || !c.notGuaranteed || !c.penaltyAgreed) {
-    return "권리·AI 활용 확인 체크 항목 5개에 모두 동의해야 업로드할 수 있습니다.";
+  if (
+    !c.noInfringement ||
+    !c.trustDeclared ||
+    !c.exclusiveContractFree ||
+    !c.notGuaranteed ||
+    !c.penaltyAgreed ||
+    !c.platformConsent ||
+    !c.liabilityAgreed
+  ) {
+    return "권리·AI 활용 확인 필수 동의 항목(도용 없음 · 신탁 확인 · 독점계약 없음 · 보장 아님 · 허위 서약 · 타 사이트 유의점 · 책임 원칙)에 모두 동의해야 업로드할 수 있습니다.";
+  }
+  if (needsPlatformWarning(a.platformRelease) && !c.platformWarningAck) {
+    return "유통사 비독점 여부·Content ID 설정 확인 전까지 공개·매장 BGM 이용에 제한이 생길 수 있음을 확인 체크해 주세요.";
   }
   return null;
 }
 
 /** 답 사이의 모순 검사(화면과 서버가 같은 규칙을 쓴다) — 문제가 있으면 안내, 없으면 null */
 export function rightsConsistencyError(
-  a: Pick<RightsAnswers, "lyrics" | "melody" | "arrangement" | "aiPlan" | "aiUsage" | "officialDownload">,
+  a: Pick<RightsAnswers, "lyrics" | "melody" | "arrangement" | "aiPlan" | "aiUsage" | "officialDownload"> & {
+    commercialRight?: CommercialRight | "";
+  },
 ): string | null {
   const anyAi =
     a.lyrics === "ai" ||
@@ -241,6 +341,20 @@ export function rightsConsistencyError(
   if (a.aiPlan !== "none" && a.aiPlan !== "" && a.officialDownload === "na") {
     return "AI 도구를 사용했다면 공식 다운로드 여부를 골라 주세요.";
   }
+  /* 유료 요금제 · 정식 다운로드 상업적 이용 권리 확인 — AI 미사용은 '해당 없음', AI 사용은 유료 요금제 정식 다운로드만 */
+  const cr = a.commercialRight;
+  if (a.aiPlan === "none" && cr === "paid_official") {
+    return "AI 도구를 사용하지 않았다면 상업적 이용 권리 확인은 '해당 없음 (AI 미사용)'을 골라 주세요.";
+  }
+  if (a.aiPlan !== "none" && a.aiPlan !== "" && cr === "na") {
+    return "AI 도구를 사용했다면 '해당 없음 (AI 미사용)'을 고를 수 없습니다. 유료 요금제에서 정식 다운로드한 곡만 올릴 수 있습니다.";
+  }
+  if (cr === "paid_official" && a.aiPlan === "free") {
+    return "AI 무료 플랜에서 받은 곡은 상업적 이용 권한을 확인할 수 없습니다. 유료 요금제에서 정식 다운로드한 곡을 올려 주세요.";
+  }
+  if (cr === "paid_official" && a.aiPlan === "paid" && a.officialDownload !== "yes") {
+    return "유료 요금제에서 정식 다운로드(공식 다운로드)한 곡만 상업적 이용 권한을 확인할 수 있습니다.";
+  }
   return null;
 }
 
@@ -256,15 +370,21 @@ export interface RightsPayloadV2 {
   aiPlan: AiPlan | "";
   aiUsage: AiUsage | "";
   officialDownload: OfficialDownload | "";
+  commercialRight: CommercialRight | "";
   originalWork: string;
   processRecord: ProcessRecord | "";
+  /** 타 사이트 기등록 5택에서 파생한 값(아니요=false, 나머지=true, 미선택=null) — 기존 released_elsewhere 컬럼 호환용 */
   releasedElsewhere: boolean | null;
   contentIdRegistered: boolean | null;
+  platformRelease: PlatformRelease | "";
   noInfringement: boolean;
   trustDeclared: boolean;
   exclusiveContractFree: boolean;
   notGuaranteed: boolean;
   penaltyAgreed: boolean;
+  platformConsent: boolean;
+  platformWarningAck: boolean;
+  liabilityAgreed: boolean;
 }
 
 export function buildRightsPayload(a: RightsAnswers, c: RightsConsent): RightsPayloadV2 {
@@ -278,17 +398,46 @@ export function buildRightsPayload(a: RightsAnswers, c: RightsConsent): RightsPa
     aiPlan: a.aiPlan,
     aiUsage: a.aiUsage,
     officialDownload: a.officialDownload,
+    commercialRight: a.commercialRight,
     originalWork: a.originalWork.trim().slice(0, 500),
     processRecord: a.processRecord,
-    releasedElsewhere: a.releasedElsewhere,
+    /* 새 5택 질문에서 파생 — '아니요'만 미발매(false), 나머지는 기발매(true), 고르지 않았으면 null(서버가 거절) */
+    releasedElsewhere: a.platformRelease === "" ? null : a.platformRelease !== "none",
     contentIdRegistered: a.contentIdRegistered,
+    platformRelease: a.platformRelease,
     /* 체크하지 않은 동의를 true 로 바꿔 보내지 않는다 — 그대로 보내면 API 의 z.literal(true) 가 거절한다 */
     noInfringement: c.noInfringement,
     trustDeclared: c.trustDeclared,
     exclusiveContractFree: c.exclusiveContractFree,
     notGuaranteed: c.notGuaranteed,
     penaltyAgreed: c.penaltyAgreed,
+    platformConsent: c.platformConsent,
+    platformWarningAck: c.platformWarningAck,
+    liabilityAgreed: c.liabilityAgreed,
   };
+}
+
+/** v3(2027-01-02.3) 신규 필수 항목 — 스키마가 옛 화면(v2) 본문을 통과시킨 뒤 라우트가 422 로 막는다.
+ *  (옛 화면에는 policyVersion 불일치 검사가 먼저 rights_update_required 를 돌려준다) */
+export function rightsV3MissingError(r: {
+  commercialRight?: string;
+  platformRelease?: string;
+  platformConsent?: boolean;
+  platformWarningAck?: boolean;
+  liabilityAgreed?: boolean;
+}): string | null {
+  if (r.commercialRight !== "paid_official" && r.commercialRight !== "na") {
+    if (!r.commercialRight) return "유료 요금제 · 정식 다운로드 상업적 이용 권리 확인을 선택해 주세요.";
+    return "유료 요금제 · 정식 다운로드 상업적 이용 권리 확인 값이 올바르지 않습니다.";
+  }
+  if (!r.platformRelease) return "이미 다른 사이트(YouTube·음원유통사)에 올렸거나 올릴 예정인지 선택해 주세요.";
+  if (!PLATFORM_RELEASE_OPTIONS.some((o) => o.value === r.platformRelease)) return "타 사이트 기등록 여부 값이 올바르지 않습니다.";
+  if (r.platformConsent !== true) return "타 사이트 기등록 여부 유의사항 확인에 체크해 주세요.";
+  if (needsPlatformWarning(r.platformRelease as PlatformRelease) && r.platformWarningAck !== true) {
+    return "유통사 비독점 여부·Content ID 설정 확인 전까지 공개·매장 BGM 이용에 제한이 생길 수 있음을 확인 체크해 주세요.";
+  }
+  if (r.liabilityAgreed !== true) return "책임·면책 원칙 동의에 체크해 주세요.";
+  return null;
 }
 
 /** 업로드 시 songs.contrib_detail.rightsDeclaration 으로 보존하는 기록(JSONB) — 서버가 채운다 */
@@ -306,20 +455,32 @@ export interface StoredRightsDeclaration {
   paidAiPlan: boolean;
   aiUsage: AiUsage;
   officialDownload: OfficialDownload;
+  commercialRight: CommercialRight;
   originalWork: string;
   processRecord: ProcessRecord;
   releasedElsewhere: boolean | null;
   contentIdRegistered: boolean | null;
+  platformRelease: PlatformRelease;
   noInfringement: boolean;
   trustDeclared: boolean;
   exclusiveContractFree: boolean;
   notGuaranteed: boolean;
   penaltyAgreed: boolean;
+  platformConsent: boolean;
+  platformWarningAck: boolean;
+  liabilityAgreed: boolean;
   submittedAt: string;
 }
 
 export function buildStoredRights(
-  r: Omit<RightsPayloadV2, "policyVersion"> & { policyVersion?: string },
+  r: Omit<RightsPayloadV2, "policyVersion" | "commercialRight" | "platformRelease" | "platformConsent" | "platformWarningAck" | "liabilityAgreed"> & {
+    policyVersion?: string;
+    commercialRight?: CommercialRight | "";
+    platformRelease?: PlatformRelease | "";
+    platformConsent?: boolean;
+    platformWarningAck?: boolean;
+    liabilityAgreed?: boolean;
+  },
   purpose: UploadPurpose,
   submittedAt = new Date().toISOString(),
 ): StoredRightsDeclaration {
@@ -337,15 +498,20 @@ export function buildStoredRights(
     paidAiPlan: r.aiPlan === "paid",
     aiUsage: r.aiUsage as AiUsage,
     officialDownload: r.officialDownload as OfficialDownload,
+    commercialRight: (r.commercialRight || "na") as CommercialRight,
     originalWork: r.originalWork,
     processRecord: r.processRecord as ProcessRecord,
     releasedElsewhere: r.releasedElsewhere,
     contentIdRegistered: r.contentIdRegistered,
+    platformRelease: (r.platformRelease || "unknown") as PlatformRelease,
     noInfringement: r.noInfringement,
     trustDeclared: r.trustDeclared,
     exclusiveContractFree: r.exclusiveContractFree,
     notGuaranteed: r.notGuaranteed,
     penaltyAgreed: r.penaltyAgreed,
+    platformConsent: r.platformConsent === true,
+    platformWarningAck: r.platformWarningAck === true,
+    liabilityAgreed: r.liabilityAgreed === true,
     submittedAt,
   };
 }

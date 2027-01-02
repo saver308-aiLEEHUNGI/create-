@@ -18,6 +18,17 @@ import { fileURLToPath } from "node:url";
 import {
   RIGHTS_POLICY_VERSION,
   MEMBERSHIP_OPTIONS,
+  COMMERCIAL_RIGHT_OPTIONS,
+  COMMERCIAL_RIGHT_NOTICE,
+  PLATFORM_RELEASE_OPTIONS,
+  PLATFORM_RELEASE_NOTICES,
+  PLATFORM_RELEASE_QUESTION,
+  PLATFORM_DISTRIBUTOR_WARNING,
+  PLATFORM_CONSENT_TEXT,
+  PLATFORM_WARNING_ACK_TEXT,
+  LIABILITY_AGREED_TEXT,
+  needsPlatformWarning,
+  rightsV3MissingError,
   MEMBER_HOLD_MESSAGE,
   EXCLUSIVE_CONTRACT_TEXT,
   TRUST_DECLARED_NONE_TEXT,
@@ -97,7 +108,18 @@ const FILES = listSourceFiles(SRC)
   }))
   .sort((a, b) => a.rel.localeCompare(b.rel));
 
-const ALL_OK = { noInfringement: true, trustDeclared: true, exclusiveContractFree: true, notGuaranteed: true, penaltyAgreed: true };
+const ALL_OK = {
+  noInfringement: true,
+  trustDeclared: true,
+  exclusiveContractFree: true,
+  notGuaranteed: true,
+  penaltyAgreed: true,
+  platformConsent: true,
+  platformWarningAck: true,
+  liabilityAgreed: true,
+};
+/** platformRelease 가 음원유통사·둘 다·잘 모름일 때만 추가로 요구되는 확인 체크를 뺀 항상 필수 동의 */
+const ALWAYS_ACKS = Object.keys(ALL_OK).filter((k) => k !== "platformWarningAck");
 const FULL = {
   membership: "none",
   /* 모순 없는 기본 조합 — 가사는 사람이 쓰고, 멜로디는 AI 결과를 직접 수정, 편곡은 AI 생성 · 유료 플랜 · 활용 방식: 내 가사 입력 */
@@ -108,9 +130,10 @@ const FULL = {
   aiPlan: "paid",
   aiUsage: "input_to_ai",
   officialDownload: "yes",
+  commercialRight: "paid_official",
   originalWork: "",
   processRecord: "yes",
-  releasedElsewhere: false,
+  platformRelease: "none",
   contentIdRegistered: false,
 };
 const ans = (over = {}) => ({ ...initialRightsAnswers(), ...FULL, ...over });
@@ -177,25 +200,33 @@ test("② 권리 확인 문항 — 회원 여부 5택(비회원·음저협·함�
     "data-rights-download",
     "data-rights-original",
     "data-rights-record",
-    "data-rights-released",
+    "data-rights-commercial-right",
+    "data-rights-commercial-notice",
+    "data-rights-platform-release",
+    "data-rights-platform-notice",
+    "data-rights-platform-warning",
     "data-rights-content-id",
     "data-rights-agree-rights",
     "data-rights-agree-trust",
     "data-rights-agree-exclusive",
     "data-rights-agree-notice",
     "data-rights-agree-penalty",
+    "data-rights-agree-platform",
+    "data-rights-agree-platform-warning",
+    "data-rights-agree-liability",
     "data-rights-member-notice",
   ]) {
     assert.ok(box.includes(attr), `권리 확인 상자에 ${attr} 가 없습니다`);
   }
+  // 옛 '타 플랫폼 기발매 여부' 단일 질문(data-rights-released)은 새 5택 질문으로 대체됐다
+  assert.equal(box.includes("data-rights-released"), false);
 });
 
 test("② 고르지 않은 답은 기본값 없이 비어 있다 — 회원 여부뿐 아니라 모든 문항이 '선택해 주세요'", () => {
   const init = initialRightsAnswers();
-  for (const key of ["membership", "lyrics", "melody", "arrangement", "aiPlan", "aiUsage", "officialDownload", "processRecord"]) {
+  for (const key of ["membership", "lyrics", "melody", "arrangement", "aiPlan", "aiUsage", "officialDownload", "commercialRight", "processRecord", "platformRelease"]) {
     assert.equal(init[key], "", `${key} 기본값이 비어 있어야 합니다`);
   }
-  assert.equal(init.releasedElsewhere, null, "기발매 여부는 '묻지 않음(null)' 이 기본이어야 합니다");
   assert.equal(init.contentIdRegistered, null, "Content ID 는 '묻지 않음(null)' 이 기본이어야 합니다");
   assert.equal(validateRightsAnswers(init, initialRightsConsent()), "음저협·함저협 신탁계약(회원) 여부를 선택해 주세요.");
   // 하나씩 비워 보면 그 항목을 묻는 메시지로 막힌다(기본값이 채워져 몰래 저장되지 않는다)
@@ -206,26 +237,38 @@ test("② 고르지 않은 답은 기본값 없이 비어 있다 — 회원 여�
     ["aiPlan", "AI 요금제"],
     ["aiUsage", "AI 활용 방식"],
     ["officialDownload", "공식 다운로드"],
+    ["commercialRight", "상업적 이용"],
     ["processRecord", "창작 과정 기록"],
+    ["platformRelease", "다른 사이트"],
   ];
   for (const [key, word] of blankChecks) {
     const msg = validateRightsAnswers(ans({ [key]: "" }), ALL_OK);
     assert.ok(msg && msg.includes(word), `${key} 빈칸이 막히지 않았습니다: ${msg}`);
   }
-  assert.ok(validateRightsAnswers(ans({ releasedElsewhere: null }), ALL_OK), "심사용 업로드에서 기발매 여부 없이 통과했습니다");
+  assert.ok(validateRightsAnswers(ans({ platformRelease: "" }), ALL_OK), "심사용 업로드에서 타 사이트 기등록 여부 없이 통과했습니다");
   assert.ok(validateRightsAnswers(ans({ contentIdRegistered: null }), ALL_OK), "심사용 업로드에서 Content ID 여부 없이 통과했습니다");
-  // 악보 전용은 기발매·Content ID 를 묻지 않으므로 null 이어도 통과한다
-  assert.equal(validateRightsAnswers(ans({ releasedElsewhere: null, contentIdRegistered: null }), ALL_OK, "score"), null);
+  // 악보 전용은 Content ID 를 묻지 않으므로 null 이어도 통과하지만, 타 사이트 기등록 여부는 악보 전용에서도 필수다
+  assert.equal(validateRightsAnswers(ans({ contentIdRegistered: null }), ALL_OK, "score"), null);
+  assert.ok(validateRightsAnswers(ans({ platformRelease: "" }), ALL_OK, "score"), "악보 전용에서 타 사이트 기등록 여부가 빠져 통과했습니다");
+  assert.ok(validateRightsAnswers(ans({ commercialRight: "" }), ALL_OK, "score"), "악보 전용에서 상업적 이용 권리 확인이 빠져 통과했습니다");
+  assert.ok(validateRightsAnswers(ans({ platformRelease: "none" }), { ...ALL_OK, liabilityAgreed: false }, "score"), "악보 전용에서 책임·면책 동의 없이 통과했습니다");
 });
 
-test("② 모순된 답은 막는다 — 'AI 미사용'인데 AI가 만든 파트 / 요금제·활용 방식·공식 다운로드 불일치", () => {
+test("② 모순된 답은 막는다 — 'AI 미사용'인데 AI가 만든 파트 / 요금제·활용 방식·공식 다운로드·유료 상업권리 불일치", () => {
   assert.ok(validateRightsAnswers(ans({ lyrics: "ai", melody: "ai", arrangement: "ai", aiPlan: "none", aiUsage: "none", officialDownload: "na" }), ALL_OK), "AI 미사용인데 작곡 AI 생성이 통과했습니다");
   assert.ok(validateRightsAnswers(ans({ aiPlan: "paid", aiUsage: "none" }), ALL_OK), "유료 플랜인데 활용 방식 '해당 없음'이 통과했습니다");
   assert.ok(validateRightsAnswers(ans({ aiPlan: "paid", officialDownload: "na" }), ALL_OK), "유료 플랜인데 공식 다운로드 '해당 없음'이 통과했습니다");
   assert.ok(validateRightsAnswers(ans({ aiPlan: "none", officialDownload: "unknown" }), ALL_OK), "AI 미사용인데 공식 다운로드를 고른 답이 통과했습니다");
-  // AI 미사용 + 사람이 직접 만든 곡은 통과
+  // 유료 요금제 · 정식 다운로드 상업적 이용 권리 확인 모순
+  assert.ok(validateRightsAnswers(ans({ aiPlan: "none", aiUsage: "none", officialDownload: "na", commercialRight: "paid_official" }), ALL_OK), "AI 미사용인데 상업적 이용 권한 있음이 통과했습니다");
+  assert.ok(validateRightsAnswers(ans({ commercialRight: "na" }), ALL_OK), "AI를 사용했는데 '해당 없음(AI 미사용)'이 통과했습니다");
+  const freeMsg = validateRightsAnswers(ans({ aiPlan: "free" }), ALL_OK);
+  assert.ok(freeMsg && freeMsg.includes("무료 플랜"), `AI 무료 플랜 곡이 상업적 이용 권한으로 통과했습니다: ${freeMsg}`);
+  assert.ok(validateRightsAnswers(ans({ officialDownload: "no" }), ALL_OK), "공식 다운로드가 아닌데 상업적 이용 권한이 통과했습니다");
+  assert.ok(validateRightsAnswers(ans({ officialDownload: "unknown" }), ALL_OK), "공식 다운로드 여부를 모르는데 상업적 이용 권한이 통과했습니다");
+  // AI 미사용 + 사람이 직접 만든 곡은 통과(상업적 이용 권리 확인은 '해당 없음(AI 미사용)')
   assert.equal(
-    validateRightsAnswers(ans({ lyrics: "human", melody: "human", arrangement: "human", aiTool: "", aiPlan: "none", aiUsage: "none", officialDownload: "na" }), ALL_OK),
+    validateRightsAnswers(ans({ lyrics: "human", melody: "human", arrangement: "human", aiTool: "", aiPlan: "none", aiUsage: "none", officialDownload: "na", commercialRight: "na" }), ALL_OK),
     null,
   );
 });
@@ -252,16 +295,36 @@ test("② 회원·가입 예정·모름은 업로드를 막지 않고 정직한 
   assert.equal(trustDeclaredText("komca"), TRUST_DECLARED_MEMBER_TEXT);
   assert.equal(trustDeclaredText("none"), TRUST_DECLARED_NONE_TEXT);
   assert.ok(EXCLUSIVE_CONTRACT_TEXT.includes("타사 독점계약 대상이 아닙니다"));
-  // 체크가 하나라도 빠지면 막는다(5개)
-  for (const key of Object.keys(ALL_OK)) {
+  // 체크가 하나라도 빠지면 막는다 — 항상 필수인 동의(허위 서약 포함)
+  for (const key of ALWAYS_ACKS) {
     assert.ok(validateRightsAnswers(ans(), { ...ALL_OK, [key]: false }), `${key} 체크 없이 통과했습니다`);
   }
+  // 타 사이트 기등록 여부 — 유통사·둘 다·잘 모름 선택 시 제한 가능성 경고와 확인 체크 필수, YouTube만·아니요는 불필요
+  for (const p of ["distributor", "both", "unknown"]) {
+    assert.equal(needsPlatformWarning(p), true, `${p}: 경고 필요`);
+    const msg = validateRightsAnswers(ans({ platformRelease: p }), { ...ALL_OK, platformWarningAck: false });
+    assert.ok(msg && msg.includes("유통사 비독점 여부·Content ID 설정"), `${p}: 확인 체크 없이 통과했습니다`);
+    assert.equal(validateRightsAnswers(ans({ platformRelease: p }), ALL_OK), null, `${p}: 확인 체크 있으면 통과해야 합니다`);
+  }
+  for (const p of ["none", "youtube"]) {
+    assert.equal(needsPlatformWarning(p), false, `${p}: 경고 불필요`);
+    assert.equal(validateRightsAnswers(ans({ platformRelease: p }), { ...ALL_OK, platformWarningAck: false }), null, `${p}: 경고 확인 체크 없이 통과해야 합니다`);
+  }
   // 보내는 본문도 체크하지 않은 동의를 true 로 바꾸지 않는다
-  const unchecked = buildRightsPayload(ans(), { ...ALL_OK, trustDeclared: false, exclusiveContractFree: false });
+  const unchecked = buildRightsPayload(ans(), { ...ALL_OK, trustDeclared: false, exclusiveContractFree: false, platformConsent: false, liabilityAgreed: false });
   assert.equal(unchecked.trustDeclared, false);
   assert.equal(unchecked.exclusiveContractFree, false);
+  assert.equal(unchecked.platformConsent, false);
+  assert.equal(unchecked.liabilityAgreed, false);
   // 고르지 않은 회원 여부는 '모름'으로 바꾸지 않고 빈 값 그대로 보낸다(서버가 거절)
   assert.equal(buildRightsPayload(initialRightsAnswers(), initialRightsConsent()).membership, "");
+  // 타 사이트 기등록 5택 → 기존 released_elsewhere 불리언 호환값 파생
+  assert.equal(buildRightsPayload(ans({ platformRelease: "none" }), ALL_OK).releasedElsewhere, false);
+  assert.equal(buildRightsPayload(ans({ platformRelease: "youtube" }), ALL_OK).releasedElsewhere, true);
+  assert.equal(buildRightsPayload(ans({ platformRelease: "distributor" }), ALL_OK).releasedElsewhere, true);
+  assert.equal(buildRightsPayload(ans({ platformRelease: "both" }), ALL_OK).releasedElsewhere, true);
+  assert.equal(buildRightsPayload(ans({ platformRelease: "unknown" }), ALL_OK).releasedElsewhere, true);
+  assert.equal(buildRightsPayload(ans({ platformRelease: "" }), ALL_OK).releasedElsewhere, null);
 });
 
 test("② 파생값 — contribution_scope(기존 CHECK 3값) 와 noTrustContractDeclared 를 서버가 답에서 다시 계산한다", () => {
@@ -278,11 +341,16 @@ test("② 파생값 — contribution_scope(기존 CHECK 3값) 와 noTrustContrac
     assert.equal(stored.noTrustContractDeclared, m === "none", `${m}: 비회원일 때만 noTrustContractDeclared=true`);
     assert.equal(stored.aiUsage, "input_to_ai");
     assert.equal(stored.exclusiveContractFree, true);
+    assert.equal(stored.commercialRight, "paid_official");
+    assert.equal(stored.platformRelease, "none");
+    assert.equal(stored.platformConsent, true);
+    assert.equal(stored.platformWarningAck, true);
+    assert.equal(stored.liabilityAgreed, true);
   }
-  // 악보 전용 저장 — 묻지 않은 기발매·Content ID 는 null 그대로 보존된다
-  const scoreStored = buildStoredRights(validPayload({ releasedElsewhere: null, contentIdRegistered: null }), "score", "2027-01-02T00:00:00.000Z");
+  // 악보 전용 저장 — 묻지 않은 Content ID 는 null 그대로 보존된다(타 사이트 기등록 여부는 악보에서도 답한다)
+  const scoreStored = buildStoredRights(validPayload({ contentIdRegistered: null }), "score", "2027-01-02T00:00:00.000Z");
   assert.equal(scoreStored.purpose, "score");
-  assert.equal(scoreStored.releasedElsewhere, null);
+  assert.equal(scoreStored.platformRelease, "none");
   assert.equal(scoreStored.contentIdRegistered, null);
 });
 
@@ -310,10 +378,39 @@ test("② 스키마 — v2(.strict) 만 통과 · legacy 는 여분 필드를 �
   assert.equal(JSON.stringify(p3.data).length < 5000, true, "legacy 파싱이 10만 자 메모를 통과시키면 안 됩니다");
   // 우회 시도 3: v2 필드에 membership:"HACK" → 거절
   assert.equal(rightsSchema.safeParse(validPayload({ membership: "HACK" })).success, false);
-  // 정책 버전이 다른 옛 v2 본문(1차 화면)은 라우트가 rights_update_required 로 거절한다(일반 validation_error 아님)
+  // 정책 버전이 다른 옛 v2 본문은 라우트가 rights_update_required 로 거절한다(일반 validation_error 아님)
   const route = read("src/app/api/songs/upload/route.ts");
   assert.ok(route.includes("if (rights.policyVersion && rights.policyVersion !== RIGHTS_POLICY_VERSION) {"));
   assert.ok(route.indexOf("rights.policyVersion !== RIGHTS_POLICY_VERSION") < route.indexOf("planUploadGate(body.purpose"));
+  // v3 신규 필드는 optional — 바로 직전 화면(v2 = 2027-01-02.2) 본문도 스키마를 통과해야 새로고침 안내를 받는다
+  const oldV2 = validPayload();
+  delete oldV2.commercialRight;
+  delete oldV2.platformRelease;
+  delete oldV2.platformConsent;
+  delete oldV2.platformWarningAck;
+  delete oldV2.liabilityAgreed;
+  oldV2.policyVersion = "2027-01-02.2";
+  const oldParsed = rightsV2Schema.safeParse(oldV2);
+  assert.equal(oldParsed.success, true, "옛 v2 본문이 스키마에서 validation_error 로 떨어지면 rights_update_required 안내를 못 준다");
+  // 라우트 순서: 정책 버전 불일치(rights_update_required) → v3 누락(422) → 업로드 갈래
+  assert.ok(route.includes("rightsV3MissingError(rights)"));
+  assert.ok(route.indexOf("rights.policyVersion !== RIGHTS_POLICY_VERSION") < route.indexOf("rightsV3MissingError(rights)"));
+  assert.ok(route.indexOf("rightsV3MissingError(rights)") < route.indexOf("planUploadGate(body.purpose"));
+  // v3 필수 항목이 하나라도 빠지면 422 메시지를 돌려준다(옛 본문·임의 값 포함)
+  assert.ok(rightsV3MissingError(oldV2), "v3 신규 필드가 빠진 본문이 통과했습니다");
+  for (const [key, val] of [
+    ["commercialRight", undefined],
+    ["commercialRight", "free_ok"],
+    ["platformRelease", undefined],
+    ["platformRelease", "melon"],
+    ["platformConsent", false],
+    ["liabilityAgreed", false],
+  ]) {
+    assert.ok(rightsV3MissingError({ ...validPayload(), [key]: val }), `${key}=${val} 누락·거짓이 통과했습니다`);
+  }
+  assert.ok(rightsV3MissingError({ ...validPayload(), platformRelease: "distributor", platformWarningAck: false }), "유통사 선택인데 제한 가능성 확인이 빠져 통과했습니다");
+  assert.equal(rightsV3MissingError({ ...validPayload(), platformRelease: "distributor", platformWarningAck: true }), null);
+  assert.equal(rightsV3MissingError(validPayload()), null);
   const schemaSrc0 = read("src/lib/rights-schema.ts");
   assert.equal(schemaSrc0.includes("z.literal(RIGHTS_POLICY_VERSION)"), false, "정책 버전 literal 을 스키마에 두면 새로고침 안내 대신 일반 오류가 됩니다");
   // 원문 확인: legacy 스키마에 passthrough 가 없다
@@ -363,6 +460,11 @@ test("② API(업로드) — v2 만 받고 옛 문항은 rights_update_required 
     "notGuaranteed: z.literal(true)",
     "releasedElsewhere: z.boolean().nullable()",
     "contentIdRegistered: z.boolean().nullable()",
+    "commercialRight: z.enum([\"paid_official\", \"na\"]).optional()",
+    "platformRelease: z.enum([\"none\", \"youtube\", \"distributor\", \"both\", \"unknown\"]).optional()",
+    "platformConsent: z.literal(true).optional()",
+    "platformWarningAck: z.boolean().optional()",
+    "liabilityAgreed: z.literal(true).optional()",
   ]) {
     assert.ok(schema.includes(must), `권리 확인 스키마에 「${must}」 가 없습니다`);
   }
@@ -372,6 +474,8 @@ test("② API(업로드) — v2 만 받고 옛 문항은 rights_update_required 
     "if (noTrustContract) {",
     "rightsDeclaration: storedRights",
     "policy_version: isScoreOnlyUpload ? SCORE_ONLY_POLICY : RIGHTS_POLICY_VERSION",
+    "const v3Missing = rightsV3MissingError(rights);",
+    "if (v3Missing) return fail(422, \"validation_error\", v3Missing);",
     "const uploadGate = planUploadGate(body.purpose, Boolean(body.studioJobId), rights.membership)",
     "rights.releasedElsewhere === null || rights.contentIdRegistered === null",
     "const holdForMemberCheck = uploadGate.hold",
@@ -716,4 +820,94 @@ test("⑥ 문구·이름 — '기록 지문(기록 내용 변경 확인용)' · 
   assert.ok(cs.includes("기록 지문(기록 내용 변경 확인용, SHA-256)"));
   assert.ok(cs.includes("비회원으로 확인된 '가입 예정·모름' 곡만 문의로 알려 주시면 운영자가 확인한 뒤 보류를 풀며, 협회 회원 곡은 이용 조건이 정해질 때까지 보류합니다"));
   assert.ok(cs.includes("다른 단체 계약·모름인 곡"));
+});
+
+/* ------------------------------------------------------------------ */
+/* ⑦ 2027-01-02.3 — 유료 상업권리 확인 · 타 사이트(YouTube·음원유통사) 유의점 동의 강화 */
+/* ------------------------------------------------------------------ */
+test("⑦ 유료 요금제 · 정식 다운로드 상업적 이용 권리 확인 — 2지선다(유료 정식 다운로드 / AI 미사용 해당 없음) · Suno 무료 플랜·타인 곡·무단 녹음 불가 안내", () => {
+  assert.deepEqual(COMMERCIAL_RIGHT_OPTIONS.map((o) => o.value), ["paid_official", "na"]);
+  assert.ok(COMMERCIAL_RIGHT_OPTIONS.some((o) => o.value === "paid_official" && o.label.includes("유료 요금제") && o.label.includes("상업적 이용 권한")));
+  assert.ok(COMMERCIAL_RIGHT_OPTIONS.some((o) => o.value === "na" && o.label.includes("해당 없음") && o.label.includes("AI 미사용")));
+  for (const must of ["유료 요금제", "정식 다운로드", "상업적 이용 권한", "Suno 무료 플랜", "타인 곡", "무단 녹음"]) {
+    assert.ok(COMMERCIAL_RIGHT_NOTICE.includes(must), `상업적 이용 권리 안내에 「${must}」 가 없습니다`);
+  }
+  // 상자 어디에나 같은 문구가 보인다(접힘·숨김 없음 — details/summary 안이 아니다)
+  const box = read("src/components/RightsConfirmBox.tsx");
+  const boxCode = stripComments(box);
+  assert.ok(boxCode.includes("COMMERCIAL_RIGHT_NOTICE"));
+  assert.equal(/<details[^>]*data-rights/.test(boxCode), false, "권리 확인 상자에 접힘(details)이 있으면 안 됩니다");
+});
+
+test("⑦ 타 사이트 기등록 5택 질문 + 상세 유의점 4종(접힘 없이 보임) — 독점 계약 · Content ID · 저작권·인접권 등록 · 허위·누락 조치", () => {
+  assert.equal(
+    PLATFORM_RELEASE_QUESTION,
+    "이미 다른 사이트(YouTube, DistroKid·멜론·스포티파이 등 음원유통사)에 올렸거나 올릴 예정인가요?",
+  );
+  assert.deepEqual(PLATFORM_RELEASE_OPTIONS.map((o) => o.value), ["none", "youtube", "distributor", "both", "unknown"]);
+  assert.deepEqual(PLATFORM_RELEASE_OPTIONS.map((o) => o.label), ["아니요", "YouTube만", "음원유통사 배포 완료·예정", "둘 다", "잘 모름"]);
+  assert.equal(PLATFORM_RELEASE_NOTICES.length, 4);
+  const all = PLATFORM_RELEASE_NOTICES.map((n) => `${n.title} ${n.body}`).join("\n");
+  for (const must of [
+    "독점 계약",
+    "계약 위반",
+    "매장 BGM",
+    "YouTube Content ID",
+    "저작권 경고",
+    "수익",
+    "신탁·관리 계약",
+    "계약서",
+    "업로드 보류·비공개·삭제",
+    "비용과 책임",
+  ]) {
+    assert.ok(all.includes(must), `타 사이트 유의점에 「${must}」 가 없습니다`);
+  }
+  // 유통사·둘 다·잘 모름을 고르면 정직한 경고 문구가 그대로 보인다
+  assert.ok(PLATFORM_DISTRIBUTOR_WARNING.includes("유통사 비독점 여부·Content ID 설정 확인 전까지 공개·매장 BGM 이용에 제한이 생길 수 있습니다"));
+  assert.ok(PLATFORM_CONSENT_TEXT.includes("유의사항을 확인") && PLATFORM_CONSENT_TEXT.includes("사실대로"));
+  assert.ok(PLATFORM_WARNING_ACK_TEXT.includes("유통사 비독점 여부·Content ID 설정") && PLATFORM_WARNING_ACK_TEXT.includes("제한이 생길 수 있음"));
+  const box = read("src/components/RightsConfirmBox.tsx");
+  assert.ok(box.includes("PLATFORM_RELEASE_QUESTION"));
+  assert.ok(box.includes("PLATFORM_RELEASE_NOTICES.map"));
+  assert.ok(box.includes("PLATFORM_DISTRIBUTOR_WARNING"));
+  assert.ok(box.includes("PLATFORM_WARNING_ACK_TEXT"));
+  assert.ok(box.includes("PLATFORM_CONSENT_TEXT"));
+  // 경고와 확인 체크는 음원유통사·둘 다·잘 모름일 때만 조건부로 보인다
+  assert.ok(box.includes("const platformWarning = needsPlatformWarning(answers.platformRelease)"));
+  assert.ok(box.includes("platformWarning ? (") || box.includes("{platformWarning ?"));
+});
+
+test("⑦ 책임·면책 원칙 동의 — 약관규제법 제7조에 맞는 표준 문구(고의·중대한 과실이 없는 한)만 쓴다", () => {
+  for (const must of ["고의 또는 중대한 과실이 없는 한", "제3자 분쟁", "권한 없는 업로드", "허위·부정확한 확인", "서비스 이용 제한·공개 중단·삭제", "자신의 비용과 책임으로 해결"]) {
+    assert.ok(LIABILITY_AGREED_TEXT.includes(must), `책임·면책 동의 문구에 「${must}」 가 없습니다`);
+  }
+  // 과도 면책(무효 소지) 문구는 없다
+  for (const bad of ["일체 책임을 지지", "민형사상 책임을 지지", "어떠한 책임도 지지"]) {
+    assert.equal(LIABILITY_AGREED_TEXT.includes(bad), false, `무효 소지 면책 문구가 들어 있습니다: ${bad}`);
+  }
+  const box = read("src/components/RightsConfirmBox.tsx");
+  assert.ok(box.includes("data-rights-agree-liability"));
+  assert.ok(box.includes("LIABILITY_AGREED_TEXT"));
+  // 매장 BGM 은 이 서약과 무관하게 계속 제공 중단 — "서약만 받고 재개"처럼 읽히는 문구 금지
+  assert.ok(read("src/lib/bgm-legal.ts").includes("BGM_ENROLLMENT_OPEN = false"));
+  const boxCode = stripComments(box);
+  assert.equal(/재개|오픈 예정/.test(boxCode.replace(/\/\*[\s\S]*?\*\//g, "")), false, "권리 확인 상자에 매장 BGM 재개처럼 읽히는 문구가 있습니다");
+});
+
+test("⑦ 홈 공지 — 개인정보처리방침 변경(2027-01-02 시행) 1줄 링크 + 처리방침 수집 항목에 타 사이트(유튜브·음원유통사) 기등록 여부", () => {
+  const home = read("src/components/HomeView.tsx");
+  assert.ok(home.includes("data-privacy-amend-notice"));
+  assert.ok(home.includes('href="/privacy"'));
+  assert.ok(home.includes("개인정보처리방침 변경(2027-01-02 시행): 업로드 권리 확인 항목 추가"), "홈 공지 한 줄 문구가 정확하지 않습니다");
+  // 기존 약관 공지와 함께 첫 화면에 둘 다 있다
+  assert.ok(home.includes("data-terms-amend-notice"));
+  const privacy = read("src/app/privacy/page.tsx");
+  for (const must of [
+    "타 사이트(유튜브·음원유통사) 기등록 여부",
+    "유료 요금제·정식 다운로드 상업적 이용 권리 확인 응답",
+    "책임 원칙 동의 기록",
+    "시행일: 2027년 1월 2일 (이전 시행일 2026년 12월 27일)",
+  ]) {
+    assert.ok(privacy.includes(must), `개인정보처리방침에 「${must}」 가 없습니다`);
+  }
 });

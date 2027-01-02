@@ -169,11 +169,13 @@ const NON_BETA_DATE_FILES = new Set(["src/lib/demo-data.ts"]);
 // 줄 단위로 허용하는 비(非)베타 날짜 토큰 (정책 버전 문자열 등)
 const ALLOWED_NON_BETA_DATE_TOKENS = [
   "src/lib/score-only.ts :: score-only-2026-12-31",
-  // 2027-01-02 권리·AI 활용 확인 v2 정책 버전 (베타 기간이 아닌 권리 확인 문항 버전 — 2027-01-02 개편)
-  "src/lib/rights-confirm.ts :: export const RIGHTS_POLICY_VERSION = \"2027-01-02.2\";",
+  // 2027-01-02 권리·AI 활용 확인 v3 정책 버전 (베타 기간이 아닌 권리 확인 문항 버전 — 2027-01-02 유료 상업권리·타 사이트 유의점 강화)
+  "src/lib/rights-confirm.ts :: export const RIGHTS_POLICY_VERSION = \"2027-01-02.3\";",
   // 2027-01-02 약관 개정 공지일·시행일 (베타 기간이 아닌 약관 개정 일정 — 약관 개정 전후 비교표·첫 화면 공지 링크)
   "src/app/terms/page.tsx :: 개정 전후 비교 (2027-01-02 공지)",
   "src/components/HomeView.tsx :: 📜 약관 개정 공지 (2027-01-02 공지 · 2027-02-01 시행)",
+  // 2027-01-02 개인정보처리방침 변경 홈 공지 1줄 (업로드 권리 확인 항목 추가 — 처리방침 시행일과 같은 날)
+  "src/components/HomeView.tsx :: 🔒 개인정보처리방침 변경(2027-01-02 시행): 업로드 권리 확인 항목 추가",
 ];
 
 test("② plans.ts 베타 단일 출처 — 기간·종료일·월 곡 수가 기준값 그대로다", () => {

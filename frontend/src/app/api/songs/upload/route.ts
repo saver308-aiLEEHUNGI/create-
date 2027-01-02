@@ -22,6 +22,7 @@ import {
   isMembershipHold,
   planUploadGate,
   rightsConsistencyError,
+  rightsV3MissingError,
 } from "@/lib/rights-confirm";
 import { isRightsV2, rightsSchema, type RightsV2Input } from "@/lib/rights-schema";
 
@@ -105,7 +106,7 @@ export async function POST(req: Request) {
     return fail(
       422,
       "rights_update_required",
-      "권리 확인 문항이 새로 바뀌었습니다. 페이지를 새로고침한 뒤 새 문항(음저협·함저협 회원 여부 · AI 활용)으로 다시 작성해 주세요.",
+      "권리 확인 문항이 새로 바뀌었습니다. 페이지를 새로고침한 뒤 새 문항(음저협·함저협 회원 여부 · AI 활용 · 유료 상업 권리 확인 · 타 사이트 유의점)으로 다시 작성해 주세요.",
     );
   }
   const rights: RightsV2Input = body.rights;
@@ -114,9 +115,14 @@ export async function POST(req: Request) {
     return fail(
       422,
       "rights_update_required",
-      "권리 확인 문항이 새로 바뀌었습니다. 페이지를 새로고침한 뒤 새 문항(음저협·함저협 회원 여부 · AI 활용)으로 다시 작성해 주세요.",
+      "권리 확인 문항이 새로 바뀌었습니다. 페이지를 새로고침한 뒤 새 문항(유료 상업 권리 확인 · 타 사이트 기등록 유의점 · 책임 원칙)으로 다시 작성해 주세요.",
     );
   }
+  /* v3(2027-01-02.3) 신규 필수 항목 — 상업적 이용 권리 확인 · 타 사이트(YouTube·음원유통사) 기등록 여부 ·
+   * 유의점 확인 · 제한 가능성 확인(해당 선택) · 책임·면책 원칙 동의. 스키마는 옛 화면(v2) 본문을 통과시키므로
+   * (새로고침 안내를 주기 위해) 라우트에서 한 번 더 거절한다. */
+  const v3Missing = rightsV3MissingError(rights);
+  if (v3Missing) return fail(422, "validation_error", v3Missing);
   /* 업로드 갈래(악보 전용·공개 보류·1차 AI 청음)를 한 곳에서 정한다 — 저장 목적(storedPurpose)도 이 값으로 맞춘다. */
   const uploadGate = planUploadGate(body.purpose, Boolean(body.studioJobId), rights.membership);
   /* 심사용으로 저장되는 업로드는 기발매·Content ID 여부를 묻는다 — null(묻지 않은 답)이면 거절한다. */

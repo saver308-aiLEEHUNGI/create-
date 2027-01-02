@@ -189,6 +189,13 @@ export function HomeView() {
       >
         📜 약관 개정 공지 (2027-01-02 공지 · 2027-02-01 시행) — 바뀐 조항 보기
       </Link>
+      <Link
+        href="/privacy"
+        data-privacy-amend-notice
+        className="flex items-center justify-center gap-1 rounded-xl border border-amber-300/60 bg-amber-50 px-3 py-1.5 text-center text-[0.72rem] font-semibold text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+      >
+        🔒 개인정보처리방침 변경(2027-01-02 시행): 업로드 권리 확인 항목 추가
+      </Link>
 
       {/* ============ 🧭 맨 위 9칸 바로가기 — 스크롤 없이 바로 누른다 ============ */}
       <nav className="svc-quick" aria-label="서비스 바로가기" data-svc-quick>
