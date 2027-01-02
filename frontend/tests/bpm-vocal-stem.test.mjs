@@ -235,7 +235,8 @@ test("VocalStemBox — 필수 배지·역할 안내·받는 법 버튼이 바로
   assert.ok(box.includes("data-vocal-stem-skip") && box.includes("onSkipChange(false)"));
   assert.ok(box.includes("className=\"sr-only\"") && !box.includes("className=\"hidden\""));
   assert.ok(box.includes("data-vocal-stem-cancel") && box.includes("xhrRef.current?.abort()"));
-  assert.ok(box.includes("aliveRef.current") && box.includes("canceledRef.current"));
+  assert.ok(box.includes("aliveRef.current") && box.includes("runRef") && box.includes("run === runRef.current") && box.includes("runRef.current++"));
+  assert.ok(!box.includes("canceledRef"));
   assert.ok(box.includes("data-vocal-stem-done") && box.includes("data-vocal-stem-error"));
   assert.ok(css.includes(".vsg-stem-box") && css.includes(".vsg-required") && css.includes(".vsg-skip"));
 });
@@ -253,7 +254,8 @@ test("BPM 자동 채우기 훅 — 도우미 초안은 자동으로 넣지 않�
   assert.ok(hook.includes("function applyAudioBpm(n: number)"));
   assert.ok(fields.includes("data-score-prompt") && fields.includes("data-score-bpm"));
   assert.ok(fields.includes("data-score-prompt-apply") && fields.includes("data-score-bpm-helper-note") && fields.includes("data-score-bpm-helper-apply"));
-  assert.ok(fields.includes("data-score-bpm-estimate") && fields.includes("data-score-bpm-half") && fields.includes("data-score-bpm-double"));
+  assert.ok(fields.includes("data-score-bpm-estimate") && fields.includes("data-score-bpm-half") && fields.includes("data-score-bpm-double") && fields.includes("data-score-bpm-restore"));
+  assert.ok(css.includes(".vsg-stem-row label:focus-within"));
   assert.ok(css.includes(".bpm-box") && css.includes(".bpm-prompt") && css.includes(".bpm-note-ok"));
 });
 
@@ -286,15 +288,20 @@ test("/score — 보컬 스템이 ③ 맨 앞(접힘 밖)이고 가사·BPM·제
 test("/score — 곡을 바꾸면 앞 곡의 보컬 스템·스킵 체크·BPM·프롬프트가 비워진다 (클로드 1차 필수 1)", () => {
   assert.ok(studio.includes("function resetSongInputs()") && studio.includes("estSeqRef.current++;") && studio.includes("setStem(null);") && studio.includes("setStemSkip(false);"));
   assert.ok(studio.includes("bpmAuto.resetForNewSong();"));
-  // 새 음원을 고를 때: 앞 곡이 있으면 먼저 비운다
-  const pick = studio.slice(studio.indexOf("function pickFile(f: File | null)"), studio.indexOf("function pickFile(f: File | null)") + 900);
-  assert.ok(pick.includes("if (f && (songId || file || activeTrack)) resetSongInputs();"));
+  // 새 음원을 고를 때: 앞 곡이 있으면(파일이 빠진 뒤라도 hadSongRef 로 기억) 먼저 비운다 (클로드 r2 필수)
+  const pick = studio.slice(studio.indexOf("function pickFile(f: File | null)"), studio.indexOf("function pickFile(f: File | null)") + 1200);
+  assert.ok(pick.includes("if (hadSongRef.current || songId || file || activeTrack) resetSongInputs();"));
+  assert.ok(pick.includes("hadSongRef.current = true;"));
   assert.ok(pick.indexOf("resetSongInputs();") < pick.indexOf("void runBpmEstimate(f);"));
   // 새 음원일 때만 도우미 초안 자동 채움
   assert.ok(pick.includes("bpmAuto.applyHelperIfEmpty();"));
-  // 내 방 곡을 고를 때도 비운다 (다른 곡이면)
-  const pickS = studio.slice(studio.indexOf("function pickSong(id: string)"), studio.indexOf("function pickSong(id: string)") + 400);
-  assert.ok(pickS.includes("if (id !== songId) resetSongInputs();"));
+  // 내 방 곡을 고를 때도 비운다 (다른 곡이면 · 스템만 먼저 올린 첫 곡은 지키고)
+  const pickS = studio.slice(studio.indexOf("function pickSong(id: string)"), studio.indexOf("function pickSong(id: string)") + 700);
+  assert.ok(pickS.includes("if (id !== songId) {"));
+  assert.ok(pickS.includes("if (hadSongRef.current || songId || file || activeTrack) resetSongInputs();"));
+  assert.ok(pickS.includes("if (id) hadSongRef.current = true;"));
+  // resetSongInputs 는 hadSongRef 를 끈다 — 파일이 빠진(null) 뒤 새 파일을 골라도 다시 비우게
+  assert.ok(studio.includes("hadSongRef.current = false;") && studio.includes("const hadSongRef = useRef(false);"));
   assert.ok(studio.includes("<VocalStemBox key={songSeq}"));
 });
 

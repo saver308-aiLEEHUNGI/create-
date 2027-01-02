@@ -4850,6 +4850,10 @@ a.sph-copy {
   gap: 6px 10px;
   min-width: 0;
 }
+.vsg-stem-row label:focus-within {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
 .vsg-skip {
   display: flex;
   align-items: flex-start;

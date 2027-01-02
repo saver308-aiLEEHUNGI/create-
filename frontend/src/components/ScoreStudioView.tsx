@@ -107,6 +107,8 @@ export function ScoreStudioView() {
   const [stemSkip, setStemSkip] = useState(false);
   /* 곡을 바꿀 때마다 올리는 상자(VocalStemBox)를 새로 만들어, 앞 곡의 스템·업로드·체크가 남지 않게 한다 */
   const [songSeq, setSongSeq] = useState(0);
+  /* 이 화면에 곡(파일·내 방 곡)이 한 번이라도 올라온 적이 있는지 — 파일이 빠진(null) 뒤 새 파일을 골라도 앞 곡 입력을 비우기 위해 */
+  const hadSongRef = useRef(false);
 
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -260,8 +262,12 @@ export function ScoreStudioView() {
   }, [user, songs]);
 
   function pickSong(id: string) {
-    // 다른 곡을 고르면(또는 '— 곡을 고르세요 —' 로 비우면) 앞 곡의 스템·BPM·체크를 비운다
-    if (id !== songId) resetSongInputs();
+    // 다른 곡을 고르면(또는 '— 곡을 고르세요 —' 로 비우면) 앞 곡의 스템·BPM·체크를 비운다.
+    // 곡·파일 없이 스템만 먼저 올려 둔 상태에서 첫 곡을 고를 때는 그 스템을 지키고, 이미 곡이 있던 경우에만 비운다.
+    if (id !== songId) {
+      if (hadSongRef.current || songId || file || activeTrack) resetSongInputs();
+      if (id) hadSongRef.current = true;
+    }
     setSongId(id);
     setErr("");
     setErrCode("");
@@ -294,6 +300,7 @@ export function ScoreStudioView() {
     setStemSkip(false);
     setSongSeq((n) => n + 1);
     bpmAuto.resetForNewSong();
+    hadSongRef.current = false;
   }
 
   /** 🎧 음원 파일에서 예상 BPM 추정(Web Audio) — 직접 넣었거나 프롬프트에서 뽑은 값이 있으면 덮지 않는다 */
@@ -316,8 +323,11 @@ export function ScoreStudioView() {
     setFileErr("");
     setErr("");
     setErrCode("");
-    // 이미 다른 곡(내 방 곡·앞 파일)이 있던 상태에서 새 음원을 고르면 앞 곡의 스템·BPM·체크를 먼저 비운다
-    if (f && (songId || file || activeTrack)) resetSongInputs();
+    // 이미 다른 곡(내 방 곡·앞 파일 — 파일이 빠진 뒤라도)이 있던 상태에서 새 음원을 고르면 앞 곡의 스템·BPM·체크를 먼저 비운다
+    if (f) {
+      if (hadSongRef.current || songId || file || activeTrack) resetSongInputs();
+      hadSongRef.current = true;
+    }
     setFile(f);
     if (f) {
       // 도우미 최근 초안이 있고 BPM 칸이 비어 있으면 새 음원에 한해 자동으로 넣는다

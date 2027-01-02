@@ -68,7 +68,8 @@ export default function VocalStemBox({
 }) {
   const aliveRef = useRef(true);
   const xhrRef = useRef<XMLHttpRequest | null>(null);
-  const canceledRef = useRef(false);
+  /* 올릴 때마다 번호를 올린다 — 취소한 업로드(run 번호가 낡음)는 준비 응답이 늦게 와도 진행률·완료를 쓰지 못한다 */
+  const runRef = useRef(0);
   useEffect(() => {
     aliveRef.current = true;
     return () => {
@@ -83,7 +84,8 @@ export default function VocalStemBox({
 
   async function pick(f: File | null) {
     if (!f) return;
-    canceledRef.current = false;
+    const run = ++runRef.current;
+    const current = () => aliveRef.current && run === runRef.current;
     const ext = /\.([A-Za-z0-9]+)\s*$/.exec(f.name)?.[1]?.toLowerCase();
     if (ext !== "wav" && ext !== "mp3") {
       onChange({ status: "error", name: f.name, msg: STEM_ERR.bad_stem_type });
@@ -98,7 +100,7 @@ export default function VocalStemBox({
       method: "POST",
       body: JSON.stringify({ name: f.name, size: f.size }),
     });
-    if (!aliveRef.current || canceledRef.current) return;
+    if (!current()) return;
     if (!r.ok || !r.data?.ok || !r.data.putUrl || !r.data.key) {
       onChange({ status: "error", name: f.name, msg: STEM_ERR[r.data?.code ?? ""] ?? STEM_ERR.server });
       return;
@@ -109,23 +111,23 @@ export default function VocalStemBox({
         f,
         r.data.contentType ?? "audio/mpeg",
         (pct) => {
-          if (aliveRef.current && !canceledRef.current) onChange({ status: "uploading", name: f.name, progress: pct });
+          if (current()) onChange({ status: "uploading", name: f.name, progress: pct });
         },
         (xhr) => {
           xhrRef.current = xhr;
         },
       );
-      if (!aliveRef.current || canceledRef.current) return;
+      if (!current()) return;
       onChange({ status: "done", name: f.name, key: r.data.key });
       onSkipChange(false);
     } catch (e) {
-      if (!aliveRef.current || canceledRef.current || (e as Error).name === "AbortError") return;
+      if (!current() || (e as Error).name === "AbortError") return;
       onChange({ status: "error", name: f.name, msg: (e as Error).message || "업로드에 실패했습니다." });
     }
   }
 
   function cancelUpload() {
-    canceledRef.current = true;
+    runRef.current++;
     try {
       xhrRef.current?.abort();
     } catch {
