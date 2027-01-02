@@ -487,6 +487,11 @@ test("③ 가드 자체 점검 — 과도 면책 변형·한계 없는 면책·�
   const amendedBlock = terms.slice(amendedIdx, currentIdx);
   const currentBlock = terms.slice(currentIdx);
   assert.ok(amendedBlock.includes("회사(임직원·이행보조자 포함)의 고의 또는 중대한 과실이 없는 한, 회사는 회원이 업로드한 음원의 내용·권리"));
+  // 제12조 항 번호 순서 ①→②→③→④ (클로드 4차 '바로 고칠 것' — ④가 ① 뒤에 끼어들지 않게)
+  const art12 = amendedBlock.slice(amendedBlock.indexOf("제12조 (책임의 제한)"));
+  const order = ["① ", "② ", "③ ", "④ "].map((n) => art12.indexOf(`"${n}`));
+  assert.ok(order.every((v, i) => v >= 0 && (i === 0 || v > order[i - 1])), "제12조는 ①②③④ 순서여야 합니다");
+
   assert.ok(amendedBlock.includes("④ 제1항부터 제3항까지의 규정에도 불구하고, 업로드 권리 확인 또는 영상 만들기 동의에서 따로 정한 책임 범위가 있으면 그 내용이 우선합니다."));
   assert.equal(amendedBlock.includes("다만 업로드 권리 확인에서 따로 정한 책임 범위는"), false, "우선 문구는 ④로 옮겨야 합니다");
   assert.equal(amendedBlock.includes("회사의 고의 또는 중대한 과실이 없는 한, 회사(임직원"), false, "임직원·이행보조자는 고의·중대한 과실(예외) 쪽에 붙어야 합니다");
