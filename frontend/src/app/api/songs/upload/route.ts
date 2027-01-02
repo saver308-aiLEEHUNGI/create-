@@ -4,7 +4,7 @@ import { fail, json, readJson, serverFail } from "@/lib/http";
 import { planOf } from "@/lib/plans";
 import { isDemoMode, isR2Configured } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
-import { buildFinalSongKey, buildUploadKey, copyObject, deleteObject, headObjectSize, presignPut, readObjectPrefix } from "@/lib/r2";
+import { buildFinalSongKey, buildUploadKey, copyObject, deleteObject, hashObjectSha256, headObjectSize, presignPut, readObjectPrefix } from "@/lib/r2";
 import { parseWavHeader, validateWavAgainstPolicy, WAV_POLICY, type WavHeader } from "@/lib/wav";
 import { mapSongRow } from "@/lib/mappers";
 import { runFirstPassAnalysis } from "@/lib/song-service";
@@ -26,7 +26,8 @@ import {
   youtubePlatformConflictError,
 } from "@/lib/rights-confirm";
 import { isRightsV2, rightsSchema, type RightsV2Input } from "@/lib/rights-schema";
-import type { PlatformRelease } from "@/lib/rights-confirm";
+import { buildRightsReceipt, consentTextSha256For } from "@/lib/rights-receipt";
+import type { PlatformRelease, RightsReceipt, StoredRightsDeclaration } from "@/lib/rights-confirm";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -179,7 +180,10 @@ export async function POST(req: Request) {
     const noTrustContract = rights.membership === "none"; // 인별신탁 — 비회원("none")일 때만 참
     const isScoreOnlyUpload = uploadGate.isScoreOnlyUpload;
     const submittedAt = new Date().toISOString();
-    const storedRights = buildStoredRights({ ...rights, releasedElsewhere }, uploadGate.storedPurpose, submittedAt);
+    const storedRightsBase = buildStoredRights({ ...rights, releasedElsewhere }, uploadGate.storedPurpose, submittedAt);
+    /* 🧾 동의 영수증 — 이 시점의 동의 문구 전문의 SHA-256 을 같은 기록에 더한다.
+     *   문구가 나중에 바뀌어도 이 기록은 "그때 동의한 문구"를 가리킨다(해시라서 문구를 지어낼 수 없다). */
+    const storedRights = { ...storedRightsBase, consentTextSha256: consentTextSha256For(storedRightsBase) };
     /* 회원·가입 예정·모름(v2) — 업로드는 받고 공개(심사·차트·매장)는 보류한다. */
     const holdForMemberCheck = uploadGate.hold;
 
@@ -216,6 +220,8 @@ export async function POST(req: Request) {
     let studioHeader: WavHeader | null = null;
     // 🎛️ 작업 과정 기록(사운드 디렉팅) 이력 — 원본 업로드 / 스튜디오 마스터 설정을 그대로 기록
     let directing: SoundDirecting = originalUploadContribution(body.title);
+    /* 🧾 동의 영수증 — 스튜디오 완성본은 이 자리에서 파일 바이트를 해시해 영수증까지 한 번에 저장한다. */
+    let studioReceipt: RightsReceipt | null = null;
 
     if (body.studioJobId) {
       const { data: job, error: jobError } = await db
@@ -260,6 +266,14 @@ export async function POST(req: Request) {
         (job.mode as "simple" | "quick_pro" | "master_pro") ?? "simple",
         body.title,
       );
+      /* 🧾 동의 영수증 — 실제로 보관한 마스터(WAV) 바이트 전체의 SHA-256 을 서버가 계산해 동의 기록과 묶는다.
+       *   해시에 실패하면 영수증만 남기지 않는다(곡·동의 기록은 그대로 저장). */
+      try {
+        const audioSha256 = await hashObjectSha256(finalKey);
+        studioReceipt = buildRightsReceipt({ stored: storedRights, userId: session.user.id, audioSha256, audioBytes: actualSize });
+      } catch (receiptErr) {
+        console.error("[upload] studio receipt hash failed:", (receiptErr as Error).message);
+      }
     } else {
       // 업로드 임시 키 — 사용자 ID·파일명이 들어가지 않는 불투명 경로 (uploads/{uuid}.wav)
       key = buildUploadKey();
@@ -284,7 +298,7 @@ export async function POST(req: Request) {
         studio_job_id: studioJobId,
         rights_declaration_id: declarationId,
         contrib_summary: directing.summary,
-        contrib_detail: { ...directing.detail, studioJobId, rightsDeclaration: storedRights },
+        contrib_detail: { ...directing.detail, studioJobId, rightsDeclaration: storedRights, ...(studioReceipt ? { receipt: studioReceipt } : {}) },
         manual_count: directing.manualCount,
       })
       .select("id")
@@ -474,6 +488,23 @@ export async function PUT(req: Request) {
     if (claimError) return serverFail("upload_claim_failed", claimError);
     if (!claimed) return fail(429, "upload_quota_exceeded", "이번 달 업로드 한도를 모두 사용했습니다.");
 
+    /* 🧾 동의 영수증 — R2 에 실제로 올라온 WAV 바이트 전체의 SHA-256 을 서버가 계산한다(스트림 해시).
+     *   파일을 최종 키로 옮기기 전에 읽는다. 해시에 실패하면 영수증만 남기지 않고 업로드는 계속한다. */
+    let audioSha256: string | null = null;
+    try {
+      audioSha256 = await hashObjectSha256(uploadKey);
+    } catch (receiptErr) {
+      console.error("[upload] audio receipt hash failed:", (receiptErr as Error).message);
+    }
+    /* POST 때 저장한 동의 기록(정책 버전·동의 문구 해시·동의 시각·응답)을 꺼낸다 — 이 기능 도입 전 기록이면 없다. */
+    const prevContrib = (row.contrib_detail && typeof row.contrib_detail === "object" ? row.contrib_detail : {}) as Record<string, unknown>;
+    const storedDeclaration = prevContrib.rightsDeclaration as (Partial<StoredRightsDeclaration> & { consentTextSha256?: string }) | undefined;
+    const receipt = audioSha256
+      ? buildRightsReceipt({ stored: storedDeclaration, userId: session.user.id, audioSha256, audioBytes: actualSize })
+      : null;
+    /* 기존 contrib_detail(사운드 디렉팅·권리 확인 기록)은 그대로 두고 receipt 만 더한다. */
+    const nextContrib = receipt ? { ...prevContrib, receipt } : null;
+
     const finalKey = buildFinalSongKey();
     await copyObject(uploadKey, finalKey);
     await deleteObject(uploadKey).catch(() => undefined);
@@ -490,6 +521,7 @@ export async function PUT(req: Request) {
         sample_rate: header.sampleRate,
         bit_depth: header.bitDepth,
         updated_at: new Date().toISOString(),
+        ...(nextContrib ? { contrib_detail: nextContrib } : {}),
       })
       .eq("id", songId)
       .select("*")

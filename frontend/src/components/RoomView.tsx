@@ -6,6 +6,8 @@ import { useSession } from "@/components/SessionProvider";
 import { Alert, Card, Empty, Meter, SectionTitle, Spinner, Tag } from "@/components/ui";
 import { LinkedAppLinks } from "@/components/LinkedAppLinks";
 import { RightsConfirmBox } from "@/components/RightsConfirmBox";
+import { RightsTrafficLight } from "@/components/RightsTrafficLight";
+import { RightsReceiptBox } from "@/components/RightsReceiptBox";
 import ScorePanel from "@/components/ScorePanel";
 import VideoPanel from "@/components/VideoPanel";
 import { SongHub } from "@/components/SongHub";
@@ -1060,6 +1062,9 @@ export function RoomView() {
               </div>
             ) : null}
 
+            {/* 🚦 권리 신호등 — 업로드 버튼 바로 위: 답을 고르는 즉시 초록·노랑·빨강과 할 일 한 줄을 보여 준다 */}
+            <RightsTrafficLight answers={rightsAnswers} consent={rightsConsent} purpose="review" youtubeUrl={youtube} />
+
             <button type="button" className="btn btn-green" disabled={uploading} onClick={() => void upload()}>
               {uploading ? "업로드·검증 중…" : "📤 심사 업로드 시작 (1차 AI 판단 즉시 실행)"}
             </button>
@@ -1417,6 +1422,11 @@ export function RoomView() {
 
             {song.rejectionReason ? (
               <p className="mt-1.5 text-[0.72rem] text-gold">⚠️ {song.rejectionReason}</p>
+            ) : null}
+
+            {/* 🧾 동의 영수증 — 업로드 때 서버가 만든 해시 기록. 없는 곡(과거 등록곡)은 그대로 그렇게 표시한다 */}
+            {!data.demo ? (
+              <RightsReceiptBox receipt={song.rightsReceipt ?? null} declared={Boolean(song.rightsDeclared)} title={song.title} />
             ) : null}
 
             <div className="mt-2 flex flex-wrap gap-1.5">

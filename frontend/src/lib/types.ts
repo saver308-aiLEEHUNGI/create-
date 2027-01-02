@@ -6,6 +6,8 @@
 
 export type PlanTier = "free" | "general" | "silver" | "gold" | "store_basic" | "store_pro";
 
+import type { RightsReceipt } from "./rights-confirm";
+
 export type UserRole = "member" | "expert" | "store_owner" | "admin";
 
 export type StudioMode = "simple" | "quick_pro" | "master_pro";
@@ -162,6 +164,10 @@ export interface Song {
   /** 공정차트(일반) 전체 순위 · 전체 곡 수. 차트 미등록/심사 중 곡은 null */
   overallRank: number | null;
   overallTotal: number | null;
+  /** 🧾 동의 영수증 (업로드 때 서버가 만든 SHA-256 기록, songs.contrib_detail.receipt) — 없는 곡은 null/미포함 */
+  rightsReceipt?: RightsReceipt | null;
+  /** 이 곡에 권리 확인 기록(rightsDeclaration)이 저장돼 있는지 — 영수증이 없을 때 표시를 가른다 */
+  rightsDeclared?: boolean;
 }
 
 export interface StageStatus {

@@ -31,6 +31,7 @@ import { ScoreNotice, scoreErrMsg } from "@/components/ScorePanel";
 import { DropZone } from "@/components/studio/StudioParts";
 import VocalStemBox, { type VocalStemState } from "@/components/VocalStemBox";
 import { RightsConfirmBox } from "@/components/RightsConfirmBox";
+import { RightsTrafficLight } from "@/components/RightsTrafficLight";
 import {
   buildRightsPayload,
   initialRightsAnswers,
@@ -820,6 +821,11 @@ export function ScoreStudioView() {
             새 음원은 내 방에 저장되고 이번 달 업로드 1곡으로도 계산돼요. 심사·차트에는 올라가지 않아요.
           </p>
         ) : null}
+
+        {/* 🚦 권리 신호등 — 악보 만들기(업로드·저장) 버튼 바로 위: 답을 고르는 즉시 초록·노랑·빨강과 할 일 한 줄을 보여 준다 */}
+        <div className="mt-2" data-score-rights-light>
+          <RightsTrafficLight answers={rightsAnswers} consent={rightsConsent} purpose="score" />
+        </div>
 
         {user ? (
           <>

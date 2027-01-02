@@ -278,8 +278,8 @@ export function deriveContributionScope(
   return "partial_edit";
 }
 
-/** 화면·API 공용 검증 — 문제가 있으면 사용자에게 보여 줄 한국어 안내, 없으면 null */
-export function validateRightsAnswers(a: RightsAnswers, c: RightsConsent, purpose: UploadPurpose = "review"): string | null {
+/** 고르지 않은 필수 답이 있으면 그 항목을 묻는 안내(첫 항목), 없으면 null — validateRightsAnswers 의 첫 단계 */
+export function missingRightsAnswerError(a: RightsAnswers, purpose: UploadPurpose = "review"): string | null {
   if (!a.membership) return "음저협·함저협 신탁계약(회원) 여부를 선택해 주세요.";
   if (!a.lyrics) return "가사의 사람 기여를 선택해 주세요.";
   if (!a.melody) return "멜로디·작곡의 사람 기여를 선택해 주세요.";
@@ -293,8 +293,44 @@ export function validateRightsAnswers(a: RightsAnswers, c: RightsConsent, purpos
   if (purpose === "review") {
     if (a.contentIdRegistered === null) return "유튜브 Content ID 등록 여부를 선택해 주세요.";
   }
-  const conflict = rightsConsistencyError(a);
-  if (conflict) return conflict;
+  return null;
+}
+
+/** 필수 동의(체크박스) 중 빠진 것 — 화면 표시용 짧은 이름 */
+export const RIGHTS_CONSENT_SHORT_LABELS: Record<keyof RightsConsent, string> = {
+  noInfringement: "도용 없음",
+  trustDeclared: "신탁 확인",
+  exclusiveContractFree: "타사 독점계약 없음",
+  notGuaranteed: "보장 아님",
+  penaltyAgreed: "허위 서약 책임",
+  platformConsent: "타 사이트 유의점 확인",
+  platformWarningAck: "제한 가능성 확인",
+  liabilityAgreed: "책임 원칙 동의",
+};
+
+/** 항상 필수인 동의 7개(제한 가능성 확인은 유통사·둘 다·잘 모름일 때만 필수) */
+export const REQUIRED_RIGHTS_CONSENTS: (keyof RightsConsent)[] = [
+  "noInfringement",
+  "trustDeclared",
+  "exclusiveContractFree",
+  "notGuaranteed",
+  "penaltyAgreed",
+  "platformConsent",
+  "liabilityAgreed",
+];
+
+/** 필수 동의 중 체크하지 않은 것들의 짧은 이름 (제한 가능성 확인은 조건부) */
+export function missingRightsConsentLabels(c: RightsConsent, a: Pick<RightsAnswers, "platformRelease">): string[] {
+  const out: string[] = [];
+  for (const key of REQUIRED_RIGHTS_CONSENTS) {
+    if (!c[key]) out.push(RIGHTS_CONSENT_SHORT_LABELS[key]);
+  }
+  if (needsPlatformWarning(a.platformRelease) && !c.platformWarningAck) out.push(RIGHTS_CONSENT_SHORT_LABELS.platformWarningAck);
+  return out;
+}
+
+/** 필수 동의(체크박스)가 빠졌으면 안내, 모두 있으면 null — validateRightsAnswers 의 마지막 단계 */
+export function missingRightsConsentError(c: RightsConsent, a: Pick<RightsAnswers, "platformRelease">): string | null {
   if (
     !c.noInfringement ||
     !c.trustDeclared ||
@@ -310,6 +346,11 @@ export function validateRightsAnswers(a: RightsAnswers, c: RightsConsent, purpos
     return "유통사 비독점 여부·Content ID 설정 확인 전까지 공개·매장 BGM 이용에 제한이 생길 수 있음을 확인 체크해 주세요.";
   }
   return null;
+}
+
+/** 화면·API 공용 검증 — 문제가 있으면 사용자에게 보여 줄 한국어 안내, 없으면 null */
+export function validateRightsAnswers(a: RightsAnswers, c: RightsConsent, purpose: UploadPurpose = "review"): string | null {
+  return missingRightsAnswerError(a, purpose) ?? rightsConsistencyError(a) ?? missingRightsConsentError(c, a);
 }
 
 /** 답 사이의 모순 검사(화면과 서버가 같은 규칙을 쓴다) — 문제가 있으면 안내, 없으면 null */
@@ -480,6 +521,8 @@ export interface StoredRightsDeclaration {
   platformWarningAck: boolean;
   liabilityAgreed: boolean;
   submittedAt: string;
+  /** 🧾 동의 문구 전문(rightsConsentText)의 SHA-256 — 업로드 라우트가 이 기록에 더한다(동의 영수증 입력) */
+  consentTextSha256?: string;
 }
 
 export function buildStoredRights(
@@ -557,3 +600,364 @@ export function planUploadGate(purpose: UploadPurpose, hasStudioJob: boolean, me
     runAnalysis: !isScoreOnlyUpload && !hold,
   };
 }
+
+/* ==================================================================== */
+/* ✍️ 동의 문구 전문 (2027-01-02) — 동의 영수증(SHA-256) 해시의 입력         */
+/* ==================================================================== */
+
+/** 동의 문구 해시의 입력으로 쓰는 답 필드 */
+export type RightsConsentTextInput = Pick<
+  RightsAnswers,
+  "membership" | "aiPlan" | "aiUsage" | "officialDownload" | "commercialRight" | "platformRelease" | "contentIdRegistered"
+>;
+
+/**
+ * 회원이 그때 실제로 보고 동의한 "동의 문구 전문".
+ * 정해진 순서로 이어 붙인 순수 문자열이며, 이 문자열의 SHA-256 이 동의 영수증의 consentTextSha256 이 된다.
+ * 문구(상수)를 한 글자라도 바꾸면 해시가 달라지므로, 영수증은 "동의 당시의 문구"를 가리킨다.
+ */
+export function rightsConsentText(a: RightsConsentTextInput): string {
+  const lines: string[] = [];
+  lines.push(`[정책 버전] ${RIGHTS_POLICY_VERSION}`);
+  lines.push(`[유료 상업적 이용 권리 확인 안내] ${COMMERCIAL_RIGHT_NOTICE}`);
+  if (needsMemberCheck(a.membership)) lines.push(`[회원·가입 예정 확인 안내] ${MEMBER_CHECK_NOTICE}`);
+  lines.push(`[타 사이트 기등록 질문] ${PLATFORM_RELEASE_QUESTION}`);
+  for (const n of PLATFORM_RELEASE_NOTICES) lines.push(`[유의사항 · ${n.title}] ${n.body}`);
+  if (needsPlatformWarning(a.platformRelease)) {
+    lines.push(`[유통사·Content ID 경고] ${PLATFORM_DISTRIBUTOR_WARNING}`);
+    lines.push(`[제한 가능성 확인] ${PLATFORM_WARNING_ACK_TEXT}`);
+  }
+  lines.push(`[동의 · 도용 없음] ${NO_INFRINGEMENT_TEXT}`);
+  lines.push(`[동의 · 신탁 확인] ${trustDeclaredText(a.membership)}`);
+  lines.push(`[동의 · 타사 독점계약 없음] ${EXCLUSIVE_CONTRACT_TEXT}`);
+  lines.push(`[고지 · 보장 아님] ${NOT_GUARANTEED_TEXT}`);
+  lines.push(`[서약 · 허위 서약 책임] ${PENALTY_TEXT}`);
+  lines.push(`[동의 · 타 사이트 유의점] ${PLATFORM_CONSENT_TEXT}`);
+  lines.push(`[동의 · 책임 원칙] ${LIABILITY_AGREED_TEXT}`);
+  return lines.join("\n");
+}
+
+/* ==================================================================== */
+/* 🚦 권리 신호등 (2027-01-02) — 한눈에: 🟢 공개 가능 · 🟡 확인 필요 · 🔴 올릴 수 없음 */
+/* ==================================================================== */
+
+export type RightsTrafficLevel = "green" | "yellow" | "red";
+export type RightsTrafficLabel = "공개 가능" | "확인 필요" | "올릴 수 없음";
+
+/** computeRightsStatus 입력 — 답(answers)에 동의·업로드 목적·YouTube 주소를 함께 담는다. */
+export interface RightsTrafficAnswers extends RightsAnswers {
+  /** 동의 체크박스 상태 — 없으면 미체크(모두 false)로 본다 */
+  consent?: RightsConsent;
+  /** review(심사) | score(악보 전용) — 기본 review */
+  purpose?: UploadPurpose;
+  /** 내 방 업로드 폼에 적은 YouTube 주소 — 타 사이트 답과 어긋나면 노란불 */
+  youtubeUrl?: string | null;
+}
+
+export interface RightsTrafficStatus {
+  level: RightsTrafficLevel;
+  /** 배지 문구 — 공개 가능 / 확인 필요 / 올릴 수 없음 */
+  label: RightsTrafficLabel;
+  /** 상태 한 줄 요약 */
+  summary: string;
+  /** 해야 할 일 · 막힌 이유 딱 한 줄 (초록이면 null) */
+  todo: string | null;
+  /** 그 밖에 함께 확인할 것(노란불 사유가 여러 개일 때) */
+  notes: string[];
+  /** 분기·시험용 사유 코드 */
+  code: string;
+  /** 초록이어도 함께 알아 둘 점(선택) */
+  caution?: string;
+}
+
+/** 🚦 신호등 판정 — 답을 고르는 즉시 다시 계산한다(순수 함수).
+ *  · 초록: 필수 답·동의 완료 + 유료 상업권리 확인(또는 AI 미사용) + 타 사이트 미등록(또는 YouTube만·Content ID 미등록)
+ *          + AI 미사용/유료 확인 + 신탁계약 없음(비회원).
+ *  · 노랑: 업로드는 되지만 확인이 필요(잘 모름 · 유통사·Content ID 확인 필요 · 회원·가입 예정·모름은 공개 보류 · YouTube 주소↔답 모순).
+ *  · 빨강: 지금 이대로는 올릴 수 없음(무료 플랜 곡 · 답 모순 · 필수 동의 미체크 · 아직 고르지 않은 항목).
+ *  실제 차단(validateRightsAnswers / 서버 422)과 같은 규칙을 그대로 쓴다 — 빨강이면 validateRightsAnswers 도 안내를 돌려준다. */
+export function computeRightsStatus(answers: RightsTrafficAnswers): RightsTrafficStatus {
+  const purpose: UploadPurpose = answers.purpose ?? "review";
+  const consent: RightsConsent = answers.consent ?? initialRightsConsent();
+  const red = (code: string, summary: string, todo: string, notes: string[] = []): RightsTrafficStatus => ({
+    level: "red",
+    label: "올릴 수 없음",
+    summary,
+    todo,
+    notes,
+    code,
+  });
+
+  /* 1) 아직 고르지 않은 필수 항목 — 업로드 버튼을 누르면 나오는 안내와 같은 첫 문장 */
+  const missingAnswer = missingRightsAnswerError(answers, purpose);
+  if (missingAnswer) return red("answer_missing", "아직 고르지 않은 항목이 있습니다.", missingAnswer);
+
+  /* 2) 답 사이의 모순 (AI 무료 플랜 곡 포함) */
+  const conflict = rightsConsistencyError(answers);
+  if (conflict) {
+    if (answers.aiPlan === "free") {
+      return red(
+        "ai_free_plan",
+        "AI 무료 플랜으로 만든 곡은 올릴 수 없습니다.",
+        "유료 구독 중에 새로 생성하고 정식 다운로드한 곡만 올릴 수 있습니다.",
+      );
+    }
+    return red("answer_conflict", "답이 서로 맞지 않아 올릴 수 없습니다.", conflict);
+  }
+
+  /* 3) 필수 동의 미체크 — 타사 독점계약은 공통 체크 ③이 없으면 올릴 수 없다 */
+  const missingConsents = REQUIRED_RIGHTS_CONSENTS.filter((key) => !consent[key]).map((key) => RIGHTS_CONSENT_SHORT_LABELS[key]);
+  if (missingConsents.length > 0) {
+    const extra = !consent.exclusiveContractFree ? ["타사 독점계약 대상 곡은 올릴 수 없습니다."] : [];
+    return red(
+      "consent_missing",
+      "필수 동의를 모두 체크해야 올릴 수 있습니다.",
+      `체크 필요: ${missingConsents.join(" · ")}`,
+      extra,
+    );
+  }
+
+  /* 4) 유통사·둘 다·잘 모름을 골랐는데 제한 가능성 확인 체크가 없다 */
+  if (needsPlatformWarning(answers.platformRelease) && !consent.platformWarningAck) {
+    return red(
+      "warning_ack_missing",
+      "확인 전까지 이용에 제한이 생길 수 있습니다.",
+      "유통사 비독점 여부·Content ID 설정을 확인하기 전까지 제한이 생길 수 있음을 확인 체크해 주세요.",
+    );
+  }
+
+  /* 5) 노란불 — 업로드는 되지만 손볼 것이 있다. 첫 항목을 '해야 할 일 딱 한 줄'로, 나머지는 notes 로. */
+  const yellows: { code: string; summary: string; text: string }[] = [];
+  const ytConflict = youtubePlatformConflictError(answers.youtubeUrl, answers.platformRelease);
+  if (ytConflict) {
+    yellows.push({
+      code: "youtube_conflict",
+      summary: "YouTube 주소와 답이 어긋났습니다.",
+      text: "YouTube 주소를 넣었으면 타 사이트 답을 'YouTube만' 또는 '둘 다'로 바꾸거나, 주소를 비워 주세요.",
+    });
+  }
+  if (needsMemberCheck(answers.membership)) {
+    if (answers.membership === "unknown") {
+      yellows.push({
+        code: "membership_unknown",
+        summary: "확인 전까지 공개가 보류됩니다.",
+        text: "비회원인지 확인이 필요합니다 — 확인 전까지 공개(심사·차트·매장 BGM)가 보류됩니다. 비회원이면 문의로 알려 주세요.",
+      });
+    } else {
+      yellows.push({
+        code: "membership_member",
+        summary: "확인 전까지 공개가 보류됩니다.",
+        text: "회원·가입 예정·다른 단체로 답했습니다 — 확인 전까지 공개(심사·차트·매장 BGM)가 보류됩니다. 운영자가 확인한 뒤 풀어 드립니다.",
+      });
+    }
+  }
+  if (answers.platformRelease === "distributor" || answers.platformRelease === "both") {
+    yellows.push({
+      code: "platform_distributor",
+      summary: "유통사·Content ID 확인이 필요합니다.",
+      text: "유통사 계약서에서 비독점 여부와 YouTube Content ID 설정을 확인해 주세요. 확인 전까지 공개·매장 BGM 이용에 제한이 생길 수 있습니다.",
+    });
+  }
+  if (answers.platformRelease === "unknown") {
+    yellows.push({
+      code: "platform_unknown",
+      summary: "타 사이트 등록 여부를 확인해야 합니다.",
+      text: "YouTube·유통사 등록 여부가 '잘 모름'입니다 — 계약서에서 확인해 주세요. 확인 전까지 공개·매장 BGM 이용에 제한이 생길 수 있습니다.",
+    });
+  }
+  if (answers.contentIdRegistered === true) {
+    yellows.push({
+      code: "content_id_registered",
+      summary: "YouTube Content ID에 등록된 곡입니다.",
+      text: "Content ID에 등록된 곡은 다른 영상의 소유권 주장·수익 귀속과 충돌할 수 있으니 한 번 더 확인해 주세요.",
+    });
+  }
+  if (answers.aiUsage === "other_unknown") {
+    yellows.push({
+      code: "ai_usage_unknown",
+      summary: "AI 활용 방식을 확인해야 합니다.",
+      text: "AI 활용 방식이 '기타·잘 모름'입니다 — 쓰신 AI 도구와 활용 방식을 한 번 더 확인해 주세요.",
+    });
+  }
+  if (yellows.length > 0) {
+    return {
+      level: "yellow",
+      label: "확인 필요",
+      summary: yellows[0].summary,
+      todo: yellows[0].text,
+      notes: yellows.slice(1).map((y) => y.text),
+      code: yellows[0].code,
+    };
+  }
+
+  /* 6) 초록 — 이 답 그대로 올려도 권리 확인상 문제가 없다 */
+  const caution =
+    answers.platformRelease === "youtube"
+      ? "YouTube에만 올린 곡입니다 — Content ID에 등록되어 있지 않아도 다른 계약과 겹치지 않는지 한 번 더 확인해 두세요."
+      : undefined;
+  return {
+    level: "green",
+    label: "공개 가능",
+    summary:
+      purpose === "score"
+        ? "답변 기준으로 권리 확인에 문제가 없습니다 (악보 전용 업로드 — 심사·차트에 올라가지 않음)."
+        : "답변 기준으로 권리 확인에 문제가 없습니다.",
+    todo: null,
+    notes: [],
+    code: "ok",
+    caution,
+  };
+}
+
+/* ==================================================================== */
+/* 🧾 동의 영수증 (2027-01-02) — 타입·정규화 JSON·표시 도우미 (순수, 서버 해시는 rights-receipt.ts) */
+/* ==================================================================== */
+
+export const RIGHTS_RECEIPT_KIND = "kaim-rights-receipt";
+export const RIGHTS_RECEIPT_VERSION = 1;
+export const RIGHTS_RECEIPT_ALGORITHM = "SHA-256";
+/** 과거에 업로드되어 해시가 없는 곡에 대한 정직한 표시 */
+export const LEGACY_RECEIPT_LABEL = "영수증 기능 도입 전 등록곡";
+/** 권리 확인 기록은 있지만 영수증(해시)이 만들어지지 않은 곡 */
+export const MISSING_RECEIPT_LABEL = "이 곡은 권리 확인 기록만 있고 동의 영수증(해시)이 생성되지 않았습니다";
+/** 영수증 SHA-256 이 검증되지 않았을 때의 안내 */
+export const RECEIPT_VERIFY_HINT =
+  "영수증 해시는 저장된 내용을 정규화한 JSON 의 SHA-256 입니다. 내용을 한 글자라도 바꾸면 해시가 달라집니다. 다만 이 기록이 법적 공증 효력을 보장하지는 않습니다.";
+
+/** 핵심 응답 — 영수증 해시의 입력에도 들어간다 */
+export interface RightsReceiptCore {
+  membership: string;
+  lyrics: string;
+  melody: string;
+  arrangement: string;
+  aiTool: string;
+  aiPlan: string;
+  aiUsage: string;
+  officialDownload: string;
+  commercialRight: string;
+  processRecord: string;
+  platformRelease: string;
+  contentIdRegistered: boolean | null;
+  consents: {
+    noInfringement: boolean;
+    trustDeclared: boolean;
+    exclusiveContractFree: boolean;
+    notGuaranteed: boolean;
+    penaltyAgreed: boolean;
+    platformConsent: boolean;
+    platformWarningAck: boolean;
+    liabilityAgreed: boolean;
+  };
+}
+
+/** 🧾 동의 영수증 — songs.contrib_detail.receipt (JSONB, 마이그레이션 0) */
+export interface RightsReceipt {
+  kind: typeof RIGHTS_RECEIPT_KIND;
+  v: typeof RIGHTS_RECEIPT_VERSION;
+  algorithm: typeof RIGHTS_RECEIPT_ALGORITHM;
+  /** 동의 당시 정책 버전 (예: 2027-01-02.5) */
+  policyVersion: string;
+  /** 동의 문구 전문(rightsConsentText)의 SHA-256 */
+  consentTextSha256: string;
+  /** 실제 업로드된 음원 파일 바이트 전체의 SHA-256 */
+  audioSha256: string;
+  /** 음원 파일 크기(바이트) */
+  audioBytes: number | null;
+  /** 동의 시각 (ISO UTC) */
+  consentedAt: string;
+  /** 동의한 회원 ID */
+  userId: string;
+  core: RightsReceiptCore;
+  /** 해시의 입력이 된 정규화 JSON 문자열 (그대로 다시 해시하면 receiptHash 가 된다) */
+  canonical: string;
+  /** 위 요소를 정규화 JSON 으로 묶은 SHA-256 — receipt_hash */
+  receiptHash: string;
+}
+
+/**
+ * 결정론적 canonical JSON — 객체 키를 사전순 정렬, 공백 없음, undefined 키 제외.
+ * 같은 내용이면 키 순서·공백과 무관하게 항상 같은 문자열이 된다.
+ */
+export function canonicalJson(value: unknown): string {
+  if (value === null || value === undefined) return "null";
+  const t = typeof value;
+  if (t === "string" || t === "boolean" || t === "number") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v === undefined ? null : v)).join(",")}]`;
+  if (t === "object") {
+    const o = value as Record<string, unknown>;
+    const keys = Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`).join(",")}}`;
+  }
+  return "null";
+}
+
+const HEX64 = /^[0-9a-f]{64}$/;
+
+/** 저장된 값이 동의 영수증 모양인지 (해시 형식까지) */
+export function isRightsReceipt(v: unknown): v is RightsReceipt {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const r = v as Record<string, unknown>;
+  if (r.kind !== RIGHTS_RECEIPT_KIND || r.v !== RIGHTS_RECEIPT_VERSION || r.algorithm !== RIGHTS_RECEIPT_ALGORITHM) return false;
+  for (const key of ["policyVersion", "consentedAt", "userId", "canonical"]) {
+    if (typeof r[key] !== "string" || !(r[key] as string)) return false;
+  }
+  for (const key of ["consentTextSha256", "audioSha256", "receiptHash"]) {
+    if (typeof r[key] !== "string" || !HEX64.test(r[key] as string)) return false;
+  }
+  if (!r.core || typeof r.core !== "object" || Array.isArray(r.core)) return false;
+  return true;
+}
+
+/** contrib_detail 에서 영수증을 안전하게 꺼낸다 — 없거나 모양이 틀리면 null(과거 곡) */
+export function readRightsReceipt(contribDetail: unknown): RightsReceipt | null {
+  if (!contribDetail || typeof contribDetail !== "object") return null;
+  const r = (contribDetail as { receipt?: unknown }).receipt;
+  return isRightsReceipt(r) ? r : null;
+}
+
+/** 영수증의 핵심 응답을 사람이 읽는 짧은 항목으로 */
+export function describeRightsReceiptCore(core: RightsReceiptCore): string[] {
+  const membership: Record<string, string> = {
+    none: "신탁계약 없음(비회원)",
+    komca: "음저협 회원·신탁계약자",
+    koscap: "함저협 회원·신탁계약자",
+    pending: "가입 진행·예정",
+    other_org: "다른 단체 계약",
+    unknown: "잘 모름",
+  };
+  const aiPlan: Record<string, string> = { paid: "유료 플랜", free: "무료 플랜", none: "AI 도구 사용 안 함" };
+  const download: Record<string, string> = {
+    yes: "유료 한도 내 공식 다운로드",
+    no: "공식 다운로드 아님",
+    unknown: "잘 모름",
+    na: "해당 없음(AI 미사용)",
+  };
+  const commercial: Record<string, string> = {
+    paid_official: "유료 구독 중 생성·정식 다운로드·상업적 이용 권한 확인",
+    na: "해당 없음(AI 미사용)",
+  };
+  const platform: Record<string, string> = {
+    none: "타 사이트 미등록",
+    youtube: "YouTube만",
+    distributor: "음원유통사 배포 완료·예정",
+    both: "YouTube·음원유통사 둘 다",
+    unknown: "잘 모름",
+  };
+  const contentId =
+    core.contentIdRegistered === null ? "묻지 않음(악보 전용)" : core.contentIdRegistered ? "YouTube Content ID 등록됨" : "YouTube Content ID 등록 안 됨";
+  return [
+    `회원 여부: ${membership[core.membership] ?? core.membership}`,
+    `AI 도구: ${core.aiTool ? core.aiTool : "미기재"}`,
+    `AI 요금제: ${aiPlan[core.aiPlan] ?? core.aiPlan}`,
+    `공식 다운로드: ${download[core.officialDownload] ?? core.officialDownload}`,
+    `상업적 이용 권리: ${commercial[core.commercialRight] ?? core.commercialRight}`,
+    `타 사이트: ${platform[core.platformRelease] ?? core.platformRelease}`,
+    `Content ID: ${contentId}`,
+  ];
+}
+
+/** 초록/노랑/빨강 공통 안내 — 신호등은 답을 기준으로 한 안내이며 최종 판단을 보장하지 않는다 */
+export const RIGHTS_LIGHT_DISCLAIMER =
+  "이 신호등은 입력하신 답을 기준으로 한 안내이며, 최종 등록·공개 여부는 심사·운영 확인에 따릅니다.";
