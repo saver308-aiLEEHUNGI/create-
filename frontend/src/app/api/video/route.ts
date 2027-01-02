@@ -248,6 +248,8 @@ export async function POST(req: Request) {
     b = null;
   }
   if (!b || typeof b.songId !== "string") return NextResponse.json({ code: "bad_request" }, { status: 400 });
+  /* 권리 확인 동의(영상 만들기 동의)가 없으면 곡 소유 확인·한도 조회 전에 거절한다 — 동의 없이 영상 작업이 만들어지지 않게 */
+  if (b.consent !== true) return NextResponse.json({ code: "consent_required", message: "권리 확인 동의란에 체크해 주세요." }, { status: 422 });
 
   const song = await getOwnedSong(user, b.songId);
   if (!song) return NextResponse.json({ code: "not_found" }, { status: 404 });

@@ -422,7 +422,7 @@ test("③ 과도 면책 문구('일체 책임을 지지'·'민형사상 책임�
     assert.equal(terms.split(clause).length - 1, 1, `현행 약관 원문이 한 번만 보존돼야 합니다: ${clause.slice(0, 30)}`);
   }
   assert.ok(terms.includes("data-terms-current-fix"));
-  assert.ok(terms.includes("제12조 ①·②는 2027년 1월 2일부터 회사의 고의·중대한 과실에는 적용하지 않습니다."));
+  assert.ok(terms.includes("제12조 ①·②는 2027년 1월 2일부터 회사(임직원·이행보조자 포함)의 고의·중대한 과실에는 적용하지 않습니다. 업로드 권리 확인 또는 영상 만들기 동의에서 따로 정한 책임 범위가 있으면 그 내용이 제12조보다 우선합니다."));
   assert.equal(terms.includes("약관규제법 제7조상 무효 소지"), false, "공개 약관 화면에 불리한 표현이 남아 있습니다");
 });
 
@@ -449,9 +449,10 @@ test("③ 가드 자체 점검 — 과도 면책 변형·한계 없는 면책·�
   // 법정 한계를 밝힌 문구·회원 쪽 서약 문구·현행 약관 원문(보존 예외)은 통과해야 한다
   for (const ok of [
     `"${LIABILITY_AGREED_TEXT}"`,
-    '① 회사의 고의 또는 중대한 과실이 없는 한, 회사(임직원·이행보조자 포함)는 회원이 업로드한 음원의 내용·권리 및 그로 인한 분쟁에 대하여 책임을 지지 않습니다. 다만 업로드 권리 확인에서 따로 정한 책임 범위는 그 내용이 우선합니다.',
-    '② 회사의 고의 또는 중대한 과실이 없는 한, 회사(임직원·이행보조자 포함)는 AI 분석·심사 점수 및 스튜디오 결과물이 회원의 기대에 부합하지 않더라도 이에 대한 책임을 지지 아니하며, 현행 무료 베타 기간에는 서비스 결과물에 대한 별도의 보상·환불 의무가 없습니다.',
-    '③ 무료로 제공되는 서비스와 관련하여 회사의 고의 또는 중대한 과실이 없는 한 회사(임직원·이행보조자 포함)는 손해배상 책임을 지지 않습니다.',
+    '① 회사(임직원·이행보조자 포함)의 고의 또는 중대한 과실이 없는 한, 회사는 회원이 업로드한 음원의 내용·권리 및 그로 인한 분쟁에 대하여 책임을 지지 않습니다.',
+    '② 회사(임직원·이행보조자 포함)의 고의 또는 중대한 과실이 없는 한, 회사는 AI 분석·심사 점수 및 스튜디오 결과물이 회원의 기대에 부합하지 않더라도 이에 대한 책임을 지지 아니하며, 현행 무료 베타 기간에는 서비스 결과물에 대한 별도의 보상·환불 의무가 없습니다.',
+    '③ 무료로 제공되는 서비스와 관련하여 회사(임직원·이행보조자 포함)의 고의 또는 중대한 과실이 없는 한 회사는 손해배상 책임을 지지 않습니다.',
+    '④ 제1항부터 제3항까지의 규정에도 불구하고, 업로드 권리 확인 또는 영상 만들기 동의에서 따로 정한 책임 범위가 있으면 그 내용이 우선합니다.',
     '"' + PENALTY_TEXT + '"',
   ]) {
     assert.equal(overbroadImmunityViolations([{ rel: "ok.ts", lines: [ok] }]).length, 0, `법정 한계를 밝힌 문구를 잘못 막았습니다: ${ok}`);
@@ -485,9 +486,31 @@ test("③ 가드 자체 점검 — 과도 면책 변형·한계 없는 면책·�
   const currentIdx = terms.indexOf("const CURRENT_SECTIONS");
   const amendedBlock = terms.slice(amendedIdx, currentIdx);
   const currentBlock = terms.slice(currentIdx);
-  assert.ok(amendedBlock.includes("회사의 고의 또는 중대한 과실이 없는 한, 회사(임직원·이행보조자 포함)는 회원이 업로드한 음원의 내용·권리"));
-  assert.ok(amendedBlock.includes("다만 업로드 권리 확인에서 따로 정한 책임 범위는 그 내용이 우선합니다"));
-  assert.equal(amendedBlock.includes("고의 또는 과실이 없는 한, 회사는 회원이 업로드한"), false);
+  assert.ok(amendedBlock.includes("회사(임직원·이행보조자 포함)의 고의 또는 중대한 과실이 없는 한, 회사는 회원이 업로드한 음원의 내용·권리"));
+  assert.ok(amendedBlock.includes("④ 제1항부터 제3항까지의 규정에도 불구하고, 업로드 권리 확인 또는 영상 만들기 동의에서 따로 정한 책임 범위가 있으면 그 내용이 우선합니다."));
+  assert.equal(amendedBlock.includes("다만 업로드 권리 확인에서 따로 정한 책임 범위는"), false, "우선 문구는 ④로 옮겨야 합니다");
+  assert.equal(amendedBlock.includes("회사의 고의 또는 중대한 과실이 없는 한, 회사(임직원"), false, "임직원·이행보조자는 고의·중대한 과실(예외) 쪽에 붙어야 합니다");
+  assert.equal(amendedBlock.split("회사(임직원·이행보조자 포함)의 고의 또는 중대한 과실이 없는 한").length - 1, 3, "개정 제12조 ①~③ 모두 예외 쪽에 임직원·이행보조자를 명시해야 합니다");
   assert.ok(currentBlock.includes(HISTORICAL_CURRENT_CLAUSES[0]));
   assert.ok(currentBlock.includes(HISTORICAL_CURRENT_CLAUSES[1]));
+});
+
+test("④ 영상(POST /api/video) 동의 — 서버가 동의 없으면 곡 소유 확인·한도 조회 전에 422 consent_required 로 거절한다", () => {
+  const route = read("src/app/api/video/route.ts");
+  const consentCheck = 'if (b.consent !== true) return NextResponse.json({ code: "consent_required", message: "권리 확인 동의란에 체크해 주세요." }, { status: 422 });';
+  assert.ok(route.includes(consentCheck), "영상 라우트에 consent 검사가 없습니다");
+  const iConsent = route.indexOf("if (b.consent !== true) return NextResponse.json({ code: \"consent_required\"");
+  const iBadReq = route.indexOf('if (!b || typeof b.songId !== "string") return NextResponse.json({ code: "bad_request" }, { status: 400 });');
+  const iOwned = route.indexOf("const song = await getOwnedSong(user, b.songId);");
+  const iQuota = route.indexOf('const qPre = await db().rpc("video_quota"', iConsent);
+  const iReserve = route.indexOf('rpc("video_reserve"', iConsent);
+  assert.ok(iBadReq >= 0 && iConsent > iBadReq && iConsent < iOwned, "consent 검사는 본문 확인 뒤·곡 소유 확인 전에 있어야 합니다");
+  assert.ok(iOwned < iQuota && iQuota < iReserve, "동의 검사가 한도·예약(RPC)보다 먼저여야 합니다");
+  assert.equal(route.includes("p_consent: b.consent === true"), true, "RPC 에 넘기는 consent 값은 그대로 남는다");
+  // 화면에도 consent_required 안내 문구가 있어야 한다
+  const panel = read("src/components/VideoPanel.tsx");
+  assert.ok(panel.includes('consent_required: "권리 확인 동의란에 체크해 주세요.",'));
+  // 영상 동의 문구는 회원의 책임 있는 사유로 한정 + 회사 고의·과실 책임
+  assert.ok(panel.includes("회원의 책임 있는 사유로 생긴"));
+  assert.ok(panel.includes("회사의 고의 또는 과실로 생긴 손해는 회사가 책임집니다"));
 });

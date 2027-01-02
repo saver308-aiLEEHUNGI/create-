@@ -109,6 +109,7 @@ const TOS_KO =
 const ERR: Record<string, string> = {
   login: "로그인 후 이용할 수 있습니다.",
   need_consent: "아래 확인란에 체크해 주세요.",
+  consent_required: "권리 확인 동의란에 체크해 주세요.",
   no_master: "믹싱본 파일을 찾지 못했습니다. 스튜디오에서 다시 믹싱하거나 처음 올린 원본을 골라 주세요. 횟수는 차감되지 않았습니다.",
   already_running: "지금 만들고 있는 완곡 영상이 있습니다. 끝난 뒤 다시 눌러 주세요.",
   not_found: "내가 올린 곡만 완곡 영상으로 만들 수 있습니다.",
