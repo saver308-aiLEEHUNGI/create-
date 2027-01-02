@@ -8,7 +8,7 @@
  *    (수노 Pro 가 아니거나 본인 녹음곡·연주곡이 영원히 막히지 않게)
  *  · 곡을 바꾸면 부모가 key 를 바꿔 이 상자를 새로 만든다 — 그래서 올리던 파일이 늦게 끝나도 새 곡에 섞이지 않는다
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import VocalStemGuideButton from "./VocalStemGuide";
 import { scoreFetch } from "@/lib/score/client";
 import {

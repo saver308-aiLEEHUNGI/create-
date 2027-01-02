@@ -235,6 +235,7 @@ test("VocalStemBox — 필수 배지·역할 안내·받는 법 버튼이 바로
   assert.ok(box.includes("data-vocal-stem-skip") && box.includes("onSkipChange(false)"));
   assert.ok(box.includes("className=\"sr-only\"") && !box.includes("className=\"hidden\""));
   assert.ok(box.includes("data-vocal-stem-cancel") && box.includes("xhrRef.current?.abort()"));
+  assert.ok(!box.includes("useState"), "쓰지 않는 useState import 제거");
   assert.ok(box.includes("aliveRef.current") && box.includes("runRef") && box.includes("run === runRef.current") && box.includes("runRef.current++"));
   assert.ok(!box.includes("canceledRef"));
   assert.ok(box.includes("data-vocal-stem-done") && box.includes("data-vocal-stem-error"));
@@ -253,6 +254,7 @@ test("BPM 자동 채우기 훅 — 도우미 초안은 자동으로 넣지 않�
   assert.ok(hook.includes("if (sourceRef.current === \"prompt\") {\n        setBpmStr(\"\");\n        setSource(\"\");\n      }"), "BPM 없는 글로 프롬프트를 바꾸면 뽑아 넣은 값도 지운다");
   assert.ok(hook.includes("function applyAudioBpm(n: number)"));
   assert.ok(fields.includes("data-score-prompt") && fields.includes("data-score-bpm"));
+  assert.ok(fields.includes('bpmStr ? " (이미 넣은 값이 있어 그대로 두었어요)" : " — BPM 칸에 넣었어요"'));
   assert.ok(fields.includes("data-score-prompt-apply") && fields.includes("data-score-bpm-helper-note") && fields.includes("data-score-bpm-helper-apply"));
   assert.ok(fields.includes("data-score-bpm-estimate") && fields.includes("data-score-bpm-half") && fields.includes("data-score-bpm-double") && fields.includes("data-score-bpm-restore"));
   assert.ok(css.includes(".vsg-stem-row label:focus-within"));

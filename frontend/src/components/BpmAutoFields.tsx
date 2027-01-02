@@ -106,7 +106,7 @@ export default function BpmAutoFields({
       {estimate === "done" && audioGuess ? (
         <p className="bpm-note" role="status" data-score-bpm-estimate>
           🎧 음원에서 찾은 예상 BPM: <b>{audioGuess}</b>
-          {source === "audio" ? "" : " (이미 넣은 값이 있어 그대로 두었어요)"}
+          {source === "audio" ? "" : bpmStr ? " (이미 넣은 값이 있어 그대로 두었어요)" : " — BPM 칸에 넣었어요"}
           {source === "audio" && bpmStr !== String(audioGuess) ? (
             <button type="button" className="btn-sub ml-1 px-2 py-0.5 text-[0.68rem]" onClick={() => auto.applyAudioBpm(audioGuess)} data-score-bpm-restore>
               {audioGuess} BPM 넣기
