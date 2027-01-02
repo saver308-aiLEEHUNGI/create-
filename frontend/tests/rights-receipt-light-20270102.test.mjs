@@ -490,25 +490,42 @@ test("🧾 서버 가드 — 업로드 라우트가 실제 음원 바이트 SHA-
     "buildRightsReceipt({ stored: storedRights, userId: session.user.id, audioSha256: hashed.sha256, audioBytes: actualSize })",
     "buildRightsReceipt({ stored: storedDeclaration, userId: session.user.id, audioSha256: hashed.sha256, audioBytes: actualSize })",
     'db.from("songs").update({ contrib_detail: nextContrib }).eq("id", songId)',
-    "const nextContrib = { ...prevContrib, receipt };",
+    "const nextContrib = { ...contrib, receipt };",
     "...(studioReceipt ? { receipt: studioReceipt } : {})",
     "rightsDeclaration: storedRights",
     "const storedRights = { ...storedRightsBase, consentTextSha256: consentTextSha256For(storedRightsBase) };",
+    "await db.from(\"songs\").select(\"contrib_detail\").eq(\"id\", songId).maybeSingle()",
   ]) {
     assert.ok(route.includes(must), `업로드 라우트에 「${must}」 가 없습니다`);
   }
-  /* ★ 해시는 '복사 → 곡 저장' 뒤에 최종 파일(finalKey)로 한다 — 해시가 실패·시간 초과해도 한도 차감·업로드 저장이 미완료로 남지 않는다 */
+  /* ★ 순서: 복사 → 곡 저장 → 1차 AI 청음 → 해시 → 영수증 저장 (분석이 해시에 밀리지 않게 + 해시 실패·시간 초과에도 업로드·분석은 이미 완료) */
   const putStart = route.indexOf("export async function PUT");
   const put = route.slice(putStart);
   assert.ok(put.indexOf("validateWavAgainstPolicy(header") < put.indexOf("await copyObject(uploadKey, finalKey);"));
   assert.ok(put.indexOf("await copyObject(uploadKey, finalKey);") < put.indexOf('if (updateError) return serverFail("song_update_failed", updateError);'));
-  assert.ok(put.indexOf('if (updateError) return serverFail("song_update_failed", updateError);') < put.indexOf("await hashObjectSha256(finalKey, { timeoutMs: 20000 })"));
-  assert.ok(put.indexOf("await hashObjectSha256(finalKey, { timeoutMs: 20000 })") < put.indexOf('db.from("songs").update({ contrib_detail: nextContrib })'));
-  assert.equal(put.includes("hashObjectSha256(uploadKey"), false, "업로드 임시 키를 해시하면 복사 전 바꿔치기에 영수증이 속는다 — 최종 파일을 해시해야 합니다");
+  const attachDef = put.indexOf("const attachReceipt = async (): Promise<void> => {");
+  assert.ok(put.indexOf('if (updateError) return serverFail("song_update_failed", updateError);') < attachDef, "영수증 helper 는 곡 저장 뒤에 정의");
+  /* helper 안: contrib_detail 재조회 → 해시 → receipt 만 더한 update */
+  const attachBody = put.slice(attachDef, put.indexOf("    };", attachDef));
+  assert.ok(attachBody.indexOf('select("contrib_detail")') < attachBody.indexOf("await hashObjectSha256(finalKey, { timeoutMs: 20000 })"));
+  assert.ok(attachBody.indexOf("await hashObjectSha256(finalKey, { timeoutMs: 20000 })") < attachBody.indexOf('db.from("songs").update({ contrib_detail: nextContrib })'));
+  assert.ok(attachBody.includes("if (hashed.bytes !== actualSize) {"));
+  /* 본 흐름: 1차 AI 청음 → (실패 시에도) 영수증 → 최종 조회 */
+  const afterAnalysis = put.slice(put.indexOf("const analysis = await runFirstPassAnalysis(song);"));
+  const idxAttach = afterAnalysis.indexOf("await attachReceipt();");
+  assert.ok(idxAttach > 0 && idxAttach < afterAnalysis.indexOf("const { data: finalRow }"), "영수증은 1차 AI 청음 뒤·응답 전에 붙여야 합니다");
+  const afterFailUpdate = afterAnalysis.slice(afterAnalysis.indexOf('if (!analysis.ok) {'));
+  assert.ok(afterFailUpdate.indexOf("await attachReceipt();") > 0 && afterFailUpdate.indexOf("await attachReceipt();") < afterFailUpdate.indexOf("return fail(502"), "분석 실패로 돌아가기 전에도 영수증을 시도");
+  /* 악보 전용·공개 보류(분석 없이 끝나는 갈래)도 응답 전에 영수증 */
+  const scoreBranch = put.slice(put.indexOf("if (scoreOnly) {"), put.indexOf("// 회원·가입 예정·모름으로 답한 곡은 공개 보류"));
+  assert.ok(scoreBranch.indexOf("await attachReceipt();") > 0 && scoreBranch.indexOf("await attachReceipt();") < scoreBranch.indexOf("return json("));
+  const holdBranch = put.slice(put.indexOf("if (holdForMemberCheck) {\n      await attachReceipt();"), put.indexOf("const analysis = await runFirstPassAnalysis(song);"));
+  assert.ok(holdBranch.length > 0 && holdBranch.indexOf("await attachReceipt();") < holdBranch.indexOf("return json("));
+  assert.equal(put.includes("hashObjectSha256(uploadKey"), false, "업로드 임시 키를 해시하면 복사 전 바꾸기치에 영수증이 속는다 — 최종 파일을 해시해야 합니다");
   /* 해시는 20초 제한 + 읽은 바이트 수 확인 — 다르면 영수증을 만들지 않는다 */
   assert.equal(route.split("hashObjectSha256(finalKey, { timeoutMs: 20000 })").length - 1, 2, "스튜디오·PUT 두 경로 모두 시간 제한을 둬야 합니다");
+  assert.equal(put.split("hashObjectSha256(finalKey, { timeoutMs: 20000 })").length - 1, 1, "PUT 해시는 attachReceipt 한 곳에서만");
   assert.ok(route.includes("if (hashed.bytes === actualSize) {"));
-  assert.ok(put.includes("if (hashed.bytes !== actualSize) {"));
   /* R2 해시 함수는 스트림으로 전체 바이트를 읽어 createHash('sha256') · AbortController 시간 제한 · 바이트 수 반환 */
   const r2 = read("src/lib/r2.ts");
   assert.ok(r2.includes('createHash("sha256")') && r2.includes("export async function hashObjectSha256(key: string, opts: { timeoutMs?: number } = {}): Promise<{ sha256: string; bytes: number }>"));

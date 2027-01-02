@@ -515,27 +515,36 @@ export async function PUT(req: Request) {
     if (updateError) return serverFail("song_update_failed", updateError);
 
     /* 🧾 동의 영수증 — 복사·저장을 마친 최종 파일(songs/{uuid}.wav)을 다시 읽어 전체 바이트의 SHA-256 을 만든다
-     *   (스트림 해시 · 20초 제한). 곡 저장 '뒤에' 따로 한다: 해시가 실패하거나 시간 초과해도 한도 차감과 업로드 저장은
-     *   이미 끝나 있어 업로드가 미완료로 남지 않는다. 읽은 바이트 수가 저장한 크기(actualSize)와 다르면 영수증을 만들지 않는다.
+     *   (스트림 해시 · 20초 제한). 곡 저장과 1차 AI 청음 '뒤에' 따로 실행한다(분석 → 해시 → 영수증 저장):
+     *    · 해시가 실패·시간 초과해도 한도 차감·업로드 저장·1차 AI 청음은 이미 끝나 있어 업로드가 미완료로 남지 않는다.
+     *    · 해시가 20초 걸려도 1차 AI 청음(함수 제한 60초)을 밀지 않는다.
+     *    · contrib_detail 은 실행 직전에 DB 에서 다시 읽는다 — 그사이 바뀐 기록(사운드 디렉팅·동의 보류 해제 등)을 덮어쓰지 않게.
+     *    · 읽은 바이트 수가 저장한 크기(actualSize)와 다르면 영수증을 만들지 않는다.
      *   POST 때 저장한 동의 기록(정책 버전·동의 문구 해시·동의 시각·응답)과 묶는다 — 이 기능 도입 전 기록이면 영수증이 없다. */
-    const prevContrib = (row.contrib_detail && typeof row.contrib_detail === "object" ? row.contrib_detail : {}) as Record<string, unknown>;
-    const storedDeclaration = prevContrib.rightsDeclaration as (Partial<StoredRightsDeclaration> & { consentTextSha256?: string }) | undefined;
-    try {
-      const hashed = await hashObjectSha256(finalKey, { timeoutMs: 20000 });
-      if (hashed.bytes !== actualSize) {
-        console.warn("[upload] receipt skipped: byte mismatch", hashed.bytes, actualSize);
-      } else {
-        const receipt = buildRightsReceipt({ stored: storedDeclaration, userId: session.user.id, audioSha256: hashed.sha256, audioBytes: actualSize });
-        if (receipt) {
-          /* 기존 contrib_detail(사운드 디렉팅·권리 확인 기록)은 그대로 두고 receipt 만 더한다. */
-          const nextContrib = { ...prevContrib, receipt };
-          const { error: receiptError } = await db.from("songs").update({ contrib_detail: nextContrib }).eq("id", songId);
-          if (receiptError) console.error("[upload] receipt save failed:", receiptError.message);
+    const attachReceipt = async (): Promise<void> => {
+      try {
+        const { data: fresh, error: freshErr } = await db.from("songs").select("contrib_detail").eq("id", songId).maybeSingle();
+        if (freshErr || !fresh) {
+          console.warn("[upload] receipt skipped: contrib_detail reload failed", freshErr?.message ?? "no row");
+          return;
         }
+        const contrib = (fresh.contrib_detail && typeof fresh.contrib_detail === "object" ? fresh.contrib_detail : {}) as Record<string, unknown>;
+        const storedDeclaration = contrib.rightsDeclaration as (Partial<StoredRightsDeclaration> & { consentTextSha256?: string }) | undefined;
+        const hashed = await hashObjectSha256(finalKey, { timeoutMs: 20000 });
+        if (hashed.bytes !== actualSize) {
+          console.warn("[upload] receipt skipped: byte mismatch", hashed.bytes, actualSize);
+          return;
+        }
+        const receipt = buildRightsReceipt({ stored: storedDeclaration, userId: session.user.id, audioSha256: hashed.sha256, audioBytes: actualSize });
+        if (!receipt) return;
+        /* 기존 contrib_detail(사운드 디렉팅·권리 확인 기록)은 그대로 두고 receipt 만 더한다. */
+        const nextContrib = { ...contrib, receipt };
+        const { error: receiptError } = await db.from("songs").update({ contrib_detail: nextContrib }).eq("id", songId);
+        if (receiptError) console.error("[upload] receipt save failed:", receiptError.message);
+      } catch (receiptErr) {
+        console.error("[upload] audio receipt hash failed:", (receiptErr as Error).message);
       }
-    } catch (receiptErr) {
-      console.error("[upload] audio receipt hash failed:", (receiptErr as Error).message);
-    }
+    };
 
     const song: Song = {
       id: String(updated.id),
@@ -571,11 +580,13 @@ export async function PUT(req: Request) {
     if (scoreOnly) {
       const { error: keepError } = await db.from("songs").update({ status: "uploaded" }).eq("id", songId);
       if (keepError) return serverFail("song_update_failed", keepError);
+      await attachReceipt();
       return json({ song: { ...song, status: "uploaded" as const }, analysis: null, scoreOnly: true, demo: false });
     }
 
     // 회원·가입 예정·모름으로 답한 곡은 공개 보류 — 업로드만 마치고 1차 AI 청음(심사·배정)을 시작하지 않는다.
     if (holdForMemberCheck) {
+      await attachReceipt();
       return json({
         song: { ...song, status: "uploaded" as const },
         analysis: null,
@@ -588,9 +599,12 @@ export async function PUT(req: Request) {
     const analysis = await runFirstPassAnalysis(song);
     if (!analysis.ok) {
       await db.from("songs").update({ status: "uploaded" }).eq("id", songId);
+      await attachReceipt();
       return fail(502, "analysis_failed", "1차 AI 청음에 실패했습니다. 잠시 후 [다시 분석]을 눌러 주세요.", { songId });
     }
 
+    /* 🧾 동의 영수증 — 1차 AI 청음을 시작한 뒤에 해시·저장한다(분석 → 해시 → 영수증 저장). */
+    await attachReceipt();
     const { data: finalRow } = await db.from("songs").select("*").eq("id", songId).single();
     return json({
       song: finalRow ? mapSongRow(finalRow as Record<string, unknown>) : song,
