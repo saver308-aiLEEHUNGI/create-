@@ -12,5 +12,6 @@ export const AI_PRE_NOTICE = "이 기능은 생성형 AI를 사용합니다. AI�
 /** 결과물(복사·내보내기 TXT·DOCX 아래쪽)에 붙이는 AI 생성 초안 표시 1줄 */
 export const AI_EXPORT_NOTICE = "🤖 AI가 만든 초안이 포함되어 있습니다. 사용 전 직접 확인·수정해 주세요.";
 
-/** 공정차트·블라인드 화면의 순위 의미 안내 1줄 */
-export const RANKING_DISCLAIMER = "순위는 음악 감상 선호 결과이며 저작권·신탁 인정 여부와 무관합니다.";
+/** 공정차트·블라인드 화면의 순위 의미 안내 1줄 — 점수 구성(블라인드·유효 재생·전문가 심사)과 사실을 맞춘다 */
+export const RANKING_DISCLAIMER =
+  "순위는 음악 감상 선호와 심사 점수·재생 기록을 합산한 결과이며, 저작권·신탁 인정 여부와 무관합니다.";

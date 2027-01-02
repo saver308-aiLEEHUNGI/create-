@@ -1153,8 +1153,8 @@ export function StudioView() {
                   <span>{directingPreview.summary}</span>
                 </div>
                 <p className="mt-1 text-[0.7rem] leading-relaxed text-muted">
-                  이 기록은 <b className="text-ink">내 방 → 🎛️ 내 믹싱·마스터링(사운드 디렉팅) 이력</b>에서 상세 조절 내역과 🔐 기록 시점 지문
-                  (SHA-256)으로 확인할 수 있습니다.
+                  이 기록은 <b className="text-ink">내 방 → 🎛️ 작업 과정 기록(사운드 디렉팅) 이력</b>에서 상세 조절 내역과 🔐 파일 지문
+                  (내용 변경 확인용 · SHA-256)으로 확인할 수 있습니다.
                 </p>
               </div>
 

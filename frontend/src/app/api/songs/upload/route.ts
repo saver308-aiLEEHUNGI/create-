@@ -15,10 +15,14 @@ import { enforceSurveyGate } from "@/lib/survey-gate";
 import { SCORE_ONLY_POLICY, isScoreOnlySong } from "@/lib/score-only";
 import { collectSoundDirectingFromJob, originalUploadContribution, type SoundDirecting } from "@/lib/sound-directing";
 import {
+  MEMBER_HOLD_MESSAGE,
   RIGHTS_POLICY_VERSION,
   buildStoredRights,
   deriveContributionScope,
+  isMembershipHold,
+  planUploadGate,
 } from "@/lib/rights-confirm";
+import { isRightsV2, rightsSchema, type RightsV2Input } from "@/lib/rights-schema";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -64,44 +68,6 @@ function isAdminSession(session: { user: { role: string; admin?: boolean } }): b
 /* POST /api/songs/upload — 업로드 개시(서명 URL 발급 + draft 곡 생성)   */
 /* ------------------------------------------------------------------ */
 
-/* 🔐 권리·AI 활용 확인 v2 (2027-01-02) — 2027-01-04 음저협(KOMCA)·함저협(KOSCAP) AI 활용곡 등록 시행 대응.
- *  곡 단위 신탁단체 확인 대신 사람 단위 인별신탁(회원 여부)과 가사·작곡·편곡별 기여, AI 도구·요금제·기록 보유를 받는다. */
-const rightsV2Schema = z.object({
-  policyVersion: z.literal(RIGHTS_POLICY_VERSION).optional(),
-  membership: z.enum(["none", "komca", "koscap", "pending", "unknown"]),
-  lyrics: z.enum(["human", "ai_edited", "ai", "none"]),
-  melody: z.enum(["human", "ai_edited", "ai"]),
-  arrangement: z.enum(["human", "ai_edited", "ai"]),
-  aiTool: z.string().trim().max(120).optional().default(""),
-  aiPlan: z.enum(["paid", "free", "none"]),
-  officialDownload: z.enum(["yes", "no", "unknown"]),
-  originalWork: z.string().trim().max(500).optional().default(""),
-  processRecord: z.enum(["yes", "partial", "no"]),
-  releasedElsewhere: z.boolean(),
-  contentIdRegistered: z.boolean(),
-  noInfringement: z.literal(true),
-  trustDeclared: z.literal(true),
-  notGuaranteed: z.literal(true),
-  penaltyAgreed: z.literal(true),
-});
-
-/* 예전 화면(문답형 권리 서약 v1)이 보낸 본문 — 새 문항으로 다시 작성하도록 명확한 안내로 거절한다. */
-const rightsLegacySchema = z
-  .object({
-    paidAiPlan: z.boolean(),
-    contributionScope: z.enum(["full_lyrics_melody", "partial_edit", "prompt_only"]),
-    releasedElsewhere: z.boolean(),
-    contentIdRegistered: z.boolean(),
-    noInfringement: z.literal(true),
-    noTrustContract: z.literal(true),
-    penaltyAgreed: z.literal(true),
-  })
-  .passthrough();
-
-const rightsSchema = z.union([rightsV2Schema, rightsLegacySchema]);
-
-type RightsV2Input = z.infer<typeof rightsV2Schema>;
-
 const initSchema = z
   .object({
   title: z.string().trim().min(1).max(120),
@@ -134,14 +100,18 @@ export async function POST(req: Request) {
   const body = parsed.data;
 
   // 2027-01-02 개편된 권리·AI 활용 확인(v2)만 받는다 — 예전 문항(곡 단위 신탁단체 확인)으로는 접수하지 않는다.
-  if (!("membership" in body.rights)) {
+  if (!isRightsV2(body.rights)) {
     return fail(
       422,
       "rights_update_required",
       "권리 확인 문항이 새로 바뀌었습니다. 페이지를 새로고침한 뒤 새 문항(음저협·함저협 회원 여부 · AI 활용)으로 다시 작성해 주세요.",
     );
   }
-  const rights = body.rights as RightsV2Input;
+  const rights: RightsV2Input = body.rights;
+  /* 심사용 업로드는 기발매·Content ID 여부를 묻는다 — null(묻지 않은 답)이면 거절한다. */
+  if (body.purpose === "review" && (rights.releasedElsewhere === null || rights.contentIdRegistered === null)) {
+    return fail(422, "validation_error", "타 플랫폼 기발매 여부와 유튜브 Content ID 등록 여부를 선택해 주세요.");
+  }
 
   // 2회 사용 후 첫 업로드 전 설문 응답이 필요하다.
   const gate = await enforceSurveyGate(session, req);
@@ -178,9 +148,13 @@ export async function POST(req: Request) {
     // 파생값은 클라이언트 말을 믿지 않고 서버가 다시 계산한다.
     const contributionScope = deriveContributionScope(rights);
     const noTrustContract = rights.membership === "none"; // 인별신탁 — 비회원("none")일 때만 참
-    const isScoreOnlyUpload = body.purpose === "score" && !body.studioJobId;
+    /* 업로드 갈래(악보 전용·공개 보류·1차 AI 청음)를 한 곳에서 정한다. 저장 목적도 실제 저장 동작과 맞춘다. */
+    const gate = planUploadGate(body.purpose, Boolean(body.studioJobId), rights.membership);
+    const isScoreOnlyUpload = gate.isScoreOnlyUpload;
     const submittedAt = new Date().toISOString();
-    const storedRights = buildStoredRights({ ...rights, policyVersion: RIGHTS_POLICY_VERSION }, body.purpose, submittedAt);
+    const storedRights = buildStoredRights(rights, gate.storedPurpose, submittedAt);
+    /* 회원·가입 예정·모름(v2) — 업로드는 받고 공개(심사·차트·매장)는 보류한다. */
+    const holdForMemberCheck = gate.hold;
 
     /* rights_declarations.no_trust_contract 는 NOT NULL + CHECK(참) 이라 회원·가입 예정·모름을 거짓으로 저장할 수 없다(DB 변경 없음).
      * → 비회원("none")일 때만 기존 컬럼에 기록하고, 그 밖의 답은 songs.contrib_detail.rightsDeclaration(JSONB)에만 남긴다. */
@@ -192,8 +166,10 @@ export async function POST(req: Request) {
           user_id: session.user.id,
           paid_ai_plan: rights.aiPlan === "paid",
           contribution_scope: contributionScope,
-          released_elsewhere: rights.releasedElsewhere,
-          content_id_registered: rights.contentIdRegistered,
+          /* 악보 전용은 기발매·Content ID 를 묻지 않아 null 이다 — 기존 NOT NULL 컬럼에는 false 로 넣고
+           * "답하지 않은 기록" 은 policy_version = SCORE_ONLY_POLICY 로 구분한다(JSONB 에는 null 그대로). */
+          released_elsewhere: rights.releasedElsewhere ?? false,
+          content_id_registered: rights.contentIdRegistered ?? false,
           no_infringement: rights.noInfringement,
           no_trust_contract: true,
           penalty_agreed_at: submittedAt,
@@ -289,7 +265,24 @@ export async function POST(req: Request) {
     if (!song) return fail(500, "song_insert_failed", "곡 생성에 실패했습니다.");
 
     // 스튜디오 완성본은 업로드 단계가 없으므로 곧바로 1차 AI 청음을 실행한다.
+    // 단 회원·가입 예정·모름으로 답한 곡은 공개 보류 — 업로드만 저장하고 1차 AI 청음·심사 배정을 시작하지 않는다.
     if (studioJobId) {
+      if (holdForMemberCheck) {
+        return json(
+          {
+            songId: song.id,
+            uploadUrl: null,
+            key,
+            complete: true,
+            studio: true,
+            hold: true,
+            message: MEMBER_HOLD_MESSAGE,
+            analysis: null,
+            demo: false,
+          },
+          { status: 201 },
+        );
+      }
       const { data: row } = await db.from("songs").select("*").eq("id", song.id).single();
       if (!row) return fail(500, "song_query_failed", "곡을 불러오지 못했습니다.");
       const parsed = studioHeader;
@@ -457,12 +450,14 @@ export async function PUT(req: Request) {
     await copyObject(uploadKey, finalKey);
     await deleteObject(uploadKey).catch(() => undefined);
 
+    /* 회원·가입 예정·모름으로 답한 곡은 공개 보류 — 완료 처리만 하고 1차 AI 청음(심사·배정)을 시작하지 않는다. */
+    const holdForMemberCheck = isMembershipHold(row.contrib_detail);
     const { data: updated, error: updateError } = await db
       .from("songs")
       .update({
         wav_key: finalKey,
         file_size_bytes: actualSize,
-        status: "ai_processing",
+        status: holdForMemberCheck ? "uploaded" : "ai_processing",
         duration_sec: check.durationSec,
         sample_rate: header.sampleRate,
         bit_depth: header.bitDepth,
@@ -508,6 +503,17 @@ export async function PUT(req: Request) {
       const { error: keepError } = await db.from("songs").update({ status: "uploaded" }).eq("id", songId);
       if (keepError) return serverFail("song_update_failed", keepError);
       return json({ song: { ...song, status: "uploaded" as const }, analysis: null, scoreOnly: true, demo: false });
+    }
+
+    // 회원·가입 예정·모름으로 답한 곡은 공개 보류 — 업로드만 마치고 1차 AI 청음(심사·배정)을 시작하지 않는다.
+    if (holdForMemberCheck) {
+      return json({
+        song: { ...song, status: "uploaded" as const },
+        analysis: null,
+        hold: true,
+        message: MEMBER_HOLD_MESSAGE,
+        demo: false,
+      });
     }
 
     const analysis = await runFirstPassAnalysis(song);

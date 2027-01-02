@@ -437,7 +437,7 @@ function ProofHashRow({
   if (!hash) return null;
   return (
     <div className="proof-hash-row" data-proof-hash={hash}>
-      <span className="proof-hash-label">🔐 기록 시점 지문 (SHA-256):</span>
+      <span className="proof-hash-label">🔐 파일 지문 (내용 변경 확인용 · SHA-256):</span>
       <code className="proof-hash-code">{revealed ? hash : `${hash.slice(0, 16)}…`}</code>
       <button type="button" className="proof-hash-btn" onClick={onCopy}>
         {copied ? "✅ 복사됨" : "📋 복사"}
@@ -465,7 +465,7 @@ function buildDistroMemo(it: MixItem): string {
     "유통 파일 규격: WAV (16/24-bit · 44.1/48kHz) 권장",
     `사운드 디렉팅 요약: ${it.summary}`,
     `직접 사운드 디렉팅 항목: ${it.manualCount}항목`,
-    `기록 시점 지문 (SHA-256): ${it.proofHash || "-"}`,
+    `파일 지문 (내용 변경 확인용 · SHA-256): ${it.proofHash || "-"}`,
     "※ 실제 음원 유통 시에는 각 유통사(DistroKid 등)의 최신 AI 음원 정책과 약관을 직접 확인해 주세요.",
   ];
   return lines.join("\n");
@@ -1183,7 +1183,7 @@ export function RoomView() {
         <p className="mt-1.5 text-[0.76rem] leading-relaxed text-muted">
           <b className="text-ink">K-AI MUSIC 스튜디오·심사 업로드</b>와 <b className="text-ink">AI MIXMASTER</b>에서 이 회원이 직접 조절한 스템
           밸런스·EQ·컴프·타깃 LUFS·레퍼런스 매칭 내역을 날짜별로 모아 봅니다. 항목을 누르면 상세 조절 내역이 펼쳐지고,{" "}
-          <b className="text-ink">🔐 기록 시점 지문 (SHA-256)</b>으로 기록을 확인·복사할 수 있어요.
+          <b className="text-ink">🔐 파일 지문 (내용 변경 확인용 · SHA-256)</b>으로 기록을 확인·복사할 수 있어요.
         </p>
         {mixError ? (
           <div className="mt-2">
@@ -1268,10 +1268,10 @@ export function RoomView() {
                         </div>
                       </div>
                       <div>
-                        <b>🔐 기록 시점 지문 (SHA-256)</b>
+                        <b>🔐 파일 지문 (내용 변경 확인용 · SHA-256)</b>
                         <pre className="proof-hash-full" data-proof-hash-full={it.proofHash}>{it.proofHash}</pre>
                         <p className="mix-empty">
-                          이 지문은 기록 내용을 바꾸면 함께 바뀌는 전자 지문입니다. 기록 시점과 내용을 확인할 때 이 값을 함께 보관하세요.
+                          이 지문은 기록 내용을 바꾸면 함께 바뀌는 전자 지문입니다. 다만 해시만으로 작성 시각이나 창작자를 증명하지는 않으므로, 기록 내용을 확인할 때 함께 보관하세요.
                         </p>
                       </div>
                       <div className="distro-guide" data-mix="distro-guide">
@@ -1291,7 +1291,7 @@ export function RoomView() {
                             {distroCreditLine(it)}
                           </p>
                           <p className="distro-text distro-hash-line">
-                            🔐 기록 시점 지문 (SHA-256):{" "}
+                            🔐 파일 지문 (내용 변경 확인용 · SHA-256):{" "}
                             <code className="distro-hash" title={it.proofHash} data-distro="hash">
                               {it.proofHash ? `${it.proofHash.slice(0, 16)}…` : "-"}
                             </code>

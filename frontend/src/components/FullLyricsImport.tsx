@@ -218,7 +218,7 @@ export function FullLyricsImportBox({
   const statusText = busy
     ? status || "AI가 곡 전체를 듣고 가사를 받아쓰는 중… (보통 1~3분)"
     : gate.reason === "imported"
-      ? `${FULL_LYRICS_CONFIRMED_PREFIX} (${gate.lineCount}줄 · AI 받아쓰기) — 받아쓴 글자가 틀리지 않았는지 확인해 주세요.`
+      ? `${FULL_LYRICS_CONFIRMED_PREFIX} (${gate.lineCount}줄 · AI 받아쓰기) — AI가 만든 초안입니다. 받아쓴 글자가 틀리지 않았는지 직접 확인·수정해 주세요.`
       : gate.reason === "no_vocal"
         ? "✅ 보컬이 없는 곡(연주곡)으로 확인됨 — 가사 없이 다음 단계로 넘어갈 수 있습니다."
         : gate.reason === "manual"

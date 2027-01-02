@@ -60,7 +60,7 @@ test("song-service — 데모 점수는 배정 함수를 부르지 않고, 엔�
 });
 
 test("review-assignment-server — 조회 단계에서 ai_detail·점수 범위로 데모 곡을 배정 대상에서 제외한다", () => {
-  assert.match(assignServer, /\.select\("id,user_id,created_at,ai_score,ai_detail"\)/);
+  assert.match(assignServer, /\.select\("id,user_id,created_at,ai_score,ai_detail,contrib_detail"\)/);
   assert.match(assignServer, /!isDemoFallbackSongRow\(s\) && isAssignableAiScore\(s\.ai_score\)/);
   // 제외는 리뷰어 조회·계획 전에 일어난다
   assert.ok(assignServer.indexOf("isDemoFallbackSongRow(s)") < assignServer.indexOf("planBlindAssignments("));

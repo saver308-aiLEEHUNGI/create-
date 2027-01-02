@@ -233,7 +233,7 @@ test("ChartItem 타입·매퍼·데모 데이터에 artistKey 가 있다", () =>
 });
 
 test("GET /api/chart — 곡마다 artistKey 를 싣고 raw user_id·이메일을 내보내지 않는다", () => {
-  assert.match(chartRoute, /select\("id,wav_key,user_id"\)/);
+  assert.match(chartRoute, /select\("id,wav_key,user_id,contrib_detail"\)/);
   assert.match(chartRoute, /artistKeyForUser\(/);
   assert.match(chartRoute, /artistKey: artistKeyOf\(/);
   assert.match(chartRoute, /artistKey: artistKeyForDemo\(item\.artist\)/);

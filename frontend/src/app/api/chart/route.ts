@@ -9,6 +9,7 @@ import { buildChartRankMap } from "@/lib/chart-rank";
 import { artistKeyForDemo, artistKeyForUser } from "@/lib/artist-key";
 import type { ChartItem, ChartResponse } from "@/lib/types";
 import { GENRES } from "@/lib/types";
+import { isMembershipHold } from "@/lib/rights-confirm";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -87,21 +88,28 @@ export async function GET(req: Request) {
       .map((row) => String(row.song_id ?? row.id ?? ""))
       .filter((id) => id.length > 0);
     const ownerMap = new Map<string, { wavKey: string; ownerId: string }>();
+    /* 2027-01-02 공개 보류 — 회원·가입 예정·모름으로 답해 확인 전인 곡은 차트에 내보내지 않는다(이중 차단). */
+    const heldIds = new Set<string>();
     if (visibleIds.length > 0) {
       const chunks: string[][] = [];
       for (let i = 0; i < visibleIds.length; i += 100) chunks.push(visibleIds.slice(i, i + 100));
-      const lookups = await Promise.all(chunks.map((ids) => db.from("songs").select("id,wav_key,user_id").in("id", ids)));
+      const lookups = await Promise.all(chunks.map((ids) => db.from("songs").select("id,wav_key,user_id,contrib_detail").in("id", ids)));
       for (const lookup of lookups) {
         if (lookup.error) continue; // 조회 실패해도 차트 목록은 그대로 내려준다.
         for (const row of lookup.data ?? []) {
-          const r = row as { id?: unknown; wav_key?: unknown; user_id?: unknown };
+          const r = row as { id?: unknown; wav_key?: unknown; user_id?: unknown; contrib_detail?: unknown };
           const id = String(r.id ?? "");
           if (!id) continue;
+          if (isMembershipHold(r.contrib_detail)) heldIds.add(id);
           ownerMap.set(id, { wavKey: String(r.wav_key ?? ""), ownerId: String(r.user_id ?? "") });
         }
       }
+    }
+    const shownVisible = visible.filter((row) => !heldIds.has(String(row.song_id ?? row.id ?? "")));
+    const shownIds = shownVisible.map((row) => String(row.song_id ?? row.id ?? "")).filter((id) => id.length > 0);
+    if (shownIds.length > 0) {
       await Promise.all(
-        visibleIds.map(async (songId) => {
+        shownIds.map(async (songId) => {
           const key = ownerMap.get(songId)?.wavKey ?? "";
           if (!key || !isR2Configured()) {
             audioUrls.set(songId, null);
@@ -128,7 +136,7 @@ export async function GET(req: Request) {
       return computed;
     };
 
-    const items: ChartItem[] = visible.map((row) => {
+    const items: ChartItem[] = shownVisible.map((row) => {
       const item = mapChartRow(row);
       const info = rankMap.get(item.songId);
       return {
@@ -143,7 +151,7 @@ export async function GET(req: Request) {
       };
     });
 
-    return json<ChartResponse>({ scope, period, genre, total: filtered.length, updatedAt, items, demo: false });
+    return json<ChartResponse>({ scope, period, genre, total: Math.max(0, filtered.length - (visible.length - shownVisible.length)), updatedAt, items, demo: false });
   } catch (err) {
     if (isDemoMode()) {
       const { items, total } = demoChart(scope, genre, limit);

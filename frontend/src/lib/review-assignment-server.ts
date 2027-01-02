@@ -19,6 +19,7 @@ import {
   type ExpertSongPoolItem,
   type ExpertWaitingItem,
 } from "./review-assignment";
+import { isMembershipHold } from "./rights-confirm";
 
 /**
  * 블라인드·전문가 자동 배정의 DB 작업 (service_role 전용).
@@ -169,7 +170,7 @@ export async function runBlindAutoAssignment(
 
   let songQuery = db
     .from("songs")
-    .select("id,user_id,created_at,ai_score,ai_detail")
+    .select("id,user_id,created_at,ai_score,ai_detail,contrib_detail")
     .eq("stage", 2)
     .eq("status", "in_review")
     .order("created_at", { ascending: true })
@@ -178,9 +179,10 @@ export async function runBlindAutoAssignment(
   const { data: songRows, error: songErr } = await songQuery;
   if (songErr) throw new Error(`blind 자동배정 곡 조회 실패: ${songErr.message}`);
   // 데모(임시) 점수·범위 밖 점수로 들어간 레코드는 배정 대상에서 제외한다(이미 들어간 곡 보호)
-  const songs = ((songRows ?? []) as Array<{ id: string; user_id: string; created_at: string; ai_score?: unknown; ai_detail?: unknown }>).filter(
-    (s) => !isDemoFallbackSongRow(s) && isAssignableAiScore(s.ai_score),
-  );
+  // 2027-01-02: 회원·가입 예정·모름으로 답해 공개가 보류된 곡도 한 번 더 제외한다(이중 차단).
+  const songs = (
+    (songRows ?? []) as Array<{ id: string; user_id: string; created_at: string; ai_score?: unknown; ai_detail?: unknown; contrib_detail?: unknown }>
+  ).filter((s) => !isDemoFallbackSongRow(s) && isAssignableAiScore(s.ai_score) && !isMembershipHold(s.contrib_detail));
   if (songs.length === 0) return { assigned: 0, assignments: [] };
   const songIds = songs.map((s) => String(s.id));
 

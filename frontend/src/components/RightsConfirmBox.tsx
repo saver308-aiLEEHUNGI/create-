@@ -3,8 +3,10 @@
 import type { ChangeEvent } from "react";
 import {
   AI_PLAN_OPTIONS,
+  AI_USAGE_OPTIONS,
   ARRANGEMENT_OPTIONS,
   DOWNLOAD_OPTIONS,
+  EXCLUSIVE_CONTRACT_TEXT,
   LYRICS_OPTIONS,
   MEMBERSHIP_OPTIONS,
   MELODY_OPTIONS,
@@ -13,21 +15,22 @@ import {
   NOT_GUARANTEED_TEXT,
   PENALTY_TEXT,
   RECORD_OPTIONS,
-  TRUST_DECLARED_MEMBER_TEXT,
-  TRUST_DECLARED_NONE_TEXT,
   needsMemberCheck,
+  trustDeclaredText,
   type AiPlan,
+  type AiUsage,
   type OfficialDownload,
   type ProcessRecord,
   type RightsAnswers,
   type RightsConsent,
+  type UploadPurpose,
 } from "@/lib/rights-confirm";
 
 /**
  * 🔐 권리·AI 활용 확인 상자 (2027-01-02 개편 · 2027-01-04 음저협·함저협 인별신탁 대응)
  *  · 내 방 심사 업로드(RoomView)와 악보 만들기 새 음원 업로드(ScoreStudioView)가 같은 상자를 쓴다.
- *  · 회원 여부는 기본값 없이 사용자가 직접 골라야 한다(비회원을 미리 골라 두지 않는다).
- *  · 회원·가입 예정·모름을 고르면 "공개·매장 BGM 등록 전 확인 필요" 안내가 바로 보인다(업로드는 막지 않는다).
+ *  · 모든 답은 기본값 없이 사용자가 직접 고른다(고르지 않은 답이 본인 진술로 저장되지 않게).
+ *  · 회원·가입 예정·모름을 고르면 "확인 전까지 심사·공개 차트·매장 BGM 보류" 안내가 바로 보인다(업로드는 받는다).
  */
 export function RightsConfirmBox({
   answers,
@@ -42,11 +45,24 @@ export function RightsConfirmBox({
   consent: RightsConsent;
   onConsentChange: (next: RightsConsent) => void;
   showReleaseFields?: boolean;
-  purpose?: "review" | "score";
+  purpose?: UploadPurpose;
 }) {
   const set = <K extends keyof RightsAnswers>(key: K, value: RightsAnswers[K]) => onChange({ ...answers, [key]: value });
   const selectValue = (e: ChangeEvent<HTMLSelectElement>) => e.target.value;
   const memberCheck = needsMemberCheck(answers.membership);
+
+  /** AI 요금제를 바꿀 때 서로 모순되는 답(활용 방식·공식 다운로드)을 함께 맞춘다 */
+  const changeAiPlan = (value: AiPlan | "") => {
+    const next: RightsAnswers = { ...answers, aiPlan: value };
+    if (value === "none") {
+      next.aiUsage = "none";
+      next.officialDownload = "na";
+    } else {
+      if (answers.aiUsage === "none") next.aiUsage = "";
+      if (answers.officialDownload === "na") next.officialDownload = "";
+    }
+    onChange(next);
+  };
 
   return (
     <div className="step-box flex flex-col gap-2 text-[0.76rem]" data-rights-box data-rights-purpose={purpose}>
@@ -54,7 +70,7 @@ export function RightsConfirmBox({
 
       <label className="flex flex-col gap-1">
         <span>
-          음저협(KOMCA)·함저협(KOSCAP) 신탁계약(회원) 여부 <span className="text-danger">*</span>
+          나 또는 공동 창작자의 음저협(KOMCA)·함저협(KOSCAP) 신탁계약(회원) 여부 <span className="text-danger">*</span>
         </span>
         <select
           className="field"
@@ -62,7 +78,7 @@ export function RightsConfirmBox({
           data-rights-membership
           onChange={(e) => {
             onChange({ ...answers, membership: selectValue(e) as RightsAnswers["membership"] });
-            /* 회원 여부가 바뀌면 확인 체크를 다시 받는다(비회원 확인 문구와 회원 확인 문구가 서로 다르다) */
+            /* 회원 여부가 바뀌면 확인 체크를 다시 받는다(비회원·회원·모름 확인 문구가 서로 다르다) */
             onConsentChange({ ...consent, trustDeclared: false });
           }}
         >
@@ -75,7 +91,8 @@ export function RightsConfirmBox({
         </select>
         <span className="text-[0.68rem] leading-snug text-muted">
           협회는 곡이 아니라 사람(창작자) 단위 인별신탁이 원칙이라, 회원이면 곡을 등록하지 않았어도 앞으로 만들 곡이 신탁 대상이 될 수
-          있어요. 대부분은 &lsquo;신탁계약 없음 (비회원)&rsquo;입니다.
+          있어요. 음실련·음산협 등 다른 단체와 계약이 있거나 잘 모르면 &lsquo;잘 모름&rsquo;을 골라 주세요(확인 전까지 공개 보류).
+          대부분은 &lsquo;신탁계약 없음 (비회원)&rsquo;입니다.
         </span>
       </label>
 
@@ -93,6 +110,7 @@ export function RightsConfirmBox({
         <label className="flex flex-col gap-1">
           가사
           <select className="field" value={answers.lyrics} data-rights-lyrics onChange={(e) => set("lyrics", selectValue(e) as RightsAnswers["lyrics"])}>
+            <option value="">선택해 주세요</option>
             {LYRICS_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
@@ -103,6 +121,7 @@ export function RightsConfirmBox({
         <label className="flex flex-col gap-1">
           멜로디·작곡
           <select className="field" value={answers.melody} data-rights-melody onChange={(e) => set("melody", selectValue(e) as RightsAnswers["melody"])}>
+            <option value="">선택해 주세요</option>
             {MELODY_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
@@ -118,6 +137,7 @@ export function RightsConfirmBox({
             data-rights-arrangement
             onChange={(e) => set("arrangement", selectValue(e) as RightsAnswers["arrangement"])}
           >
+            <option value="">선택해 주세요</option>
             {ARRANGEMENT_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
@@ -129,7 +149,7 @@ export function RightsConfirmBox({
 
       <div className="grid gap-1.5 sm:grid-cols-2">
         <label className="flex flex-col gap-1">
-          사용한 AI 도구명
+          사용한 AI 도구명 <span className="font-normal text-muted">(선택)</span>
           <input
             className="field"
             value={answers.aiTool}
@@ -141,8 +161,20 @@ export function RightsConfirmBox({
         </label>
         <label className="flex flex-col gap-1">
           AI 요금제
-          <select className="field" value={answers.aiPlan} data-rights-ai-plan onChange={(e) => set("aiPlan", selectValue(e) as AiPlan)}>
+          <select className="field" value={answers.aiPlan} data-rights-ai-plan onChange={(e) => changeAiPlan(selectValue(e) as AiPlan | "")}>
+            <option value="">선택해 주세요</option>
             {AI_PLAN_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1">
+          AI 활용 방식
+          <select className="field" value={answers.aiUsage} data-rights-ai-usage onChange={(e) => set("aiUsage", selectValue(e) as AiUsage | "")}>
+            <option value="">선택해 주세요</option>
+            {AI_USAGE_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
               </option>
@@ -155,24 +187,10 @@ export function RightsConfirmBox({
             className="field"
             value={answers.officialDownload}
             data-rights-download
-            onChange={(e) => set("officialDownload", selectValue(e) as OfficialDownload)}
+            onChange={(e) => set("officialDownload", selectValue(e) as OfficialDownload | "")}
           >
+            <option value="">선택해 주세요</option>
             {DOWNLOAD_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1">
-          창작 과정 기록 보유
-          <select
-            className="field"
-            value={answers.processRecord}
-            data-rights-record
-            onChange={(e) => set("processRecord", selectValue(e) as ProcessRecord)}
-          >
-            {RECORD_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
               </option>
@@ -181,17 +199,35 @@ export function RightsConfirmBox({
         </label>
       </div>
 
-      <label className="flex flex-col gap-1">
-        직접 창작한 내용 (선택 메모)
-        <input
-          className="field"
-          value={answers.originalWork}
-          data-rights-original
-          maxLength={500}
-          placeholder="예: 가사 전체 직접 작성, 후렴 멜로디 수정"
-          onChange={(e) => set("originalWork", e.target.value)}
-        />
-      </label>
+      <div className="grid gap-1.5 sm:grid-cols-2">
+        <label className="flex flex-col gap-1">
+          창작 과정 기록 보유
+          <select
+            className="field"
+            value={answers.processRecord}
+            data-rights-record
+            onChange={(e) => set("processRecord", selectValue(e) as ProcessRecord | "")}
+          >
+            <option value="">선택해 주세요</option>
+            {RECORD_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1">
+          직접 창작한 내용 <span className="font-normal text-muted">(선택 메모)</span>
+          <input
+            className="field"
+            value={answers.originalWork}
+            data-rights-original
+            maxLength={500}
+            placeholder="예: 가사 전체 직접 작성, 후렴 멜로디 수정"
+            onChange={(e) => set("originalWork", e.target.value)}
+          />
+        </label>
+      </div>
 
       {showReleaseFields ? (
         <div className="grid gap-1.5 sm:grid-cols-2">
@@ -199,10 +235,11 @@ export function RightsConfirmBox({
             타 플랫폼 기발매 여부
             <select
               className="field"
-              value={answers.releasedElsewhere ? "yes" : "no"}
+              value={answers.releasedElsewhere === null ? "" : answers.releasedElsewhere ? "yes" : "no"}
               data-rights-released
-              onChange={(e) => set("releasedElsewhere", e.target.value === "yes")}
+              onChange={(e) => set("releasedElsewhere", e.target.value === "" ? null : e.target.value === "yes")}
             >
+              <option value="">선택해 주세요</option>
               <option value="no">미발매 신곡</option>
               <option value="yes">이미 발매 (타 플랫폼 포함)</option>
             </select>
@@ -211,12 +248,13 @@ export function RightsConfirmBox({
             유튜브 Content ID 등록
             <select
               className="field"
-              value={answers.contentIdRegistered ? "yes" : "no"}
+              value={answers.contentIdRegistered === null ? "" : answers.contentIdRegistered ? "yes" : "no"}
               data-rights-content-id
-              onChange={(e) => set("contentIdRegistered", e.target.value === "yes")}
+              onChange={(e) => set("contentIdRegistered", e.target.value === "" ? null : e.target.value === "yes")}
             >
+              <option value="">선택해 주세요</option>
               <option value="no">등록 안 됨</option>
-              <option value="yes">등록됨 (매장 BGM만 가능)</option>
+              <option value="yes">등록됨 (매장 BGM 제외·법무 검토)</option>
             </select>
           </label>
         </div>
@@ -240,7 +278,17 @@ export function RightsConfirmBox({
           onChange={(e) => onConsentChange({ ...consent, trustDeclared: e.target.checked })}
           className="mt-0.5"
         />
-        <span>{memberCheck ? TRUST_DECLARED_MEMBER_TEXT : TRUST_DECLARED_NONE_TEXT}</span>
+        <span>{trustDeclaredText(answers.membership)}</span>
+      </label>
+      <label className="flex items-start gap-1.5">
+        <input
+          type="checkbox"
+          checked={consent.exclusiveContractFree}
+          data-rights-agree-exclusive
+          onChange={(e) => onConsentChange({ ...consent, exclusiveContractFree: e.target.checked })}
+          className="mt-0.5"
+        />
+        <span>{EXCLUSIVE_CONTRACT_TEXT}</span>
       </label>
       <label className="flex items-start gap-1.5">
         <input

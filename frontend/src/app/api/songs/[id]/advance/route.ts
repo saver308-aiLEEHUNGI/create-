@@ -8,6 +8,7 @@ import { DEMO_MY_SONGS } from "@/lib/demo-data";
 import { applyDemoStage, readDemoStages, serializeDemoStages, DEMO_STAGE_COOKIE } from "@/lib/demo-state";
 import { runFirstPassAnalysis } from "@/lib/song-service";
 import { isScoreOnlySong } from "@/lib/score-only";
+import { MEMBER_HOLD_MESSAGE, isMembershipHold } from "@/lib/rights-confirm";
 import { BGM_ENROLLMENT_OPEN } from "@/lib/bgm-legal";
 import { runBlindAutoAssignment, runExpertAutoAssignment } from "@/lib/review-assignment-server";
 import type { Song, SongStage } from "@/lib/types";
@@ -39,6 +40,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
     if (await isScoreOnlySong(db, row.rights_declaration_id, row.contrib_detail)) {
       return fail(409, "score_only_song", "악보용으로만 올린 곡이라 심사에 접수되지 않았어요. 심사를 받으려면 내 방의 [심사 업로드]에서 권리 서약을 작성해 올려 주세요.");
+    }
+
+    /* 회원·가입 예정·모름으로 답한 곡은 공개 보류 — 확인(답을 고침) 전에는 1차 AI 청음·심사로 넘기지 않는다. */
+    if (isMembershipHold(row.contrib_detail)) {
+      return fail(409, "rights_member_hold", MEMBER_HOLD_MESSAGE);
     }
 
     let song = mapSongRow(row as Record<string, unknown>);

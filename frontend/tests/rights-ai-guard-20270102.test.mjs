@@ -1,10 +1,12 @@
-// 2027-01-02 · 2027-01-04 음저협(KOMCA)·함저협(KOSCAP) AI 활용곡 신탁(인별신탁) 등록 시행 대응 — 회귀 방지 가드
+// 2027-01-02 · 2027-01-04 음저협(KOMCA)·함저협(KOSCAP) AI 활용곡 등록 시행 대응 — 회귀 방지 가드 (r2 보강)
 //
-//  ① 홈 FAQ④⑤ — 두 협회·인별신탁(회원 여부)·등록 대행 아님/보장 아님 · 매장 BGM 판매 예고 문구 제거("월 5,900원~"·"정식 오픈 전")
-//  ② 업로드·권리 확인 개편 — 곡 단위 "4개 단체 미신탁" → 회원 여부(비회원/음저협/함저협/가입 예정/모름) + 가사·작곡·편곡별 기여 +
-//     AI 도구·요금제·공식 다운로드 + 직접 창작 내용 + 창작 과정 기록 보유. 회원·가입 예정·모름은 업로드를 막지 않고 정직한 안내를 보여 준다.
-//     DB 스키마 변경 없이(마이그레이션 0) 기존 컬럼 + songs.contrib_detail.rightsDeclaration(JSONB)로 저장한다.
-//  ③ "인간 기여 기록" 등 오해 소지 명칭 → "작업 과정 기록" 통일 · 공정차트/블라인드 순위 의미 안내 1줄
+//  ① 홈 FAQ④⑤ — 두 협회·인별신탁(회원 여부)·등록 대행 아님/보장 아님 · 회원·모름 곡은 "업로드 허용·공개 보류" · 판매 예고 문구 제거
+//  ② 업로드·권리 확인 개편 — 회원 여부 5택(기본값 없음) + 가사·작곡·편곡 + AI 도구·요금제·활용 방식·공식 다운로드 + 직접 창작 메모 + 기록 보유
+//     · 모든 답은 기본값 없이 사용자가 고른다(고르지 않은 답을 본인 진술로 저장하지 않는다)
+//     · 회원·가입 예정·모름은 업로드만 받고 공개 보류(심사·차트·매장) — POST(스튜디오)·PUT·advance·블라인드 배정·차트 모두 차단
+//     · v2 스키마(.strict) + legacy 스키마(passthrough 금지) — 여분 필드로 v2 검사를 우회할 수 없다
+//     · DB 스키마 변경 없음(마이그레이션 0) — 비회원(none)만 rights_declarations 행, 나머지는 songs.contrib_detail.rightsDeclaration(JSONB)
+//  ③ "인간 기여 기록" 등 오해 소지 명칭 → "작업 과정 기록" 통일 · 공정차트/블라인드 순위 의미 안내 1줄(점수 구성과 사실 일치)
 //  ④ 생성형 AI 사전 고지 1줄 + 복사/내보내기(TXT·DOCX) 하단 AI 생성 초안 표시 1줄 (AI 기본법 2026-01-22 시행)
 //
 // 실행: node --import ./scripts/ts-register.mjs --test tests/rights-ai-guard-20270102.test.mjs
@@ -16,18 +18,25 @@ import { fileURLToPath } from "node:url";
 import {
   RIGHTS_POLICY_VERSION,
   MEMBERSHIP_OPTIONS,
+  MEMBER_HOLD_MESSAGE,
+  EXCLUSIVE_CONTRACT_TEXT,
+  TRUST_DECLARED_NONE_TEXT,
+  TRUST_DECLARED_MEMBER_TEXT,
+  TRUST_DECLARED_UNKNOWN_TEXT,
   buildRightsPayload,
   buildStoredRights,
   deriveContributionScope,
   initialRightsAnswers,
   initialRightsConsent,
+  isMembershipHold,
   needsMemberCheck,
+  planUploadGate,
+  trustDeclaredText,
   validateRightsAnswers,
   MEMBER_CHECK_NOTICE,
   NOT_GUARANTEED_TEXT,
-  TRUST_DECLARED_NONE_TEXT,
-  TRUST_DECLARED_MEMBER_TEXT,
 } from "../src/lib/rights-confirm.ts";
+import { rightsSchema, rightsV2Schema, isRightsV2 } from "../src/lib/rights-schema.ts";
 import { AI_PRE_NOTICE, AI_EXPORT_NOTICE, RANKING_DISCLAIMER } from "../src/lib/ai-notice.ts";
 import { buildSunoExport, buildDocxBytes } from "../src/components/studio/suno-export.ts";
 import { isScoreOnlyDetail, isScoreOnlySong, SCORE_ONLY_POLICY } from "../src/lib/score-only.ts";
@@ -88,12 +97,28 @@ const FILES = listSourceFiles(SRC)
   }))
   .sort((a, b) => a.rel.localeCompare(b.rel));
 
-const codeOf = (rel) => stripComments(read(rel));
+const ALL_OK = { noInfringement: true, trustDeclared: true, exclusiveContractFree: true, notGuaranteed: true, penaltyAgreed: true };
+const FULL = {
+  membership: "none",
+  lyrics: "human",
+  melody: "human",
+  arrangement: "human",
+  aiTool: "Suno",
+  aiPlan: "paid",
+  aiUsage: "input_to_ai",
+  officialDownload: "yes",
+  originalWork: "",
+  processRecord: "yes",
+  releasedElsewhere: false,
+  contentIdRegistered: false,
+};
+const ans = (over = {}) => ({ ...initialRightsAnswers(), ...FULL, ...over });
+const validPayload = (over = {}) => ({ ...buildRightsPayload(ans(), ALL_OK), ...over });
 
 /* ------------------------------------------------------------------ */
 /* ① 홈 FAQ ④⑤                                                          */
 /* ------------------------------------------------------------------ */
-test("① 홈 FAQ④ — 음저협·함저협 두 협회 + 사람 단위 인별신탁(회원 여부) + 등록 대행·권리 인정 보장 아님", () => {
+test("① 홈 FAQ④ — 음저협·함저협 두 협회 + 사람 단위 인별신탁(회원 여부) + 회원·모름 곡 공개 보류 + 등록 대행·권리 인정 보장 아님", () => {
   const home = read("src/components/HomeView.tsx");
   const start = home.indexOf('title: "④');
   const end = home.indexOf('title: "⑤');
@@ -102,10 +127,10 @@ test("① 홈 FAQ④ — 음저협·함저협 두 협회 + 사람 단위 인별�
   for (const must of ["음저협(KOMCA)", "함저협(KOSCAP)", "인별신탁", "회원", "등록을 대행", "보장하지 않습니다", "2027년 1월 4일"]) {
     assert.ok(faq4.includes(must), `FAQ④ 에 「${must}」 가 없습니다`);
   }
+  assert.ok(faq4.includes("올릴 수 있습니다"), "FAQ④ 가 회원 업로드 가능 여부를 사실대로 적어야 합니다");
+  assert.ok(faq4.includes("올라가지 않습니다"), "FAQ④ 에 확인 전 심사·공개 차트·매장 BGM 보류(공개 보류) 안내가 있어야 합니다");
   assert.equal(faq4.includes("4개 단체"), false, "FAQ④ 에 옛 '4개 단체' 문구가 남아 있습니다");
   assert.equal(faq4.includes("미신탁"), false, "FAQ④ 에 옛 '미신탁' 문구가 남아 있습니다");
-  // 회원도 올릴 수 있다 — 실제 업로드 흐름(막지 않고 안내)과 같은 말이어야 한다
-  assert.ok(faq4.includes("올릴 수 있습니다"), "FAQ④ 가 회원 업로드 가능 여부를 사실대로 적어야 합니다");
 });
 
 test("① 홈 FAQ⑤ — 판매 예고 문구('월 5,900원~'·'정식 오픈 전') 제거, '제공·신청·결제 중단' 정직 문구", () => {
@@ -119,7 +144,6 @@ test("① 홈 FAQ⑤ — 판매 예고 문구('월 5,900원~'·'정식 오픈 �
   assert.ok(faq5.includes("공연권료 면제를 보장하지 않습니다"), "FAQ⑤ 에 보장하지 않음 문구가 없습니다");
   assert.equal(faq5.includes("5,900"), false, "FAQ⑤ 에 판매 예고 가격(5,900)이 남아 있습니다");
   assert.equal(faq5.includes("정식 오픈 전"), false, "FAQ⑤ 에 '정식 오픈 전' 이 남아 있습니다");
-  // 가격 숫자는 /pricing·plans·CS 에만 남는다(단일 출처)
   assert.ok(read("src/lib/plans.ts").includes("5900"));
 });
 
@@ -137,7 +161,7 @@ test("② 옛 권리 확인 문구('4개 단체 미신탁'·'미신탁이면 가
   assert.deepEqual(hits, [], `옛 문구·과장 표현이 남아 있습니다:\n${hits.join("\n")}`);
 });
 
-test("② 권리 확인 문항 — 회원 여부 5택(비회원·음저협·함저협·가입 예정·모름) · 가사/작곡/편곡 분리 · AI 도구·요금제·기록 보유", () => {
+test("② 권리 확인 문항 — 회원 여부 5택(비회원·음저협·함저협·가입 예정·모름) · 가사/작곡/편곡 · AI 도구·요금제·활용 방식·공식 다운로드·기록 보유", () => {
   assert.deepEqual(MEMBERSHIP_OPTIONS.map((o) => o.value), ["none", "komca", "koscap", "pending", "unknown"]);
   const box = read("src/components/RightsConfirmBox.tsx");
   for (const attr of [
@@ -147,100 +171,241 @@ test("② 권리 확인 문항 — 회원 여부 5택(비회원·음저협·함�
     "data-rights-arrangement",
     "data-rights-ai-tool",
     "data-rights-ai-plan",
+    "data-rights-ai-usage",
     "data-rights-download",
     "data-rights-original",
     "data-rights-record",
+    "data-rights-released",
+    "data-rights-content-id",
     "data-rights-agree-rights",
     "data-rights-agree-trust",
+    "data-rights-agree-exclusive",
     "data-rights-agree-notice",
     "data-rights-agree-penalty",
     "data-rights-member-notice",
   ]) {
     assert.ok(box.includes(attr), `권리 확인 상자에 ${attr} 가 없습니다`);
   }
-  // 회원 여부는 기본값 없이 사용자가 직접 고른다(비회원을 미리 골라 두지 않는다)
-  const init = initialRightsAnswers();
-  assert.equal(init.membership, "", "회원 여부 기본값이 비어 있어야 합니다");
-  assert.equal(validateRightsAnswers(init, initialRightsConsent()), "음저협·함저협 신탁계약(회원) 여부를 선택해 주세요.");
 });
 
-test("② 회원·가입 예정·모름은 업로드를 막지 않고 정직한 안내를 보여 준다", () => {
-  const none = { ...initialRightsAnswers(), membership: "none" };
-  const allOk = { noInfringement: true, trustDeclared: true, notGuaranteed: true, penaltyAgreed: true };
+test("② 고르지 않은 답은 기본값 없이 비어 있다 — 회원 여부뿐 아니라 모든 문항이 '선택해 주세요'", () => {
+  const init = initialRightsAnswers();
+  for (const key of ["membership", "lyrics", "melody", "arrangement", "aiPlan", "aiUsage", "officialDownload", "processRecord"]) {
+    assert.equal(init[key], "", `${key} 기본값이 비어 있어야 합니다`);
+  }
+  assert.equal(init.releasedElsewhere, null, "기발매 여부는 '묻지 않음(null)' 이 기본이어야 합니다");
+  assert.equal(init.contentIdRegistered, null, "Content ID 는 '묻지 않음(null)' 이 기본이어야 합니다");
+  assert.equal(validateRightsAnswers(init, initialRightsConsent()), "음저협·함저협 신탁계약(회원) 여부를 선택해 주세요.");
+  // 하나씩 비워 보면 그 항목을 묻는 메시지로 막힌다(기본값이 채워져 몰래 저장되지 않는다)
+  const blankChecks = [
+    ["lyrics", "가사"],
+    ["melody", "멜로디·작곡"],
+    ["arrangement", "편곡"],
+    ["aiPlan", "AI 요금제"],
+    ["aiUsage", "AI 활용 방식"],
+    ["officialDownload", "공식 다운로드"],
+    ["processRecord", "창작 과정 기록"],
+  ];
+  for (const [key, word] of blankChecks) {
+    const msg = validateRightsAnswers(ans({ [key]: "" }), ALL_OK);
+    assert.ok(msg && msg.includes(word), `${key} 빈칸이 막히지 않았습니다: ${msg}`);
+  }
+  assert.ok(validateRightsAnswers(ans({ releasedElsewhere: null }), ALL_OK), "심사용 업로드에서 기발매 여부 없이 통과했습니다");
+  assert.ok(validateRightsAnswers(ans({ contentIdRegistered: null }), ALL_OK), "심사용 업로드에서 Content ID 여부 없이 통과했습니다");
+  // 악보 전용은 기발매·Content ID 를 묻지 않으므로 null 이어도 통과한다
+  assert.equal(validateRightsAnswers(ans({ releasedElsewhere: null, contentIdRegistered: null }), ALL_OK, "score"), null);
+});
+
+test("② 모순된 답은 막는다 — 'AI 미사용'인데 AI가 만든 파트 / 요금제·활용 방식·공식 다운로드 불일치", () => {
+  assert.ok(validateRightsAnswers(ans({ lyrics: "ai", melody: "ai", arrangement: "ai", aiPlan: "none", aiUsage: "none", officialDownload: "na" }), ALL_OK), "AI 미사용인데 작곡 AI 생성이 통과했습니다");
+  assert.ok(validateRightsAnswers(ans({ aiPlan: "paid", aiUsage: "none" }), ALL_OK), "유료 플랜인데 활용 방식 '해당 없음'이 통과했습니다");
+  assert.ok(validateRightsAnswers(ans({ aiPlan: "paid", officialDownload: "na" }), ALL_OK), "유료 플랜인데 공식 다운로드 '해당 없음'이 통과했습니다");
+  assert.ok(validateRightsAnswers(ans({ aiPlan: "none", officialDownload: "unknown" }), ALL_OK), "AI 미사용인데 공식 다운로드를 고른 답이 통과했습니다");
+  // AI 미사용 + 사람이 직접 만든 곡은 통과
+  assert.equal(
+    validateRightsAnswers(ans({ lyrics: "human", melody: "human", arrangement: "human", aiTool: "", aiPlan: "none", aiUsage: "none", officialDownload: "na" }), ALL_OK),
+    null,
+  );
+});
+
+test("② 회원·가입 예정·모름은 업로드를 막지 않고 정직한 안내(공개 보류)를 보여 준다 · 문구는 회원 여부별로 다르다", () => {
   for (const m of ["none", "komca", "koscap", "pending", "unknown"]) {
-    assert.equal(validateRightsAnswers({ ...initialRightsAnswers(), membership: m }, allOk), null, `${m} 선택이 업로드를 막았습니다`);
+    assert.equal(validateRightsAnswers(ans({ membership: m }), ALL_OK), null, `${m} 선택이 업로드를 막았습니다`);
   }
   assert.equal(needsMemberCheck("none"), false);
   for (const m of ["komca", "koscap", "pending", "unknown"]) assert.equal(needsMemberCheck(m), true, `${m} 안내 필요`);
-  assert.ok(MEMBER_CHECK_NOTICE.includes("공개") && MEMBER_CHECK_NOTICE.includes("매장 BGM"));
-  assert.ok(MEMBER_CHECK_NOTICE.includes("확인해 주세요"));
+  assert.ok(MEMBER_CHECK_NOTICE.includes("심사") && MEMBER_CHECK_NOTICE.includes("공개 차트") && MEMBER_CHECK_NOTICE.includes("매장 BGM"));
+  assert.ok(MEMBER_CHECK_NOTICE.includes("올라가지 않습니다"));
   assert.ok(MEMBER_CHECK_NOTICE.includes("보장하지 않습니다"));
   assert.ok(NOT_GUARANTEED_TEXT.includes("보장하지 않습니다"));
-  assert.ok(TRUST_DECLARED_NONE_TEXT.includes("신탁계약"));
-  assert.ok(TRUST_DECLARED_MEMBER_TEXT.includes("공개를 중단"));
-  // 체크가 하나라도 빠지면 막는다 — 보내는 본문도 체크하지 않은 동의를 true 로 바꾸지 않는다
-  assert.ok(validateRightsAnswers(none, { ...allOk, trustDeclared: false }));
-  assert.ok(validateRightsAnswers(none, { ...allOk, notGuaranteed: false }));
-  const unchecked = buildRightsPayload(none, { ...allOk, trustDeclared: false, notGuaranteed: false });
+  // 비회원: 두 협회 신탁계약 없음 · 회원: 확인 전 공개 보류 동의 · 모름: "확인했고"라고 하지 않는다
+  assert.ok(TRUST_DECLARED_NONE_TEXT.includes("음저협(KOMCA)·함저협(KOSCAP)과 신탁계약을 맺지 않았습니다"));
+  assert.equal(TRUST_DECLARED_NONE_TEXT.includes("음실련"), false, "비회원 문구가 음실련·음산협까지 단정하면 안 됩니다");
+  assert.ok(TRUST_DECLARED_MEMBER_TEXT.includes("공개(심사·차트)되지 않는 것"));
+  assert.ok(TRUST_DECLARED_UNKNOWN_TEXT.includes("아직 모르며"));
+  assert.equal(TRUST_DECLARED_UNKNOWN_TEXT.includes("확인했고"), false, "'잘 모름'에게 '확인했고'라고 서약시키면 안 됩니다");
+  assert.equal(trustDeclaredText("unknown"), TRUST_DECLARED_UNKNOWN_TEXT);
+  assert.equal(trustDeclaredText("komca"), TRUST_DECLARED_MEMBER_TEXT);
+  assert.equal(trustDeclaredText("none"), TRUST_DECLARED_NONE_TEXT);
+  assert.ok(EXCLUSIVE_CONTRACT_TEXT.includes("타사 독점계약 대상이 아닙니다"));
+  // 체크가 하나라도 빠지면 막는다(5개)
+  for (const key of Object.keys(ALL_OK)) {
+    assert.ok(validateRightsAnswers(ans(), { ...ALL_OK, [key]: false }), `${key} 체크 없이 통과했습니다`);
+  }
+  // 보내는 본문도 체크하지 않은 동의를 true 로 바꾸지 않는다
+  const unchecked = buildRightsPayload(ans(), { ...ALL_OK, trustDeclared: false, exclusiveContractFree: false });
   assert.equal(unchecked.trustDeclared, false);
-  assert.equal(unchecked.notGuaranteed, false);
+  assert.equal(unchecked.exclusiveContractFree, false);
+  // 고르지 않은 회원 여부는 '모름'으로 바꾸지 않고 빈 값 그대로 보낸다(서버가 거절)
+  assert.equal(buildRightsPayload(initialRightsAnswers(), initialRightsConsent()).membership, "");
 });
 
-test("② 파생값 — contribution_scope(기존 CHECK 3값) 와 noTrustContract 를 서버가 답에서 다시 계산한다", () => {
+test("② 파생값 — contribution_scope(기존 CHECK 3값) 와 noTrustContractDeclared 를 서버가 답에서 다시 계산한다", () => {
   assert.equal(deriveContributionScope({ lyrics: "human", melody: "human", arrangement: "human" }), "full_lyrics_melody");
   assert.equal(deriveContributionScope({ lyrics: "none", melody: "human", arrangement: "ai" }), "full_lyrics_melody");
   assert.equal(deriveContributionScope({ lyrics: "ai", melody: "ai", arrangement: "ai" }), "prompt_only");
   assert.equal(deriveContributionScope({ lyrics: "ai_edited", melody: "ai", arrangement: "ai" }), "partial_edit");
   assert.equal(deriveContributionScope({ lyrics: "human", melody: "ai", arrangement: "ai" }), "partial_edit");
   for (const m of ["none", "komca", "koscap", "pending", "unknown"]) {
-    const ans = { ...initialRightsAnswers(), membership: m };
-    const payload = buildRightsPayload(ans, { noInfringement: true, trustDeclared: true, notGuaranteed: true, penaltyAgreed: true });
+    const payload = validPayload({ membership: m });
     assert.equal(payload.membership, m);
     assert.equal(payload.policyVersion, RIGHTS_POLICY_VERSION);
     const stored = buildStoredRights(payload, "review", "2027-01-02T00:00:00.000Z");
     assert.equal(stored.noTrustContractDeclared, m === "none", `${m}: 비회원일 때만 noTrustContractDeclared=true`);
+    assert.equal(stored.aiUsage, "input_to_ai");
+    assert.equal(stored.exclusiveContractFree, true);
   }
+  // 악보 전용 저장 — 묻지 않은 기발매·Content ID 는 null 그대로 보존된다
+  const scoreStored = buildStoredRights(validPayload({ releasedElsewhere: null, contentIdRegistered: null }), "score", "2027-01-02T00:00:00.000Z");
+  assert.equal(scoreStored.purpose, "score");
+  assert.equal(scoreStored.releasedElsewhere, null);
+  assert.equal(scoreStored.contentIdRegistered, null);
 });
 
-test("② API(업로드) — v2 문항만 받고, 예전 문항은 rights_update_required 로 거절 · 비회원일 때만 rights_declarations 기록", () => {
+test("② 스키마 — v2(.strict) 만 통과 · legacy 는 여분 필드를 버려 membership 우회가 불가능", () => {
+  // 정상 v2
+  const ok = rightsV2Schema.safeParse(validPayload());
+  assert.equal(ok.success, true, JSON.stringify(ok.error?.issues?.slice(0, 3)));
+  // 동의 누락
+  assert.equal(rightsSchema.safeParse(validPayload({ trustDeclared: false })).success, false);
+  // 모르는 필드가 있으면 v2 거절(.strict)
+  assert.equal(rightsV2Schema.safeParse({ ...validPayload(), extra: 1 }).success, false);
+  // 예전 v1 본문 그대로 → legacy 로만 통과, membership 키 없음 → 라우트가 422 rights_update_required
+  const legacy = { paidAiPlan: true, contributionScope: "partial_edit", releasedElsewhere: false, contentIdRegistered: false, noInfringement: true, noTrustContract: true, penaltyAgreed: true };
+  const p1 = rightsSchema.safeParse(legacy);
+  assert.equal(p1.success, true);
+  assert.equal(isRightsV2(p1.data), false);
+  // 우회 시도 1: v1 + membership:"none" → 여분 필드는 버려지고 membership 키가 없다
+  const p2 = rightsSchema.safeParse({ ...legacy, membership: "none" });
+  assert.equal(p2.success, true);
+  assert.equal(isRightsV2(p2.data), false, "v1+membership 이 v2 로 인식되면 안 됩니다");
+  // 우회 시도 2: v1 + membership:"HACK" + 새 동의 false + 10만 자 메모 → same (legacy, 여분 전부 버림)
+  const p3 = rightsSchema.safeParse({ ...legacy, membership: "HACK", trustDeclared: false, notGuaranteed: false, exclusiveContractFree: false, originalWork: "가".repeat(100000) });
+  assert.equal(p3.success, true);
+  assert.equal(isRightsV2(p3.data), false, "v1+임의 membership 이 v2 로 인식되면 안 됩니다");
+  assert.equal(JSON.stringify(p3.data).length < 5000, true, "legacy 파싱이 10만 자 메모를 통과시키면 안 됩니다");
+  // 우회 시도 3: v2 필드에 membership:"HACK" → 거절
+  assert.equal(rightsSchema.safeParse(validPayload({ membership: "HACK" })).success, false);
+  // 원문 확인: legacy 스키마에 passthrough 가 없다
+  const schemaSrc = read("src/lib/rights-schema.ts");
+  const legacyBlock = schemaSrc.slice(schemaSrc.indexOf("export const rightsLegacySchema"), schemaSrc.indexOf("export const rightsSchema"));
+  assert.equal(legacyBlock.includes("passthrough"), false, "legacy 스키마에 passthrough 가 있으면 v2 검사를 우회할 수 있습니다");
+  assert.ok(schemaSrc.includes(".strict()"));
+});
+
+test("② 업로드 갈래(6조합) — 비회원만 1차 AI 청음 · 회원·가입 예정·모름은 업로드만 하고 공개 보류 · 악보 전용은 심사 없음", () => {
+  const cases = [
+    ["none", "review", false, { isScoreOnlyUpload: false, storedPurpose: "review", hold: false, runAnalysis: true }],
+    ["none", "score", false, { isScoreOnlyUpload: true, storedPurpose: "score", hold: false, runAnalysis: false }],
+    ["komca", "review", false, { isScoreOnlyUpload: false, storedPurpose: "review", hold: true, runAnalysis: false }],
+    ["komca", "score", false, { isScoreOnlyUpload: true, storedPurpose: "score", hold: true, runAnalysis: false }],
+    ["koscap", "review", false, { isScoreOnlyUpload: false, storedPurpose: "review", hold: true, runAnalysis: false }],
+    ["pending", "review", false, { isScoreOnlyUpload: false, storedPurpose: "review", hold: true, runAnalysis: false }],
+    ["unknown", "review", false, { isScoreOnlyUpload: false, storedPurpose: "review", hold: true, runAnalysis: false }],
+    ["unknown", "score", false, { isScoreOnlyUpload: true, storedPurpose: "score", hold: true, runAnalysis: false }],
+  ];
+  for (const [m, purpose, hasStudio, expect] of cases) {
+    assert.deepEqual(planUploadGate(purpose, hasStudio, m), expect, `${m}/${purpose}`);
+  }
+  // 스튜디오 완성곡 + purpose=score 는 종전대로 심사용으로 저장된다(악보 전용 아님)
+  assert.equal(planUploadGate("score", true, "none").storedPurpose, "review");
+  // 보류 판정: v2 회원만 true · 기존(v1) 곡·비회원·해제됨은 false
+  assert.equal(isMembershipHold(undefined), false);
+  assert.equal(isMembershipHold({}), false);
+  assert.equal(isMembershipHold({ rightsDeclaration: { membership: "none" } }), false);
+  for (const m of ["komca", "koscap", "pending", "unknown"]) assert.equal(isMembershipHold({ rightsDeclaration: { membership: m } }), true, m);
+  assert.equal(isMembershipHold({ rightsDeclaration: { membership: "komca", membershipClearedAt: "2027-01-03T00:00:00Z" } }), false);
+  assert.ok(MEMBER_HOLD_MESSAGE.includes("보류"));
+});
+
+test("② API(업로드) — v2 만 받고 옛 문항은 rights_update_required · 회원 여부 none 일 때만 rights_declarations 기록 · 공개 보류 반영", () => {
   const route = read("src/app/api/songs/upload/route.ts");
+  const schema = read("src/lib/rights-schema.ts");
   for (const must of [
     "membership: z.enum([\"none\", \"komca\", \"koscap\", \"pending\", \"unknown\"])",
     "lyrics: z.enum([\"human\", \"ai_edited\", \"ai\", \"none\"])",
     "melody: z.enum([\"human\", \"ai_edited\", \"ai\"])",
     "arrangement: z.enum([\"human\", \"ai_edited\", \"ai\"])",
+    "aiUsage: z.enum([\"none\", \"prompt_full\", \"input_to_ai\", \"partial_generate\", \"other_unknown\"])",
+    "exclusiveContractFree: z.literal(true)",
     "trustDeclared: z.literal(true)",
     "notGuaranteed: z.literal(true)",
+    "releasedElsewhere: z.boolean().nullable()",
+    "contentIdRegistered: z.boolean().nullable()",
+  ]) {
+    assert.ok(schema.includes(must), `권리 확인 스키마에 「${must}」 가 없습니다`);
+  }
+  for (const must of [
     "rights_update_required",
     "const noTrustContract = rights.membership === \"none\"",
     "if (noTrustContract) {",
     "rightsDeclaration: storedRights",
     "policy_version: isScoreOnlyUpload ? SCORE_ONLY_POLICY : RIGHTS_POLICY_VERSION",
+    "const gate = planUploadGate(body.purpose, Boolean(body.studioJobId), rights.membership)",
+    "rights.releasedElsewhere === null || rights.contentIdRegistered === null",
+    "const holdForMemberCheck = gate.hold",
+    "if (holdForMemberCheck) {",
   ]) {
     assert.ok(route.includes(must), `업로드 라우트에 「${must}」 가 없습니다`);
   }
-  // 회원·가입 예정·모름은 no_trust_contract 를 거짓으로 저장할 수 없으므로(DB CHECK) rights_declarations 행을 만들지 않는다
+  assert.ok(route.includes("isRightsV2(body.rights)"));
   assert.equal(/no_trust_contract:\s*false/.test(route), false, "no_trust_contract=false 는 DB CHECK 로 저장할 수 없습니다");
   assert.ok(route.indexOf("if (noTrustContract) {") < route.indexOf(".from(\"rights_declarations\")"));
-  // 서버가 파생값을 다시 계산한다 — 클라이언트가 보낸 contributionScope/noTrustContract 를 쓰지 않는다
   assert.equal(route.includes("body.rights.noTrustContract"), false);
+  // 스튜디오 완성곡 POST 도 보류 시 1차 AI 청음을 시작하지 않는다 — hold 분기가 runFirstPassAnalysis 보다 먼저
+  assert.ok(route.indexOf("if (holdForMemberCheck) {") < route.indexOf("runFirstPassAnalysis(songRow)"));
+  // PUT 완료도 보류 시 상태를 uploaded 로 두고 분석을 시작하지 않는다
+  assert.ok(route.includes("status: holdForMemberCheck ? \"uploaded\" : \"ai_processing\""));
+  assert.ok(route.indexOf("if (holdForMemberCheck) {") < route.indexOf("const analysis = await runFirstPassAnalysis(song)"));
+  // advance 도 보류 곡을 막는다(rights_member_hold)
+  const advance = read("src/app/api/songs/[id]/advance/route.ts");
+  assert.ok(advance.includes("isMembershipHold(row.contrib_detail)"));
+  assert.ok(advance.includes("rights_member_hold"));
+  // 블라인드 자동 배정·차트도 한 번 더 거른다
+  const assign = read("src/lib/review-assignment-server.ts");
+  assert.ok(assign.includes("contrib_detail") && assign.includes("!isMembershipHold(s.contrib_detail)"));
+  const chart = read("src/app/api/chart/route.ts");
+  assert.ok(chart.includes("isMembershipHold(r.contrib_detail)") && chart.includes("shownVisible"));
 });
 
 test("② DB 스키마 변경 없음 — 마이그레이션 0 · 기존 27곡/기존 rights_declarations 행 형태 그대로", () => {
-  // 2027-01-02 이후 새 SQL 마이그레이션이 없어야 한다(이 작업은 스키마를 바꾸지 않는다)
   const migDir = path.join(ROOT, "..", "supabase", "migrations");
   const names = fs.readdirSync(migDir).sort();
-  const newMigrations = names.filter((n) => /^2027010[2-9]|^202701[1-9]|^2027[1-9]/.test(n));
+  // 파일 이름이 날짜(YYYY-MM-DD_… 또는 YYYYMMDD_…)로 시작하면 2027-01-02 이후인지로 새 마이그레이션을 잡는다
+  const newMigrations = names.filter((n) => {
+    const m = n.match(/^(\d{4})-?(\d{2})-?(\d{2})/);
+    if (!m) return false;
+    return `${m[1]}${m[2]}${m[3]}` >= "20270102";
+  });
   assert.deepEqual(newMigrations, [], `DB 스키마 마이그레이션이 새로 생겼습니다: ${newMigrations.join(", ")}`);
   const schema = fs.readFileSync(path.join(ROOT, "..", "supabase", "schema.sql"), "utf8");
   assert.ok(schema.includes("no_trust_contract boolean not null default true"));
   assert.ok(schema.includes("check (no_infringement and no_trust_contract)")); // 그대로 — 거짓 저장 불가
-  // v2 답 저장소는 이미 있는 songs.contrib_detail(JSONB) — 2026-12-20 마이그레이션에서 추가된 기존 컬럼
   const directing = fs.readFileSync(path.join(migDir, "2026-12-20_sound_directing_history.sql"), "utf8");
   assert.ok(directing.includes("add column if not exists contrib_detail jsonb"));
 });
 
-test("② 악보 전용 판별 — 비회원(v1 policy) · 회원(v2 contrib_detail) 모두 악보 전용으로 잡힌다", async () => {
+test("② 악보 전용 판별 — 비회원(v1 policy) · 회원(v2 contrib_detail) 모두 악보 전용으로 잡힌다 · 조회문이 contrib_detail 을 읽는다", async () => {
   assert.equal(isScoreOnlyDetail({ rightsDeclaration: { purpose: "score" } }), true);
   assert.equal(isScoreOnlyDetail({ rightsDeclaration: { purpose: "review" } }), false);
   assert.equal(isScoreOnlyDetail(null), false);
@@ -249,16 +414,20 @@ test("② 악보 전용 판별 — 비회원(v1 policy) · 회원(v2 contrib_det
   });
   assert.equal(await isScoreOnlySong(fakeDb({ policy_version: SCORE_ONLY_POLICY }), "a"), true);
   assert.equal(await isScoreOnlySong(fakeDb({ policy_version: RIGHTS_POLICY_VERSION }), "a"), false);
-  // 회원·가입 예정·모름(v2)은 rights_declaration_id 가 null 이다 — contrib_detail 로 판별
   assert.equal(await isScoreOnlySong(fakeDb(null), null, { rightsDeclaration: { purpose: "score", membership: "komca" } }), true);
   assert.equal(await isScoreOnlySong(fakeDb(null), null, { rightsDeclaration: { purpose: "review", membership: "komca" } }), false);
   assert.equal(await isScoreOnlySong(fakeDb(null), null, undefined), false);
-  // 두 호출부(PUT 완료 · advance)가 contrib_detail 을 넘긴다
-  assert.ok(read("src/app/api/songs/upload/route.ts").includes("isScoreOnlySong(db, row.rights_declaration_id, row.contrib_detail)"));
-  assert.ok(read("src/app/api/songs/[id]/advance/route.ts").includes("isScoreOnlySong(db, row.rights_declaration_id, row.contrib_detail)"));
+  // 두 호출부(PUT 완료 · advance)가 contrib_detail 을 넘기고, 조회문은 select("*") 라 contrib_detail 을 포함한다
+  const putRoute = read("src/app/api/songs/upload/route.ts");
+  const advance = read("src/app/api/songs/[id]/advance/route.ts");
+  assert.ok(putRoute.includes("isScoreOnlySong(db, row.rights_declaration_id, row.contrib_detail)"));
+  assert.ok(advance.includes("isScoreOnlySong(db, row.rights_declaration_id, row.contrib_detail)"));
+  const putStart = putRoute.indexOf("export async function PUT");
+  assert.ok(putRoute.slice(putStart).includes(".select(\"*\").eq(\"id\", songId).eq(\"user_id\", session.user.id).maybeSingle()"), "PUT 곡 조회가 select('*') 가 아닙니다");
+  assert.ok(advance.includes("db.from(\"songs\").select(\"*\").eq(\"id\", id).eq(\"user_id\", session.user.id).maybeSingle()"), "advance 곡 조회가 select('*') 가 아닙니다");
 });
 
-test("② 화면(내 방·악보)이 새 권리 확인 상자를 쓰고, 옛 체크박스·옛 값 전송이 사라졌다", () => {
+test("② 화면(내 방·악보)이 새 권리 확인 상자를 쓰고, 곡이 바뀌면 답·동의를 비운다", () => {
   const room = read("src/components/RoomView.tsx");
   assert.ok(room.includes("<RightsConfirmBox"));
   assert.ok(room.includes("rights: buildRightsPayload(rightsAnswers, rightsConsent)"));
@@ -267,16 +436,23 @@ test("② 화면(내 방·악보)이 새 권리 확인 상자를 쓰고, 옛 체
   assert.equal(room.includes("agreeTrust"), false, "RoomView 에 옛 agreeTrust 상태가 남았습니다");
   const scoreStudio = read("src/components/ScoreStudioView.tsx");
   assert.ok(scoreStudio.includes("<RightsConfirmBox"));
+  assert.ok(scoreStudio.includes("validateRightsAnswers(rightsAnswers, rightsConsent, \"score\")"));
   assert.equal(scoreStudio.includes("noTrustContract: true"), false);
+  const reset = scoreStudio.slice(scoreStudio.indexOf("function resetSongInputs()"), scoreStudio.indexOf("function resetSongInputs()") + 900);
+  assert.ok(reset.includes("setRightsAnswers(initialRightsAnswers())"));
+  assert.ok(reset.includes("setRightsConsent(initialRightsConsent())"));
 });
 
 /* ------------------------------------------------------------------ */
 /* ③ "작업 과정 기록" 통일 · 순위 의미 안내                               */
 /* ------------------------------------------------------------------ */
-test("③ '작업 과정 기록' 명칭 통일 — 내 방·스튜디오·사운드 디렉팅 라이브러리", () => {
+test("③ '작업 과정 기록' 명칭 통일 — 내 방·스튜디오·사운드 디렉팅 라이브러리 · 지문 문구", () => {
   const room = read("src/components/RoomView.tsx");
   assert.ok(room.includes("작업 과정 기록 — 내 믹싱·마스터링(사운드 디렉팅) 이력"));
   assert.ok(room.includes("작업 과정 기록입니다 — 법적 효력을 보장하지 않으며"));
+  assert.ok(room.includes("파일 지문 (내용 변경 확인용 · SHA-256)"));
+  assert.equal(room.includes("기록 시점 지문"), false);
+  assert.ok(room.includes("해시만으로 작성 시각이나 창작자를 증명하지는 않으므로"));
   const studio = read("src/components/studio/StudioView.tsx");
   assert.ok(studio.includes("작업 과정 기록 미리보기"));
   assert.ok(studio.includes("🎛️ 작업 과정 기록(사운드 디렉팅) 이력"));
@@ -284,8 +460,11 @@ test("③ '작업 과정 기록' 명칭 통일 — 내 방·스튜디오·사운
   assert.ok(lib.includes("작업 과정 기록(사운드 디렉팅"));
 });
 
-test("③ 공정차트·블라인드에 순위 의미 안내 1줄 — 중복 없이 정확한 문구", () => {
-  assert.equal(RANKING_DISCLAIMER, "순위는 음악 감상 선호 결과이며 저작권·신탁 인정 여부와 무관합니다.");
+test("③ 공정차트·블라인드에 순위 의미 안내 1줄 — 점수 구성(심사 점수·재생 기록)과 사실을 맞추고 중복 없음", () => {
+  assert.ok(RANKING_DISCLAIMER.includes("저작권·신탁 인정 여부와 무관합니다"));
+  assert.ok(RANKING_DISCLAIMER.includes("심사 점수") && RANKING_DISCLAIMER.includes("재생 기록"));
+  assert.ok(RANKING_DISCLAIMER.includes("음악 감상 선호"));
+  assert.equal(RANKING_DISCLAIMER.includes("선호 결과이며"), false, "차트는 점수 합산이라 '선호 결과'만으로 적으면 사실과 다릅니다");
   const chart = read("src/components/ChartView.tsx");
   assert.ok(chart.includes("data-chart-ranking-notice"));
   assert.ok(chart.includes("RANKING_DISCLAIMER"));
@@ -294,10 +473,9 @@ test("③ 공정차트·블라인드에 순위 의미 안내 1줄 — 중복 없
   assert.ok(blind.includes("data-blind-ranking-notice"));
   assert.ok(blind.includes("RANKING_DISCLAIMER"));
   assert.equal(blind.split("{RANKING_DISCLAIMER}").length - 1, 1, "블라인드에 안내가 중복으로 들어갔습니다");
-  // 예전 안내 문구가 이미 같은 뜻으로 있지 않다(중복 정리 불필요 확인)
   for (const f of FILES) {
-    if (f.rel === "src/lib/ai-notice.ts") continue; // 단일 출처 본체
-    assert.equal(f.code.includes("순위는 음악 감상 선호 결과"), false, `${f.rel} 에 같은 문구가 하드코딩됐습니다`);
+    if (f.rel === "src/lib/ai-notice.ts") continue;
+    assert.equal(f.code.includes("순위는 음악 감상 선호"), false, `${f.rel} 에 같은 문구가 하드코딩됐습니다`);
   }
 });
 
@@ -314,6 +492,8 @@ test("④ 가사·프롬프트 도우미 — 사전 고지 1줄 + AI가 만든 �
   assert.ok(helper.includes("data-sph=\"export-ai-notice\""));
   assert.ok(helper.includes("AI_EXPORT_NOTICE"));
   assert.ok(helper.includes("const aiExportGenerated = Boolean(aiLyrics) || hasAiStylePrompt;"));
+  const css = read("src/app/globals.css");
+  assert.ok(css.includes(".sph-ai-prenotice"));
 });
 
 test("④ 내보내기(TXT·DOCX) — AI가 만든 초안이면 하단에 표시 1줄, 아니면 안 붙는다", () => {
@@ -330,50 +510,69 @@ test("④ 내보내기(TXT·DOCX) — AI가 만든 초안이면 하단에 표시
   assert.equal(plainDocx.includes(AI_EXPORT_NOTICE), false);
 });
 
-test("④ 다른 생성형 AI 화면 — AI 영어 가사 번역 · AI 받아쓰기 · CS AI 답변에도 고지", () => {
+test("④ 다른 생성형 AI 화면 — AI 영어 가사 번역 · AI 받아쓰기(사전 고지+결과 표시) · CS AI 답변에도 고지", () => {
   const video = read("src/components/VideoPanel.tsx");
   assert.ok(video.includes("data-video-translate-notice"));
   assert.ok(video.includes("AI_PRE_NOTICE"));
   assert.ok(video.includes("AI가 만든 초안입니다. 사용 전 직접 확인·수정해 주세요."));
   const lyricsCopy = read("src/lib/score/lyrics-flow-copy.ts");
   assert.ok(lyricsCopy.includes("이 기능은 생성형 AI를 사용합니다. AI가 만든 초안이니 사용 전 직접 확인·수정해 주세요."));
+  const fullLyrics = read("src/components/FullLyricsImport.tsx");
+  assert.ok(fullLyrics.includes("AI가 만든 초안입니다. 받아쓴 글자가 틀리지 않았는지 직접 확인·수정해 주세요."), "AI 받아쓰기 결과 표시가 있어야 합니다");
   const cs = read("src/components/CsView.tsx");
   assert.ok(cs.includes("data-cs-ai-notice"));
   assert.ok(cs.includes("생성형 AI가 만든 초안"));
-  // AI 기본법 시행일은 2026-01-22 — 2027-01-22 로 잘못 쓰지 않는다
   const terms = read("src/app/terms/page.tsx");
   assert.ok(terms.includes("2026년 1월 22일 시행"));
   assert.equal(terms.includes("2027년 1월 22일"), false);
 });
 
 /* ------------------------------------------------------------------ */
-/* ⑤ 약관 · CS 안내                                                      */
+/* ⑤ 약관 · 개인정보 · CS 안내                                           */
 /* ------------------------------------------------------------------ */
-test("⑤ 약관 — 제7조(신탁·권리 확인·AI 활용 고지) + 제7조의2(생성형 AI 고지) + '작업 과정 기록' 명칭", () => {
+test("⑤ 약관 — 제7조(신탁·권리 확인·AI 활용 고지·공개 보류) + 제7조의2(생성형 AI 고지) + 공지일과 시행일 분리", () => {
   const terms = read("src/app/terms/page.tsx");
   for (const must of [
     "제7조 (창작물의 권리, 권리 확인 및 AI 활용 고지)",
     "음저협(KOMCA)·함저협(KOSCAP)",
-    "신탁계약을 맺었는지 여부",
+    "신탁계약을 맺었는지 여부와 타사 독점계약 여부",
     "AI 활용 영역",
     "사용한 AI 도구와 요금제",
+    "AI 활용 방식",
     "창작 과정 기록 보유 여부",
+    "공개 차트·매장 BGM에 올리지 않을 수 있습니다",
     "제7조의2 (생성형 인공지능 이용 고지)",
     "생성형 인공지능",
     "작업 과정 기록 보관",
+    "개정 공지일: 2027년 1월 2일",
+    "개정 시행일: 2027년 2월 1일",
+    "매장 BGM 플레이리스트(법무 검토 완료 후 제공",
   ]) {
     assert.ok(terms.includes(must), `약관에 「${must}」 가 없습니다`);
   }
   assert.equal(terms.includes("창작 기여 이력 보관"), false);
   assert.equal(terms.includes("4개 단체"), false);
+  // 개정 약관을 고친 날 바로 시행하지 않는다(공지일 < 시행일, 7일 이상)
+  const notice = terms.match(/개정 공지일: 2027년 1월 2일 · 개정 시행일: 2027년 (\d+)월 (\d+)일/);
+  assert.ok(notice, "공지일·시행일 표기가 없습니다");
 });
 
-test("⑤ CS AI 사실 근거 — 두 협회·회원 여부·보장 아님·AI 고지로 갱신(가격 숫자는 그대로)", () => {
+test("⑤ 개인정보처리방침 — 권리·AI 활용 확인 응답(협회 여부·AI 도구·창작 메모) 수집 항목에 반영", () => {
+  const privacy = read("src/app/privacy/page.tsx");
+  assert.ok(privacy.includes("권리·AI 활용 확인 응답"));
+  assert.ok(privacy.includes("음저협·함저협 신탁계약 여부"));
+  assert.ok(privacy.includes("사용한 AI 도구·요금제·활용 방식"));
+  assert.ok(privacy.includes("직접 창작 메모"));
+});
+
+test("⑤ CS AI 사실 근거 — 두 협회·회원 여부·보장 아님·공개 보류·AI 고지로 갱신(가격 숫자는 그대로)", () => {
   const cs = read("src/lib/cs-ai.ts");
   assert.ok(cs.includes("음저협(KOMCA)·함저협(KOSCAP) 신탁계약(회원) 여부"));
   assert.ok(cs.includes("등록을 대행하지 않으며 등록이나 저작권 인정을 보장하지 않습니다"));
   assert.ok(cs.includes("매장 BGM은 현재 제공하지 않으며 신청·결제도 받지 않습니다"));
+  assert.ok(cs.includes("권리자가 음저협·함저협 회원이거나 가입 예정·모름인 곡은"));
   assert.ok(cs.includes("생성형 AI가 만든 초안"));
+  assert.ok(cs.includes("파일 지문(내용 변경 확인용, SHA-256)"));
   assert.equal(cs.includes("4개 단체에 신탁되지 않았고"), false);
   assert.ok(cs.includes("5,900원") && cs.includes("9,900원"), "매장 BGM 예정 요금 숫자는 그대로 둡니다");
 });

@@ -313,6 +313,9 @@ export function ScoreStudioView() {
     setSongSeq((n) => n + 1);
     bpmAuto.resetForNewSong();
     hadSongRef.current = false;
+    /* 곡이 바뀌면 앞 곡의 권리·AI 활용 확인 답과 동의도 비운다(앞 곡 답이 새 곡에 남지 않게) */
+    setRightsAnswers(initialRightsAnswers());
+    setRightsConsent(initialRightsConsent());
   }
 
   /** 🎧 음원 파일에서 예상 BPM 추정(Web Audio) — 직접 넣은 값이 있으면 덮지 않는다 */
@@ -478,7 +481,7 @@ export function ScoreStudioView() {
       setErr(VOCAL_STEM_GATE_NOTICE);
       return;
     }
-    const rightsError = validateRightsAnswers(rightsAnswers, rightsConsent);
+    const rightsError = validateRightsAnswers(rightsAnswers, rightsConsent, "score");
     if (rightsError) {
       setErr(rightsError);
       return;
