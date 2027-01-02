@@ -19,7 +19,31 @@ Next.js 쪽 AUDIO_ENGINE_URL 에 그 주소를 넣고 AUDIO_ENGINE_PROVIDER=moda
 """
 from __future__ import annotations
 
+import os
+import subprocess
+
 import modal
+
+
+def _engine_commit() -> str:
+    """배포 시점의 git short SHA (이미지에 굳혀 /health engine.commit 으로 보인다).
+
+    git 이 없는 곳(스냅샷 배포 등)에서는 "unknown". 비밀값이 아니다.
+    """
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=os.path.dirname(os.path.abspath(__file__)),
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        ).strip()
+        return out or "unknown"
+    except Exception:
+        return "unknown"
+
+
+ENGINE_COMMIT = _engine_commit()
 
 app = modal.App("kaim-audio-engine")
 
@@ -31,6 +55,7 @@ image = (
         "uvicorn[standard]==0.34.0",
         "pydantic==2.10.4",
         "httpx==0.28.1",
+        "python-multipart==0.0.20",
         "numpy==1.26.4",
         "scipy==1.14.1",
         "soundfile==0.12.1",
@@ -41,6 +66,8 @@ image = (
         "torch==2.5.1",
         "torchaudio==2.5.1",
     )
+    # 배포 커밋을 이미지에 굳힌다 (/health engine.commit) — 비밀값 아님
+    .env({"KAIM_ENGINE_COMMIT": ENGINE_COMMIT})
     # 로컬 모듈을 이미지에 포함
     .add_local_dir(".", remote_path="/app", copy=True)
 )

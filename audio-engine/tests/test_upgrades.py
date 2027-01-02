@@ -400,7 +400,9 @@ def test_render_report_contains_upgrade_fields(tmp_path):
     assert r["upgrades"]["deharsh_db"] == r["applied"]["deharsh_db"]
     assert r["applied"]["other_gain_db"] == 0.0  # simple 모드는 스템 감쇄 없음
     assert r["applied"]["dynamic_breathing"]["applied"] is True
-    assert r["engine"] == "kaim-audio-engine 0.3.0"
+    from version import engine_label
+
+    assert r["engine"] == engine_label()
     # 음량 맞춤 A/B 용 평탄한 서버 리포트 필드 (input.lufs / output.lufs 와 동일)
     assert r["input_lufs"] == r["input"]["lufs"] and r["input_lufs"] is not None
     assert r["output_lufs"] == r["output"]["lufs"] and r["output_lufs"] is not None
@@ -453,6 +455,8 @@ def test_health_reports_upgrades_and_version():
     from fastapi.testclient import TestClient
 
     body = TestClient(main.app).get("/health").json()
-    assert body["version"] == "0.3.0"
+    from version import ENGINE_VERSION
+
+    assert body["version"] == ENGINE_VERSION
     assert "dynamic-breathing-v1" in body["upgrades"]
     assert "stem-alias-v1" in body["upgrades"]

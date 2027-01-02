@@ -359,6 +359,16 @@ python -m pytest tests -q        # 레퍼런스 매칭 품질·피치 엔진 분
 - **2026-12-27 임시 정책**: 유튜브 업로드 오픈 전까지 경로 ③ 완성본 MP4 등록은 **월 제작 횟수에서 제외**(`video_reserve` 의 `v_complete_exempt` · `VIDEO_COMPLETE_MONTHLY_EXEMPT`, `supabase/migrations/20261227_03_kaimusic_video_complete_free.sql`). 하루 3곡·동시 1건·500MB 상한·MP4/해상도/오디오 검증은 그대로.
 - 검증: `kaimusic-video/engine/test_video_engine.py`(ffmpeg 실렌더 포함), `frontend/tests/video-lyrics.test.mjs`·`frontend/tests/video-limits.test.mjs` (`node --test`), `tsc --noEmit`, `npm run build`.
 
+## 12. 회귀 방지 하드닝 · GitHub Actions CI (2027-01-02)
+
+- `.github/workflows/ci.yml` — `main` push·PR 마다 **frontend(Node 20: `npm ci` → `tsc --noEmit` → `npm test` → `next build`)** 와
+  **audio-engine(Python 3.11: `pytest`)** 가 자동 실행된다.
+- `frontend/tests/copy-drift-guard.test.mjs` — `plans.ts` 단일 출처와 모순되는 "무제한"·구 베타 종료일·옛 요금 문구를 커밋 전에 차단.
+- `audio-engine/tests/test_hardening_invariants.py`·`test_hardening_contract.py` — EQ 제로위상 2배 적용 금지(±0.1 dB)·2스템 MR 모노 보존(RMS>0.1)·
+  `AUDIO_VERIFY_FAILED`/이용 횟수 복구 계약·의존성 정확 핀(`==`)·`/health` 진단(비밀값 비노출)·AI MIX MASTERING 호환.
+- 엔진 버전은 `audio-engine/version.py` 한 곳(`0.3.1`), `/health` 에 `engine{name,version,commit}`·`safety{...}` 를 노출한다.
+- 상세·롤백 절차: [`docs/HARDENING_20270102.md`](docs/HARDENING_20270102.md)
+
 ---
 
 문의: 이지코리아 주식회사 · K-AI MUSIC / 한국AI음악협회

@@ -44,9 +44,19 @@ from pydantic import BaseModel, Field
 
 from analysis import analyze_file
 from dsp import available_pitch_engine
-from pipeline import QualityVerificationError, render, verify_output
+from pipeline import (
+    MAX_LIMITING_DB,
+    MAX_QUALITY_RETRIES,
+    QualityVerificationError,
+    render,
+    verify_output,
+)
+from version import ENGINE_NAME, ENGINE_VERSION
 
-APP_VERSION = "0.3.0"
+# 버전 문자열은 version.py 한 곳에서만 관리한다 (리포트의 engine 문자열과 같은 값).
+APP_VERSION = ENGINE_VERSION
+# 배포 이미지의 커밋 해시 — modal_app.py 가 배포 시점의 git short SHA 를 KAIM_ENGINE_COMMIT 으로 넣는다.
+ENGINE_COMMIT = os.environ.get("KAIM_ENGINE_COMMIT", "").strip() or "unknown"
 ENGINE_API_KEY = os.environ.get("ENGINE_API_KEY", "").strip()
 CALLBACK_SECRET = os.environ.get("WORKER_CALLBACK_SECRET", "").strip()
 MAX_INPUT_BYTES = int(os.environ.get("MAX_INPUT_BYTES", str(400 * 1024 * 1024)))
@@ -407,6 +417,12 @@ def health() -> dict[str, Any]:
     return {
         "ok": True,
         "version": APP_VERSION,
+        # 엔진 식별 — 이름·버전·배포 커밋(비밀값 아님). 파이프라인 리포트의 engine 문자열과 같은 버전.
+        "engine": {
+            "name": ENGINE_NAME,
+            "version": ENGINE_VERSION,
+            "commit": ENGINE_COMMIT,
+        },
         "gpu": gpu,
         "separator": os.environ.get("STEM_SEPARATOR", "auto"),
         "api_key_required": bool(ENGINE_API_KEY),
@@ -418,6 +434,20 @@ def health() -> dict[str, Any]:
         "upgrades": "dynamic-breathing-v1,adaptive-cleanup-v1,stem-alias-v1,eq-linear-halfgain-v1,quick-mr-instrumental-v1,quality-verify-retry-v1",
         "run_sync": RUN_SYNC,
         "callback_signing": bool(CALLBACK_SECRET),
+        # 안전 플래그는 켜짐/꺼짐(bool)만 노출한다 — 키·시크릿 값은 절대 담지 않는다.
+        "safety": {
+            "api_key_required": bool(ENGINE_API_KEY),
+            "callback_signing": bool(CALLBACK_SECRET),
+            "file_urls_allowed": ALLOW_FILE_URLS,
+            "run_sync": RUN_SYNC,
+            "render_spawner_configured": _RENDER_SPAWNER is not None,
+            "download_hosts_locked": bool(ALLOWED_DOWNLOAD_HOSTS.strip()),
+            "callback_hosts_locked": bool(ALLOWED_CALLBACK_HOSTS.strip()),
+            "strict_quality_default": True,
+            "quality_retries_max": MAX_QUALITY_RETRIES,
+            "max_limiting_db": MAX_LIMITING_DB,
+            "verify_error_code": "AUDIO_VERIFY_FAILED",
+        },
     }
 
 

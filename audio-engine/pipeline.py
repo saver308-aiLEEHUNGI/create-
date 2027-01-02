@@ -47,6 +47,7 @@ from enhancements import (
 )
 from instruments import estimate_bpm, estimate_root, render_instruments
 from separator import center_cancel, separate_six_stems
+from version import engine_label
 
 ProgressCb = Callable[[int], None]
 
@@ -510,7 +511,7 @@ def render(
     report: dict[str, Any] = {
         "mode": mode,
         "applied": {},
-        "engine": "kaim-audio-engine 0.3.0",
+        "engine": engine_label(),
     }
 
     step(10)
