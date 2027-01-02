@@ -7,6 +7,7 @@ import { ScoreBoxPicker } from "@/components/ScoreBoxPicker";
 import { apiFetch, errorMessage } from "@/lib/client-api";
 import { BLIND_DUE_HOURS, formatRemaining, isDueExpired } from "@/lib/review-assignment";
 import { BLIND_CRITERIA } from "@/lib/types";
+import { RANKING_DISCLAIMER } from "@/lib/ai-notice";
 
 interface TrackInfo {
   songId: string;
@@ -610,6 +611,9 @@ export function BlindView() {
               <li>배정 후 3일(72시간) 안에 완료하지 않으면 만료되어 다른 평가단에게 재배정됩니다.</li>
             </ul>
             <p className="mt-1.5 text-[0.68rem] text-muted">채점 기준: 1점(별로) · 5점(보통) · 10점(최고)</p>
+            <p className="mt-1 text-[0.68rem] leading-relaxed text-muted" data-blind-ranking-notice>
+              ℹ️ {RANKING_DISCLAIMER}
+            </p>
           </Card>
         </>
       )}

@@ -21,8 +21,9 @@ import {
 import type { OutputMode, StudioMode } from "./types";
 
 /**
- * 🎛️ 사운드 디렉팅(믹싱·마스터링 인간 기여) 기록
+ * 🎛️ 작업 과정 기록(사운드 디렉팅 — 믹싱·마스터링 조절 내역)
  * - 장르 기본 프리셋(기본값)과 실제 요청값을 비교해, 사용자가 직접 조절한 항목만 정직하게 센다.
+ * - 이 기록은 작업 과정을 남기는 것이며 저작권 인정·협회 등록을 보장하지 않는다.
  * - 브라우저(StudioView 미리보기)와 서버(/api/studio/process · /api/songs/upload)가 같은 함수를 쓴다.
  */
 

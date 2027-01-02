@@ -569,7 +569,7 @@ export default function ScorePanel({
       </details>
 
       <label className="flex items-start gap-1.5 text-[0.76rem]">
-        <input type="checkbox" className="mt-0.5" checked={ok1} onChange={(e) => setOk1(e.target.checked)} /> 내가 권리를 가진 곡입니다.
+        <input type="checkbox" className="mt-0.5" checked={ok1} onChange={(e) => setOk1(e.target.checked)} /> 내가 권리를 가진 곡입니다. (음저협·함저협 등 신탁계약 여부와 AI 활용 내용을 사실대로 확인했고, 협회에 가입·등록하거나 권리관계가 바뀌면 미리 알리겠습니다)
       </label>
       <label className="flex items-start gap-1.5 text-[0.76rem]">
         <input type="checkbox" className="mt-0.5" checked={ok2} onChange={(e) => setOk2(e.target.checked)} /> 조금 틀릴 수 있는 초안이며, 완성된 뒤 직접 고쳐 저장할 수 있다는 점과 지원하지 않는 곡 안내를 읽었습니다.

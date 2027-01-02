@@ -37,7 +37,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     if (error) return serverFail("song_query_failed", error);
     if (!row) return fail(404, "song_not_found", "곡을 찾을 수 없습니다.");
 
-    if (await isScoreOnlySong(db, row.rights_declaration_id)) {
+    if (await isScoreOnlySong(db, row.rights_declaration_id, row.contrib_detail)) {
       return fail(409, "score_only_song", "악보용으로만 올린 곡이라 심사에 접수되지 않았어요. 심사를 받으려면 내 방의 [심사 업로드]에서 권리 서약을 작성해 올려 주세요.");
     }
 

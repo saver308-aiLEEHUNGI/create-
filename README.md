@@ -97,7 +97,7 @@ npm run dev                        # http://localhost:3000
 | 테이블 | 핵심 |
 |---|---|
 | `users` | `plan`(free/general/silver/gold/store_basic/store_pro), `role`(member/expert/store_owner/admin), `points`, `pending_points`, `trust_declared_at` |
-| `rights_declarations` | 문답형 권리 서약 **이력** — 유료 AI 플랜, 창작 기여 범위, 기발매/Content ID, 4개 신탁단체 미신탁, 허위 기재 책임 동의 |
+| `rights_declarations` | 문답형 권리·AI 활용 확인 **이력** (v2 2027-01-02~) — 음저협·함저협 신탁계약(회원) 여부, 가사·작곡·편곡별 기여, AI 도구·요금제·공식 다운로드, 기발매/Content ID, 허위 기재 책임 동의. 회원·가입 예정·모름은 `no_trust_contract` 를 거짓으로 저장할 수 없어(DB CHECK 그대로) 이 행을 만들지 않고 `songs.contrib_detail.rightsDeclaration`(JSONB)에만 남긴다 |
 | `songs` | `wav_key`(R2), `youtube_url`, `stage` 1~5, `ai_score`, `blind_score`, `top_pct`, `expert_score`, `final_grade`, `chart_score` |
 | `studio_jobs` | `mode`(simple/quick_pro/master_pro), `params` JSONB(EQ·LUFS·스템·악기·키·위상), `result_key`, `report` |
 | `blind_reviews` | 5인 · 90초(제약조건으로 강제) · 4항목 1~10점, 본인 곡 차단 트리거 |

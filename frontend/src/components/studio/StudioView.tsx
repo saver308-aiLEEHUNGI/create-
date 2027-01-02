@@ -545,7 +545,7 @@ export function StudioView() {
   const hasSource = mode === "simple" ? !!(simpleFile || hubSong) : !!(vocalFile && instFile);
   const currentStep: StudioStep = job ? 3 : hasSource ? 2 : 1;
   const betaActive = isFreeBetaActive();
-  // 🎛️ 지금 설정으로 기록될 사운드 디렉팅(인간 기여) 미리보기 — 서버와 같은 함수 사용
+  // 🎛️ 지금 설정으로 기록될 작업 과정 기록(사운드 디렉팅) 미리보기 — 서버와 같은 함수 사용
   const directingPreview = collectSoundDirecting(buildRequest({}), "kaim_studio");
 
   const report = (job?.report ?? null) as
@@ -961,9 +961,9 @@ export function StudioView() {
           {error ? <Alert tone="error">{error}</Alert> : null}
           {notice ? <Alert tone="info">{notice}</Alert> : null}
 
-          {/* 🎛️ 사운드 디렉팅(인간 기여) 미리보기 — 시작 시 내 방 이력에 자동 기록 */}
+          {/* 🎛️ 작업 과정 기록(사운드 디렉팅) 미리보기 — 시작 시 내 방 이력에 자동 기록 */}
           <div className="step-box flex flex-col gap-1 text-[0.74rem]" data-mix="studio-preview">
-            <b>🎛️ 사운드 디렉팅 기록 미리보기</b>
+            <b>🎛️ 작업 과정 기록 미리보기</b>
             <p className="leading-relaxed">
               <span className={`tag ${directingPreview.manualCount >= 2 ? "tag-sel" : ""}`} data-mix="studio-badge">
                 {directingPreview.manualCount >= 2
@@ -975,7 +975,7 @@ export function StudioView() {
               <span data-mix="studio-summary">{directingPreview.summary}</span>
             </p>
             <span className="text-muted">
-              마스터링을 시작하면 이 조절 내역이 <b className="text-ink">내 방 → 🎛️ 내 믹싱·마스터링(사운드 디렉팅) 이력</b>에 자동 기록됩니다.
+              마스터링을 시작하면 이 조절 내역이 <b className="text-ink">내 방 → 🎛️ 작업 과정 기록(사운드 디렉팅) 이력</b>에 자동 기록됩니다.
             </span>
           </div>
 

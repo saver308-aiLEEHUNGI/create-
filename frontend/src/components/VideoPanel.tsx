@@ -53,6 +53,7 @@ import { FULL_LYRICS_GATE_REASON, FullLyricsImportBox } from "./FullLyricsImport
 import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gate";
 import { loadSongLyrics, loadSongTimedLyrics, saveSongLyrics, saveSongTimedLyrics, timedLyricsMatchLyrics, type TimedLyricsSource } from "@/lib/lyrics-memory";
 import type { TimedLyricLine } from "@/lib/score/lyrics-file";
+import { AI_PRE_NOTICE } from "@/lib/ai-notice";
 
 export const VIDEO_NOTICE = {
   title: "3~6분 완곡 가사 영상(180~360초) · 16:9 1920×1080 30fps MP4 · 한·영 2줄 자막 · 배경 80종",
@@ -506,7 +507,7 @@ export default function VideoPanel({
       });
       if (r.ok && r.data?.lines) {
         setLyricsEn(r.data.lines.join("\n"));
-        setTranslateMsg("✅ 영어 병행 가사를 채웠습니다. 자유롭게 고쳐 주세요.");
+        setTranslateMsg("✅ 영어 병행 가사를 채웠습니다 — AI가 만든 초안입니다. 사용 전 직접 확인·수정해 주세요.");
       } else {
         setTranslateMsg(r.data?.message || (r.data?.code === "no_api_key" ? "AI 번역 API 키가 없어 자동 번역을 쓸 수 없습니다. 영어 병행 가사를 직접 입력해 주세요." : "AI 번역에 실패했습니다. 영어 가사를 직접 입력해 주세요."));
       }
@@ -855,6 +856,9 @@ export default function VideoPanel({
             {translateMsg}
           </p>
         ) : null}
+        <p className="text-[0.68rem] leading-snug text-muted" data-video-translate-notice role="note">
+          🤖 {AI_PRE_NOTICE}
+        </p>
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"

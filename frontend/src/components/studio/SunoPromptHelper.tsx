@@ -23,6 +23,7 @@ import {
   normalizeExternalTitle,
 } from "./suno-external-prompt";
 import { buildSunoExport, buildTxtFile, buildDocxBytes, DOCX_MIME } from "./suno-export";
+import { AI_EXPORT_NOTICE, AI_PRE_NOTICE } from "@/lib/ai-notice";
 
 /* ================================================================== */
 /*  🎹 Suno용 프롬프트 도우미                                           */
@@ -793,6 +794,8 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
   const aiStylePrompt = aiLyrics?.stylePrompt?.trim() ?? "";
   const hasAiStylePrompt = aiStylePrompt.length > 0;
   const effectiveStylePrompt = hasAiStylePrompt ? aiStylePrompt : result.stylePrompt;
+  /* 🤖 AI 기본법 고지 — 생성형 AI(맞춤 작사·맞춤 프롬프트)가 만든 내용이 결과물·내보내기에 들어갔는지 */
+  const aiExportGenerated = Boolean(aiLyrics) || hasAiStylePrompt;
 
   /* 현재 선택된(또는 표시 중인) 주제 칩 id — 접힌 상태에서도 선택된 칩은 놓치지 않게 보여 준다 */
   const activeThemeId = useMemo(() => {
@@ -847,8 +850,9 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
         langLabel: exportLangLabel,
         template: isTemplateOnly,
         instrumental: Boolean(lyricResult?.isInstrumental),
+        aiGenerated: aiExportGenerated,
       }),
-    [savedTitle, hasLyricsBox, lyricResult, editedLyrics, effectiveStylePrompt, result.excludePrompt, exportLangLabel, isTemplateOnly],
+    [savedTitle, hasLyricsBox, lyricResult, editedLyrics, effectiveStylePrompt, result.excludePrompt, exportLangLabel, isTemplateOnly, aiExportGenerated],
   );
 
   function scrollToStep(id: string) {
@@ -881,6 +885,7 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
       langLabel: exportLangLabel,
       template: isTemplateOnly,
       instrumental: Boolean(lyricResult?.isInstrumental),
+      aiGenerated: aiExportGenerated,
     });
     return new Blob([bytes as unknown as BlobPart], { type: DOCX_MIME });
   }
@@ -1849,6 +1854,9 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
             </div>
             <span className="sph-provider-hint">고른 엔진이 오류면 다른 엔진으로 자동 백업</span>
           </div>
+          <p className="sph-ai-prenotice" data-sph="ai-pre-notice" role="note">
+            🤖 {AI_PRE_NOTICE}
+          </p>
           <div className="sph-ai-actions">
             <button
               type="button"
@@ -2273,6 +2281,11 @@ export function SunoPromptHelper({ onGoStep1 }: { onGoStep1?: () => void }) {
         <p className="sph-save-guide" data-sph="file-guide">
           📁 폴더 고르기는 PC 크롬·엣지에서 돼요 — 휴대폰·다른 브라우저에서는 <b>[📄 메모(TXT)로 저장]</b>이나 <b>[📝 문서(DOCX)로 저장]</b>을 누르면 바로 내려받아요.
         </p>
+        {aiExportGenerated ? (
+          <p className="sph-save-msg" data-sph="export-ai-notice" role="note">
+            {AI_EXPORT_NOTICE} (복사·내보내기 아래쪽에도 표시됩니다)
+          </p>
+        ) : null}
 
         {/* 🏠 내 방 보관함에도 보관 */}
         <div className="sph-room-save" data-sph="room-save">

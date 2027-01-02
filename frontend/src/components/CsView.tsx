@@ -137,6 +137,9 @@ export function CsView() {
           답변드리고, 오류·정책 의견·환불·결제 문의는 AI가 1차 접수 안내를 남긴 뒤 운영자가 확인해 답변드립니다. 답변은 이
           페이지의 <b className="text-ink">내 문의 내역</b>에서 바로 확인할 수 있습니다.
         </p>
+        <p className="mt-1.5 text-[0.72rem] leading-relaxed text-muted" data-cs-ai-notice>
+          🤖 AI 답변은 생성형 AI가 만든 초안입니다 — 사용 전 직접 확인해 주세요. 중요한 내용은 운영자가 확인한 답변을 받아 보세요.
+        </p>
       </Card>
 
       <Card>

@@ -2325,6 +2325,15 @@ a.sph-copy {
   align-items: center;
   gap: 8px;
 }
+/* 2027-01-02 AI 기본법 고지 — 생성형 AI 사전 고지 1줄 */
+.sph-ai-prenotice {
+  margin: 0;
+  font-size: 0.7rem;
+  line-height: 1.45;
+  font-weight: 700;
+  color: var(--text);
+  word-break: keep-all;
+}
 .sph-provider-row {
   display: flex;
   flex-wrap: wrap;

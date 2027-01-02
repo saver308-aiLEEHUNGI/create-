@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSession } from "@/components/SessionProvider";
 import { Alert, Card, Empty, Meter, SectionTitle, Spinner, Tag } from "@/components/ui";
 import { LinkedAppLinks } from "@/components/LinkedAppLinks";
+import { RightsConfirmBox } from "@/components/RightsConfirmBox";
 import ScorePanel from "@/components/ScorePanel";
 import VideoPanel from "@/components/VideoPanel";
 import { SongHub } from "@/components/SongHub";
@@ -15,6 +16,14 @@ import { validateVideoDuration } from "@/lib/video/video-limits";
 import { keyShiftLabel } from "@/lib/studio-params";
 import { GENRES, type Song, type StageStatus } from "@/lib/types";
 import { stageLabel } from "@/lib/review-pipeline";
+import {
+  buildRightsPayload,
+  initialRightsAnswers,
+  initialRightsConsent,
+  validateRightsAnswers,
+  type RightsAnswers,
+  type RightsConsent,
+} from "@/lib/rights-confirm";
 
 interface RoomSong {
   song: Song;
@@ -35,12 +44,6 @@ interface StudioJobItem {
   resultKey: string | null;
   createdAt: string;
 }
-
-const CONTRIBUTION = [
-  { id: "full_lyrics_melody", label: "가사·멜로디 대부분 직접 작성" },
-  { id: "partial_edit", label: "AI 초안을 직접 수정·편곡" },
-  { id: "prompt_only", label: "프롬프트 입력 중심" },
-];
 
 /**
  * 내 방 곡 카드의 차트 순위 배지.
@@ -108,7 +111,7 @@ interface LyricsNote {
   genre: string | null;
   mood: string | null;
   source: "ai" | "template";
-  /** 초안 원문 대비 사용자가 직접 고친 비율 (0~100%) — 창작 기여 증빙용 */
+  /** 초안 원문 대비 사용자가 직접 고친 비율 (0~100%) — 작업 과정 기록용 */
   editRatio?: number;
   /** 🔐 공인용 위변조 방지 증빙 해시 (SHA-256) */
   proofHash?: string;
@@ -446,7 +449,7 @@ function ProofHashRow({
   );
 }
 
-/** 💿 유통 신고 도우미 — AI·창작 기여 표기 요약 한 줄 (요약이 이미 항목 수로 시작하면 중복 생략) */
+/** 💿 유통 신고 도우미 — AI 활용·작업 과정 표기 요약 한 줄 (요약이 이미 항목 수로 시작하면 중복 생략) */
 function distroCreditLine(it: MixItem): string {
   const rest = it.summary.replace(/^직접\s*사운드\s*디렉팅\s*\d+항목\s*/, "").trim();
   return `직접 사운드 디렉팅 ${it.manualCount}항목${rest ? ` · ${rest}` : ""}`;
@@ -518,13 +521,9 @@ export function RoomView() {
   const [title, setTitle] = useState("");
   const [genre, setGenre] = useState<string>("발라드");
   const [youtube, setYoutube] = useState("");
-  const [paidAiPlan, setPaidAiPlan] = useState(true);
-  const [contribution, setContribution] = useState("partial_edit");
-  const [releasedElsewhere, setReleasedElsewhere] = useState(false);
-  const [contentId, setContentId] = useState(false);
-  const [agreeRights, setAgreeRights] = useState(false);
-  const [agreeTrust, setAgreeTrust] = useState(false);
-  const [agreePenalty, setAgreePenalty] = useState(false);
+  /* 🔐 권리·AI 활용 확인 (2027-01-02 개편) — 신탁계약(회원) 여부 · 가사/멜로디/편곡별 기여 · AI 도구·요금제·기록 보유 */
+  const [rightsAnswers, setRightsAnswers] = useState<RightsAnswers>(() => initialRightsAnswers());
+  const [rightsConsent, setRightsConsent] = useState<RightsConsent>(() => initialRightsConsent());
   const [jobs, setJobs] = useState<StudioJobItem[]>([]);
   const [pickedJob, setPickedJob] = useState<StudioJobItem | null>(null);
   const [skippedHiRes, setSkippedHiRes] = useState(0);
@@ -730,7 +729,8 @@ export function RoomView() {
     setError(null);
     setMessage(null);
     if (!file && !pickedJob) return setError("WAV 파일을 선택하거나 스튜디오 완료곡을 골라 주세요.");
-    if (!agreeRights || !agreeTrust || !agreePenalty) return setError("권리 서약 3개 항목에 모두 동의해야 업로드할 수 있습니다.");
+    const rightsError = validateRightsAnswers(rightsAnswers, rightsConsent);
+    if (rightsError) return setError(rightsError);
     setUploading(true);
     setUploadPct(0);
     try {
@@ -750,15 +750,7 @@ export function RoomView() {
           filename: file?.name,
           fileSizeBytes: file?.size,
           youtubeUrl: youtube.trim() || undefined,
-          rights: {
-            paidAiPlan,
-            contributionScope: contribution,
-            releasedElsewhere,
-            contentIdRegistered: contentId,
-            noInfringement: true,
-            noTrustContract: true,
-            penaltyAgreed: true,
-          },
+          rights: buildRightsPayload(rightsAnswers, rightsConsent),
         }),
       });
 
@@ -773,9 +765,8 @@ export function RoomView() {
         setPickedJob(null);
         setTitle("");
         setYoutube("");
-        setAgreeRights(false);
-        setAgreeTrust(false);
-        setAgreePenalty(false);
+        setRightsAnswers(initialRightsAnswers());
+        setRightsConsent(initialRightsConsent());
         setOpen(false);
         await load();
         return;
@@ -798,9 +789,8 @@ export function RoomView() {
       setFile(null);
       setTitle("");
       setYoutube("");
-      setAgreeRights(false);
-      setAgreeTrust(false);
-      setAgreePenalty(false);
+      setRightsAnswers(initialRightsAnswers());
+      setRightsConsent(initialRightsConsent());
       setOpen(false);
       await load();
     } catch (err) {
@@ -1034,57 +1024,14 @@ export function RoomView() {
               <input className="field" type="url" value={youtube} onChange={(e) => setYoutube(e.target.value)} placeholder="https://www.youtube.com/watch?v=..." />
             </label>
 
-            <div className="step-box flex flex-col gap-2 text-[0.76rem]">
-              <b>🔐 문답형 권리 서약 (필수)</b>
-              <div className="grid gap-1.5 sm:grid-cols-2">
-                <label className="flex flex-col gap-1">
-                  유료 AI 플랜 사용 여부
-                  <select className="field" value={paidAiPlan ? "yes" : "no"} onChange={(e) => setPaidAiPlan(e.target.value === "yes")}>
-                    <option value="yes">유료 플랜 사용 (영수증 인증 대상)</option>
-                    <option value="no">무료 플랜</option>
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1">
-                  본인 창작 기여 범위
-                  <select className="field" value={contribution} onChange={(e) => setContribution(e.target.value)}>
-                    {CONTRIBUTION.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1">
-                  타 플랫폼 기발매 여부
-                  <select className="field" value={releasedElsewhere ? "yes" : "no"} onChange={(e) => setReleasedElsewhere(e.target.value === "yes")}>
-                    <option value="no">미발매 신곡</option>
-                    <option value="yes">이미 발매 (미신탁이면 가능)</option>
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1">
-                  유튜브 Content ID 등록
-                  <select className="field" value={contentId ? "yes" : "no"} onChange={(e) => setContentId(e.target.value === "yes")}>
-                    <option value="no">등록 안 됨</option>
-                    <option value="yes">등록됨 (매장 BGM만 가능)</option>
-                  </select>
-                </label>
-              </div>
-              <label className="flex items-start gap-1.5">
-                <input type="checkbox" checked={agreeRights} onChange={(e) => setAgreeRights(e.target.checked)} className="mt-0.5" />
-                <span>타인의 가사·멜로디·특정 가수 목소리를 무단 도용하지 않았습니다.</span>
-              </label>
-              <label className="flex items-start gap-1.5">
-                <input type="checkbox" checked={agreeTrust} onChange={(e) => setAgreeTrust(e.target.checked)} className="mt-0.5" />
-                <span>음저협·함저협·음실련·음산협 4개 단체 미신탁 · 타사 독점계약이 없는 곡입니다.</span>
-              </label>
-              <label className="flex items-start gap-1.5">
-                <input type="checkbox" checked={agreePenalty} onChange={(e) => setAgreePenalty(e.target.checked)} className="mt-0.5" />
-                <span>
-                  <b>[필수 서약]</b> 사실과 다를 경우 곡 삭제·자격 정지·정산금/포인트 환수 및 민·형사상 책임이 본인에게 있음에
-                  동의합니다.
-                </span>
-              </label>
-            </div>
+            <RightsConfirmBox
+              answers={rightsAnswers}
+              onChange={setRightsAnswers}
+              consent={rightsConsent}
+              onConsentChange={setRightsConsent}
+              showReleaseFields
+              purpose="review"
+            />
 
             {uploading && uploadPct > 0 ? (
               <div className="flex flex-col gap-1">
@@ -1221,10 +1168,10 @@ export function RoomView() {
         )}
       </Card>
 
-      {/* ============ 🎛️ 내 믹싱·마스터링(사운드 디렉팅) 이력 ============ */}
+      {/* ============ 🎛️ 작업 과정 기록 (내 믹싱·마스터링 사운드 디렉팅 이력) ============ */}
       <Card>
         <SectionTitle
-          title="🎛️ 내 믹싱·마스터링(사운드 디렉팅) 이력"
+          title="🎛️ 작업 과정 기록 — 내 믹싱·마스터링(사운드 디렉팅) 이력"
           right={mixItems.length > 0 ? `${mixItems.length}건 기록됨` : "작업 과정 기록"}
         />
         <div className="mix-guide" data-mix="guide">
@@ -1244,11 +1191,11 @@ export function RoomView() {
           </div>
         ) : null}
         {mixLoading ? (
-          <Spinner label="사운드 디렉팅 이력을 불러오는 중" />
+          <Spinner label="작업 과정 기록을 불러오는 중" />
         ) : mixItems.length === 0 ? (
           <Empty>
-            아직 기록된 믹싱·마스터링 이력이 없습니다. 스튜디오에서 곡을 마스터링하거나 AI MIXMASTER에서 렌더하면 이곳에 사운드
-            디렉팅 이력이 자동 기록됩니다.
+            아직 기록된 믹싱·마스터링 이력이 없습니다. 스튜디오에서 곡을 마스터링하거나 AI MIXMASTER에서 렌더하면 이곳에 작업
+            과정 기록이 자동으로 남습니다.
           </Empty>
         ) : (
           <div className="mt-2 flex flex-col gap-2" data-mix="room-history">
@@ -1339,7 +1286,7 @@ export function RoomView() {
                           </p>
                         </div>
                         <div className="distro-section" data-distro="credit">
-                          <span className="distro-label">🧾 AI·창작 기여 표기 요약</span>
+                          <span className="distro-label">🧾 AI 활용·작업 과정 표기 요약</span>
                           <p className="distro-text" data-distro="summary">
                             {distroCreditLine(it)}
                           </p>

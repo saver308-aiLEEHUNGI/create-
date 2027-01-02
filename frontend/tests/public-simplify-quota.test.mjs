@@ -38,14 +38,18 @@ test("신규 /score — 전용 페이지 + 초간단 3단계(음원 → 부수 �
   }
   assert.ok(scoreStudio.includes('big: "1부"') && scoreStudio.includes('big: "2부"') && scoreStudio.includes('big: "4부"'));
   assert.ok(scoreStudio.includes("혼성 SATB"));
-  // 서버 계약 — 기존 업로드·악보 API 그대로, 권리 서약 필드 그대로
+  // 서버 계약 — 기존 업로드·악보 API 그대로, 권리·AI 활용 확인으로 개편된 권리 서약 상자(RightsConfirmBox)를 쓴다
   assert.match(scoreStudio, /\/api\/songs\/upload/);
   assert.match(scoreStudio, /\/api\/score/);
   assert.match(scoreStudio, /satb: part === "satb"/);
   assert.match(scoreStudio, /duet: part === "duet"/);
-  assert.match(scoreStudio, /noInfringement: true/);
-  assert.match(scoreStudio, /noTrustContract: true/);
-  assert.match(scoreStudio, /penaltyAgreed: true/);
+  assert.match(scoreStudio, /purpose: "score"/);
+  assert.match(scoreStudio, /rights: buildRightsPayload\(rightsAnswers, rightsConsent\)/);
+  assert.match(scoreStudio, /<RightsConfirmBox/);
+  const rightsBox = read("../src/components/RightsConfirmBox.tsx");
+  for (const attr of ["data-rights-membership", "data-rights-agree-rights", "data-rights-agree-trust", "data-rights-agree-notice", "data-rights-agree-penalty"]) {
+    assert.ok(rightsBox.includes(attr), `권리 확인 상자에 ${attr} 가 없습니다`);
+  }
   // 비로그인 — 버튼을 누를 때만 로그인 창 + 안내 문구
   assert.match(scoreStudio, /openLogin\("로그인하면 무료로 악보를 만들어 볼 수 있어요"\)/);
   assert.match(scoreStudio, /data-login-cta/);

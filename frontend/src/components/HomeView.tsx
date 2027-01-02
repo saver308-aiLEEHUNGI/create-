@@ -73,12 +73,12 @@ const GUIDE = [
     body: "1차 AI 청음(즉시) → 2차 회원 블라인드(5인·90초·4항목, 배정 후 최대 3일(72시간) 내 완료) → 3차 진출 판정(점수 있는 곡 30곡 미만: 블라인드 75점 이상 / 30곡 이상: 상위 10%) → 3차 전문가 3인 정밀 심사(배정 후 3일(72시간) 내 완료) → PREMIUM/SELECTED 확정 순서입니다. 3차에 들지 못하면 OPEN 등급이 되며 일반 차트·매장 BGM에는 노출되지 않습니다.",
   },
   {
-    title: "④ 저작권 신탁단체와 문제 없나요?",
-    body: "음저협·함저협·음실련·음산협 4개 단체에 신탁되지 않았고 타사 독점계약이 없는 곡만 등록할 수 있습니다. 타 플랫폼에 이미 발매했더라도 미신탁이면 가능합니다. 다만 2027-01-04부터 음저협의 AI 활용곡 신탁 등록이 시행되므로, 사람이 창작에 기여한 곡은 신탁 여부를 직접 확인해 주세요.",
+    title: "④ 음저협·함저협 회원도 곡을 올릴 수 있나요?",
+    body: "네, 올릴 수 있습니다. 다만 음저협(KOMCA)·함저협(KOSCAP)은 곡이 아니라 사람(창작자) 단위로 앞으로 만들 곡의 권리까지 신탁하는 인별신탁이 원칙이므로, 곡을 따로 등록하지 않았더라도 협회 회원이거나 가입 예정·모름인 경우에는 공개(차트·악보)·매장 BGM 등록 전에 협회에 신탁·등록 여부를 먼저 확인해 주세요. 2027년 1월 4일부터 두 협회가 AI 활용곡 중 사람이 창작한 부분의 등록을 받습니다. 등록 여부는 각 협회가 판단하며, K-AI MUSIC은 등록을 대행하지 않으며 등록이나 저작권 인정을 보장하지 않습니다. 업로드 후 협회에 가입하거나 곡을 등록하게 되면 미리 알려 주세요.",
   },
   {
     title: "⑤ 매장에서 틀면 공연권료를 내나요?",
-    body: `현재 매장 BGM은 법무 검토 중이라 정식 오픈 전입니다. ${BGM_LEGAL.holdDetail} 매장 요금제(월 5,900원~)는 유료 결제·구독 기능이 준비 중이며, 도입 시 상업 이용 안내가 포함됩니다.`,
+    body: `매장 BGM은 현재 제공하지 않으며 신청·결제도 받지 않습니다. ${BGM_LEGAL.holdDetail} 공연권료는 매장의 업종·면적과 실제로 트는 곡의 권리관계에 따라 달라집니다. K-AI MUSIC은 공연권료 면제를 보장하지 않습니다.`,
   },
   {
     title: "⑥ 수익은 어떻게 정산되나요?",
@@ -403,8 +403,8 @@ export function HomeView() {
                 <Card>
                   <SectionTitle title="📘 회원 이용 안내서 (7가지)" right="펼쳐서 확인" />
                   <div className="mt-2 flex flex-col divide-y divide-line">
-                    {GUIDE.map((item) => (
-                      <details key={item.title} className="group py-2.5">
+                    {GUIDE.map((item, i) => (
+                      <details key={item.title} className="group py-2.5" data-faq-index={i + 1}>
                         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[0.83rem] font-bold">
                           {item.title}
                           <span className="text-muted transition group-open:rotate-45">＋</span>

@@ -14,6 +14,11 @@ import { DEMO_UPLOAD_COOKIE, readDemoUploads, serializeDemoUploads } from "@/lib
 import { enforceSurveyGate } from "@/lib/survey-gate";
 import { SCORE_ONLY_POLICY, isScoreOnlySong } from "@/lib/score-only";
 import { collectSoundDirectingFromJob, originalUploadContribution, type SoundDirecting } from "@/lib/sound-directing";
+import {
+  RIGHTS_POLICY_VERSION,
+  buildStoredRights,
+  deriveContributionScope,
+} from "@/lib/rights-confirm";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -59,15 +64,43 @@ function isAdminSession(session: { user: { role: string; admin?: boolean } }): b
 /* POST /api/songs/upload — 업로드 개시(서명 URL 발급 + draft 곡 생성)   */
 /* ------------------------------------------------------------------ */
 
-const rightsSchema = z.object({
-  paidAiPlan: z.boolean(),
-  contributionScope: z.enum(["full_lyrics_melody", "partial_edit", "prompt_only"]),
+/* 🔐 권리·AI 활용 확인 v2 (2027-01-02) — 2027-01-04 음저협(KOMCA)·함저협(KOSCAP) AI 활용곡 등록 시행 대응.
+ *  곡 단위 신탁단체 확인 대신 사람 단위 인별신탁(회원 여부)과 가사·작곡·편곡별 기여, AI 도구·요금제·기록 보유를 받는다. */
+const rightsV2Schema = z.object({
+  policyVersion: z.literal(RIGHTS_POLICY_VERSION).optional(),
+  membership: z.enum(["none", "komca", "koscap", "pending", "unknown"]),
+  lyrics: z.enum(["human", "ai_edited", "ai", "none"]),
+  melody: z.enum(["human", "ai_edited", "ai"]),
+  arrangement: z.enum(["human", "ai_edited", "ai"]),
+  aiTool: z.string().trim().max(120).optional().default(""),
+  aiPlan: z.enum(["paid", "free", "none"]),
+  officialDownload: z.enum(["yes", "no", "unknown"]),
+  originalWork: z.string().trim().max(500).optional().default(""),
+  processRecord: z.enum(["yes", "partial", "no"]),
   releasedElsewhere: z.boolean(),
   contentIdRegistered: z.boolean(),
   noInfringement: z.literal(true),
-  noTrustContract: z.literal(true),
+  trustDeclared: z.literal(true),
+  notGuaranteed: z.literal(true),
   penaltyAgreed: z.literal(true),
 });
+
+/* 예전 화면(문답형 권리 서약 v1)이 보낸 본문 — 새 문항으로 다시 작성하도록 명확한 안내로 거절한다. */
+const rightsLegacySchema = z
+  .object({
+    paidAiPlan: z.boolean(),
+    contributionScope: z.enum(["full_lyrics_melody", "partial_edit", "prompt_only"]),
+    releasedElsewhere: z.boolean(),
+    contentIdRegistered: z.boolean(),
+    noInfringement: z.literal(true),
+    noTrustContract: z.literal(true),
+    penaltyAgreed: z.literal(true),
+  })
+  .passthrough();
+
+const rightsSchema = z.union([rightsV2Schema, rightsLegacySchema]);
+
+type RightsV2Input = z.infer<typeof rightsV2Schema>;
 
 const initSchema = z
   .object({
@@ -99,6 +132,16 @@ export async function POST(req: Request) {
   const parsed = await readJson(req, initSchema);
   if (!parsed.ok) return parsed.response;
   const body = parsed.data;
+
+  // 2027-01-02 개편된 권리·AI 활용 확인(v2)만 받는다 — 예전 문항(곡 단위 신탁단체 확인)으로는 접수하지 않는다.
+  if (!("membership" in body.rights)) {
+    return fail(
+      422,
+      "rights_update_required",
+      "권리 확인 문항이 새로 바뀌었습니다. 페이지를 새로고침한 뒤 새 문항(음저협·함저협 회원 여부 · AI 활용)으로 다시 작성해 주세요.",
+    );
+  }
+  const rights = body.rights as RightsV2Input;
 
   // 2회 사용 후 첫 업로드 전 설문 응답이 필요하다.
   const gate = await enforceSurveyGate(session, req);
@@ -132,29 +175,42 @@ export async function POST(req: Request) {
   try {
     const db = getServiceClient();
 
-    const { data: declaration, error: declError } = await db
-      .from("rights_declarations")
-      .insert({
-        user_id: session.user.id,
-        paid_ai_plan: body.rights.paidAiPlan,
-        contribution_scope: body.rights.contributionScope,
-        released_elsewhere: body.rights.releasedElsewhere,
-        content_id_registered: body.rights.contentIdRegistered,
-        no_infringement: body.rights.noInfringement,
-        no_trust_contract: body.rights.noTrustContract,
-        penalty_agreed_at: new Date().toISOString(),
-        policy_version: body.purpose === "score" && !body.studioJobId ? SCORE_ONLY_POLICY : "2026-12-14",
-      })
-      .select("id")
-      .single();
-    if (declError) return serverFail("rights_insert_failed", declError);
+    // 파생값은 클라이언트 말을 믿지 않고 서버가 다시 계산한다.
+    const contributionScope = deriveContributionScope(rights);
+    const noTrustContract = rights.membership === "none"; // 인별신탁 — 비회원("none")일 때만 참
+    const isScoreOnlyUpload = body.purpose === "score" && !body.studioJobId;
+    const submittedAt = new Date().toISOString();
+    const storedRights = buildStoredRights({ ...rights, policyVersion: RIGHTS_POLICY_VERSION }, body.purpose, submittedAt);
+
+    /* rights_declarations.no_trust_contract 는 NOT NULL + CHECK(참) 이라 회원·가입 예정·모름을 거짓으로 저장할 수 없다(DB 변경 없음).
+     * → 비회원("none")일 때만 기존 컬럼에 기록하고, 그 밖의 답은 songs.contrib_detail.rightsDeclaration(JSONB)에만 남긴다. */
+    let declarationId: string | null = null;
+    if (noTrustContract) {
+      const { data: declaration, error: declError } = await db
+        .from("rights_declarations")
+        .insert({
+          user_id: session.user.id,
+          paid_ai_plan: rights.aiPlan === "paid",
+          contribution_scope: contributionScope,
+          released_elsewhere: rights.releasedElsewhere,
+          content_id_registered: rights.contentIdRegistered,
+          no_infringement: rights.noInfringement,
+          no_trust_contract: true,
+          penalty_agreed_at: submittedAt,
+          policy_version: isScoreOnlyUpload ? SCORE_ONLY_POLICY : RIGHTS_POLICY_VERSION,
+        })
+        .select("id")
+        .single();
+      if (declError) return serverFail("rights_insert_failed", declError);
+      declarationId = declaration?.id ?? null;
+    }
 
     // 스튜디오 완성본을 그대로 접수하는 경우: R2 마스터를 검증한 뒤 불투명 키의 새 사본으로 복사해 연결한다.
     let key: string;
     let fileSize: number | null;
     let studioJobId: string | null = null;
     let studioHeader: WavHeader | null = null;
-    // 🎛️ 사운드 디렉팅(인간 기여) 이력 — 원본 업로드 / 스튜디오 마스터 설정을 그대로 기록
+    // 🎛️ 작업 과정 기록(사운드 디렉팅) 이력 — 원본 업로드 / 스튜디오 마스터 설정을 그대로 기록
     let directing: SoundDirecting = originalUploadContribution(body.title);
 
     if (body.studioJobId) {
@@ -222,9 +278,9 @@ export async function POST(req: Request) {
         status: studioJobId ? "uploaded" : "draft",
         stage: 1,
         studio_job_id: studioJobId,
-        rights_declaration_id: declaration?.id ?? null,
+        rights_declaration_id: declarationId,
         contrib_summary: directing.summary,
-        contrib_detail: { ...directing.detail, studioJobId },
+        contrib_detail: { ...directing.detail, studioJobId, rightsDeclaration: storedRights },
         manual_count: directing.manualCount,
       })
       .select("id")
@@ -354,7 +410,7 @@ export async function PUT(req: Request) {
     if (!row) return fail(404, "song_not_found", "곡을 찾을 수 없습니다.");
     if (row.status !== "draft") return fail(409, "already_completed", "이미 업로드가 완료된 곡입니다.");
 
-    const scoreOnly = await isScoreOnlySong(db, row.rights_declaration_id);
+    const scoreOnly = await isScoreOnlySong(db, row.rights_declaration_id, row.contrib_detail);
 
     const uploadKey = String(row.wav_key);
     const declaredSize = Number(row.file_size_bytes ?? 0);

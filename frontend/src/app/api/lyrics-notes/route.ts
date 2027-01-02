@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
  *  POST   /api/lyrics-notes          — { title, lyrics, stylePrompt, excludeStyles, genre, mood, source, editRatio } 저장
  *  DELETE /api/lyrics-notes?id=<uuid> — 본인 항목 삭제 (본문 { id } 도 허용)
  *
- *  · edit_ratio : 초안 원문 대비 사용자가 직접 고친 비율(0~100%) — 창작 기여 증빙용
+ *  · edit_ratio : 초안 원문 대비 사용자가 직접 고친 비율(0~100%) — 작업 과정 기록용
  */
 
 const TABLE = "lyrics_notes";

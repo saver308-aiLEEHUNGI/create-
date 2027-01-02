@@ -21,6 +21,7 @@ import {
   summarizeArtistItems,
 } from "@/lib/artist-songs";
 import { GUEST_PREVIEW_SECONDS, MEMBER_MIN_COUNTED_LISTEN_SECONDS } from "@/lib/chart-audio";
+import { RANKING_DISCLAIMER } from "@/lib/ai-notice";
 
 const PERIODS = [
   { id: "daily", label: "일간" },
@@ -465,6 +466,9 @@ export function ChartView() {
           {scope === "public"
             ? "유효 재생 + 완주율 + 블라인드 평가단 점수가 반영된 일반 차트(전체 TOP 50 · 장르별 TOP 30)입니다."
             : "3차 전문가 심사를 통과한 곡만 오르는 전문가 차트(통합 TOP 30 · 장르별 TOP 20)입니다."}
+        </p>
+        <p className="mt-1 text-[0.7rem] leading-relaxed text-muted" data-chart-ranking-notice>
+          ℹ️ {RANKING_DISCLAIMER}
         </p>
       </Card>
 

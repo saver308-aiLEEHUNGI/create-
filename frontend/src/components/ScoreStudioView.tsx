@@ -30,6 +30,15 @@ import { FullLyricsImportBox } from "@/components/FullLyricsImport";
 import { ScoreNotice, scoreErrMsg } from "@/components/ScorePanel";
 import { DropZone } from "@/components/studio/StudioParts";
 import VocalStemBox, { type VocalStemState } from "@/components/VocalStemBox";
+import { RightsConfirmBox } from "@/components/RightsConfirmBox";
+import {
+  buildRightsPayload,
+  initialRightsAnswers,
+  initialRightsConsent,
+  validateRightsAnswers,
+  type RightsAnswers,
+  type RightsConsent,
+} from "@/lib/rights-confirm";
 import BpmAutoFields from "@/components/BpmAutoFields";
 import { useBpmAutoFill } from "@/components/useBpmAutoFill";
 import { estimateBpmFromFile } from "@/lib/score/bpm-audio";
@@ -111,7 +120,9 @@ export function ScoreStudioView() {
   /* 이 화면에 곡(파일·내 방 곡)이 한 번이라도 올라온 적이 있는지 — 파일이 빠진(null) 뒤 새 파일을 골라도 앞 곡 입력을 비우기 위해 */
   const hadSongRef = useRef(false);
 
-  const [consent, setConsent] = useState(false);
+  /* 🔐 권리·AI 활용 확인 (2027-01-02 개편) — 악보용 새 음원 업로드에도 같은 문항을 적용한다 */
+  const [rightsAnswers, setRightsAnswers] = useState<RightsAnswers>(() => initialRightsAnswers());
+  const [rightsConsent, setRightsConsent] = useState<RightsConsent>(() => initialRightsConsent());
   const [busy, setBusy] = useState(false);
   const [busyMsg, setBusyMsg] = useState("");
   const [err, setErr] = useState("");
@@ -467,8 +478,9 @@ export function ScoreStudioView() {
       setErr(VOCAL_STEM_GATE_NOTICE);
       return;
     }
-    if (!consent) {
-      setErr("아래 권리 확인 한 줄에 체크해 주세요.");
+    const rightsError = validateRightsAnswers(rightsAnswers, rightsConsent);
+    if (rightsError) {
+      setErr(rightsError);
       return;
     }
     setBusy(true);
@@ -516,17 +528,9 @@ export function ScoreStudioView() {
             genre,
             filename: wav.name,
             fileSizeBytes: wav.size,
-            // 악보 전용 — 서버가 심사에 접수하지 않고, 아래에서 묻지 않은 항목은 "답변 안 함" 기록으로 구분한다
+            // 악보 전용 — 서버가 심사에 접수하지 않는다(purpose: score). 권리·AI 활용 확인은 새 문항(v2)으로 보낸다.
             purpose: "score",
-            rights: {
-              paidAiPlan: false,
-              contributionScope: "prompt_only",
-              releasedElsewhere: false,
-              contentIdRegistered: false,
-              noInfringement: true,
-              noTrustContract: true,
-              penaltyAgreed: true,
-            },
+            rights: buildRightsPayload(rightsAnswers, rightsConsent),
           }),
         });
         if (init.demo) {
@@ -796,10 +800,18 @@ export function ScoreStudioView() {
         {/* ⚙️ 고급 설정 (선택) — 빠르기(BPM) 직접 입력 · 기본 닫힘 (평소에는 자동 BPM 그대로) */}
         <BpmAutoFields auto={bpmAuto} estimate={bpmEst} audioGuess={audioGuess} idPrefix="score-studio" />
 
-        <label className="mt-2 flex items-start gap-2 text-[0.74rem] leading-snug">
-          <input type="checkbox" className="mt-0.5" checked={consent} onChange={(e) => setConsent(e.target.checked)} data-score-consent />
-          <span>내가 권리를 가진 곡이며, 4개 신탁단체 미신탁 · 타인 저작물 도용 없음에 동의합니다 (허위 시 책임 · 초안이라 조금 틀릴 수 있음)</span>
-        </label>
+        <div className="mt-2" data-score-consent>
+          <RightsConfirmBox
+            answers={rightsAnswers}
+            onChange={setRightsAnswers}
+            consent={rightsConsent}
+            onConsentChange={setRightsConsent}
+            purpose="score"
+          />
+        </div>
+        <p className="mt-1 text-[0.68rem] leading-snug text-muted" data-score-draft-note>
+          🎼 악보는 AI가 만든 초안이라 조금 틀릴 수 있어요 — 완성된 뒤 직접 고쳐 저장할 수 있고, 허위 서약 시에는 책임이 본인에게 있습니다.
+        </p>
         {file ? (
           <p className="mt-1 text-[0.68rem] leading-snug text-muted" data-score-upload-note>
             새 음원은 내 방에 저장되고 이번 달 업로드 1곡으로도 계산돼요. 심사·차트에는 올라가지 않아요.

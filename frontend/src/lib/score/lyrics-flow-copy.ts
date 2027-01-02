@@ -40,7 +40,7 @@ export const FULL_LYRICS_NO_VOCAL_LABEL = "🎹 연주곡 / 가사 없음";
 
 export const FULL_LYRICS_AI_BUTTON = "🤖 원본 가사가 없을 때만: AI로 받아쓰기 (오타 주의 · 1~3분)";
 export const FULL_LYRICS_AI_HINT =
-  "원본 가사가 정말 없을 때만 누르세요 — AI가 곡을 듣고 받아쓴 글자는 틀릴 수 있고 보통 1~3분 걸립니다. 원본 가사를 붙여넣는 것이 가장 정확합니다.";
+  "원본 가사가 정말 없을 때만 누르세요 — AI가 곡을 듣고 받아쓴 글자는 틀릴 수 있고 보통 1~3분 걸립니다. 원본 가사를 붙여넣는 것이 가장 정확합니다. 🤖 이 기능은 생성형 AI를 사용합니다. AI가 만든 초안이니 사용 전 직접 확인·수정해 주세요.";
 
 export const FULL_LYRICS_CONFIRMED_PREFIX = "✅ 전체 가사 확인됨";
 export const FULL_LYRICS_CLIP_OK = "📋 복사한 가사를 붙여넣었습니다";

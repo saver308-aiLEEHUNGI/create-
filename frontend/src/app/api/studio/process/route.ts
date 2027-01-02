@@ -267,7 +267,7 @@ export async function POST(req: Request) {
       .update({ status: "dispatched", worker_job_id: dispatch.providerJobId, started_at: new Date().toISOString() })
       .eq("id", jobId);
 
-    // 🎛️ 사운드 디렉팅(인간 기여) 이력 — 공용 aimm_runs 에 기록한다.
+    // 🎛️ 작업 과정 기록(사운드 디렉팅) 이력 — 공용 aimm_runs 에 기록한다.
     //    charged:false → AI MIXMASTER 곡 사용 횟수(무료 베타 월 5곡)에는 포함되지 않는다.
     //    같은 jobId 는 run_id 로 한 번만 기록된다(재시도 중복 방지).
     try {

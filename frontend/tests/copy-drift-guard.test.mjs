@@ -169,9 +169,8 @@ const NON_BETA_DATE_FILES = new Set(["src/lib/demo-data.ts"]);
 // 줄 단위로 허용하는 비(非)베타 날짜 토큰 (정책 버전 문자열 등)
 const ALLOWED_NON_BETA_DATE_TOKENS = [
   "src/lib/score-only.ts :: score-only-2026-12-31",
-  "src/app/api/songs/upload/route.ts :: \"2026-12-14\"",
-  // 2027-01-04 음저협(KOMCA) AI 활용곡 신탁 등록 시행일 — 베타 기간이 아닌 법무 고지 날짜(2027-01-02 법무 차단선)
-  "src/components/HomeView.tsx :: 다만 2027-01-04부터 음저협의 AI 활용곡 신탁 등록이 시행되므로",
+  // 2027-01-02 권리·AI 활용 확인 v2 정책 버전 (베타 기간이 아닌 권리 확인 문항 버전 — 2027-01-02 개편)
+  "src/lib/rights-confirm.ts :: export const RIGHTS_POLICY_VERSION = \"2027-01-02\";",
 ];
 
 test("② plans.ts 베타 단일 출처 — 기간·종료일·월 곡 수가 기준값 그대로다", () => {

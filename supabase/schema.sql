@@ -4,7 +4,7 @@
 --
 --  설계 요약
 --   · users            : 회원(무료·일반·실버·골드) / 전문가 / 매장 / 관리자 + 포인트 잔액
---   · rights_declarations : 가입·업로드 시 문답형 권리 서약 이력(4개 신탁단체 미신탁 포함)
+--   · rights_declarations : 가입·업로드 시 문답형 권리 확인 이력(2027-01-02 v2: 음저협·함저협 신탁계약(회원) 여부·AI 활용. 비회원일 때만 행 생성)
 --   · songs            : WAV R2 경로 · 유튜브 링크 · 5단계 심사 상태 · 점수 · 최종 등급
 --   · studio_jobs      : 믹싱·마스터링 작업(simple/quick_pro/master_pro) + 파라미터 JSONB
 --   · blind_reviews    : 2차 회원 블라인드(90초 청취 · 4항목)
@@ -88,7 +88,7 @@ create table if not exists public.users (
   role public.user_role not null default 'member',
   points integer not null default 0 check (points >= 0),
   pending_points integer not null default 0 check (pending_points >= 0),
-  /** 최신 미신탁 서약 시점 — 가입/업로드 시 rights_de clarations 와 함께 갱신 */
+  /** 최신 권리 확인(신탁계약 여부 서약) 시점 — 가입/업로드 시 rights_declarations 와 함께 갱신 */
   trust_declared_at timestamptz,
   store_name text,
   store_industry text,

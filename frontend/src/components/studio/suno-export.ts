@@ -6,6 +6,8 @@
 /*  함수만 둔다 (외부 라이브러리 없이 최소 OOXML zip 을 직접 조립).       */
 /* ================================================================== */
 
+import { AI_EXPORT_NOTICE } from "@/lib/ai-notice";
+
 export interface SunoExportInput {
   /** 곡 제목 (비어 있으면 파일 이름을 날짜 기반으로 만든다) */
   title?: string;
@@ -21,6 +23,8 @@ export interface SunoExportInput {
   template?: boolean;
   /** 연주곡 구조 가이드면 '가사' 대신 '연주 가이드'로 표기 */
   instrumental?: boolean;
+  /** 생성형 AI가 만든 가사·스타일 프롬프트가 들어 있으면 결과물 아래쪽에 AI 생성 초안 표시를 붙인다 */
+  aiGenerated?: boolean;
   /** 저장 날짜 (기본: 지금) */
   now?: Date;
 }
@@ -141,6 +145,11 @@ export function buildSunoExport(input: SunoExportInput): SunoExportSet {
   if (!lyrics) {
     lines.push("");
     lines.push(EMPTY_LYRICS_NOTE);
+  }
+  if (input.aiGenerated) {
+    lines.push("");
+    lines.push(rule);
+    lines.push(AI_EXPORT_NOTICE);
   }
   const txt = lines.join("\n") + "\n";
 
@@ -292,7 +301,7 @@ function docParagraphs(text: string, style: RunStyle = {}): string {
 }
 
 /** 저장 세트 → DOCX 바이트 (Word·한글·구글 문서에서 열리는 최소 OOXML) */
-export function buildDocxBytes(set: SunoExportSet, meta: { langLabel?: string; template?: boolean; instrumental?: boolean } = {}): Uint8Array {
+export function buildDocxBytes(set: SunoExportSet, meta: { langLabel?: string; template?: boolean; instrumental?: boolean; aiGenerated?: boolean } = {}): Uint8Array {
   const body: string[] = [];
   body.push(docParagraph(set.displayTitle, { size: 40, bold: true, color: "111827" }, 60));
   body.push(
@@ -321,6 +330,9 @@ export function buildDocxBytes(set: SunoExportSet, meta: { langLabel?: string; t
   }
   if (!set.sections.some((s) => s.key === "lyrics")) {
     body.push(docParagraph(EMPTY_LYRICS_NOTE, { size: 20, color: "6B7280" }, 120));
+  }
+  if (meta.aiGenerated) {
+    body.push(docParagraph(AI_EXPORT_NOTICE, { size: 18, color: "6B7280" }, 120));
   }
 
   const documentXml =
