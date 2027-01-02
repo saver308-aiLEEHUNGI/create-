@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { FREE_BETA, PLANS } from "@/lib/plans";
+import { BGM_LEGAL } from "@/lib/bgm-legal";
 
 export const metadata = {
   title: "💳 요금제 | K-AI MUSIC",
@@ -67,14 +68,14 @@ const STORE_PLANS = [
     name: PLANS.store_basic.label,
     price: `월 ${won(PLANS.store_basic.priceKrw)}`,
     summary: "단일 매장용",
-    features: ["단일 매장 · 업종/시간대 플레이리스트", "협회 미신탁 확인서 발급", "매장 BGM 수익 정산 안내"],
+    features: ["단일 매장 · 업종/시간대 플레이리스트", "상업 이용 확인서(법무 검토 후 확정)", "매장 BGM 수익 정산 안내"],
   },
   {
     id: "store_pro",
     name: PLANS.store_pro.label,
     price: `월 ${won(PLANS.store_pro.priceKrw)}`,
     summary: "대형 · 다지점용",
-    features: ["다지점 · 지점별 채널", "확인서 일괄 발급", "업종/시간대 플레이리스트"],
+    features: ["다지점 · 지점별 채널", "이용 안내 일괄 제공(법무 검토 후 확정)", "업종/시간대 플레이리스트"],
   },
 ];
 
@@ -174,7 +175,7 @@ export default function PricingPage() {
           <div>
             <span className="svc-cats-badge">☕ 매장 BGM (B2B)</span>
             <h2 id="pricing-store-title">매장 BGM 요금 · 도입 문의</h2>
-            <p>매장에서 AI 곡을 틀어 공연권료 0원으로 운영하세요. 도입·결제 방법은 문의로 안내해 드립니다.</p>
+            <p>매장 BGM은 현재 법무 검토 중입니다. {BGM_LEGAL.holdDetail} 도입·결제 방법은 문의로 안내해 드립니다.</p>
           </div>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">

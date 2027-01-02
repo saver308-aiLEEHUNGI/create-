@@ -1,4 +1,5 @@
 import type { PlanTier, StudioMode, UserRole } from "./types";
+import { STEM6_DISABLED_MESSAGE } from "./studio-params";
 
 export interface PlanInfo {
   tier: PlanTier;
@@ -46,7 +47,7 @@ export const PLANS: Record<PlanTier, PlanInfo> = {
     simpleStudio: "full",
     proStudio: "full",
     extraUploadPointCost: 200,
-    note: "월 30곡 · 빠른 전문가 믹싱 · 최고의 마스터링 스튜디오 실행 가능",
+    note: "월 30곡 · 빠른 전문가 믹싱(2스템) · 간편 마스터링 실행 가능",
   },
   gold: {
     tier: "gold",
@@ -57,7 +58,7 @@ export const PLANS: Record<PlanTier, PlanInfo> = {
     simpleStudio: "full",
     proStudio: "full",
     extraUploadPointCost: 200,
-    note: "월 50곡 · 6스템 마스터링 · 재처리 3회 · 전문가 심사 우선 배정",
+    note: "월 50곡 · 2스템(보컬·MR) 전문가 믹싱 · 재처리 3회 · 전문가 심사 우선 배정",
   },
   store_basic: {
     tier: "store_basic",
@@ -68,7 +69,7 @@ export const PLANS: Record<PlanTier, PlanInfo> = {
     simpleStudio: "none",
     proStudio: "none",
     extraUploadPointCost: 200,
-    note: "단일 매장 · 협회 미신탁 확인서 발급 · 업종/시간대 플레이리스트",
+    note: "단일 매장 · 업종/시간대 플레이리스트 · 확인서는 법무 검토 후 확정",
   },
   store_pro: {
     tier: "store_pro",
@@ -79,7 +80,7 @@ export const PLANS: Record<PlanTier, PlanInfo> = {
     simpleStudio: "none",
     proStudio: "none",
     extraUploadPointCost: 200,
-    note: "다지점 · 지점별 채널 · 확인서 일괄 발급",
+    note: "다지점 · 지점별 채널 · 이용 안내 일괄 제공(법무 검토 후 확정)",
   },
 };
 
@@ -138,6 +139,12 @@ export interface StudioEntitlement {
 }
 
 export function studioEntitlement(tier: PlanTier, mode: StudioMode): StudioEntitlement {
+  // 2027-01-02 법무 차단선 — 6스템(master_pro) 분리는 가중치 라이선스 검토 중이라 신규 실행을 막는다.
+  // (과거 저장된 master_pro 작업 결과 조회는 이 함수를 거치지 않는다 — 읽기 호환 유지)
+  if (mode === "master_pro") {
+    return { allowed: false, previewOnly: false, reason: STEM6_DISABLED_MESSAGE };
+  }
+
   const plan = planOf(tier);
 
   if (mode === "simple") {
@@ -170,10 +177,9 @@ export function isAdmin(role: UserRole | undefined, email: string | undefined, a
   return adminEmails.map((e) => e.trim().toLowerCase()).includes(email.toLowerCase());
 }
 
-/** 포인트 상점 6종 (설계서 v3.1) */
+/** 포인트 상점 (설계서 v3.1) — 6스템(다중 스템) 상품은 2027-01-02 법무 차단선으로 제외 */
 export const POINT_SHOP = [
   { id: "stem2_mix", label: "2스템 믹싱", cost: 300 },
-  { id: "stem_multi", label: "다중 스템 믹싱", cost: 600 },
   { id: "boost_24h", label: "24시간 상단 부스트", cost: 500 },
   { id: "shorts_video", label: "쇼츠 영상", cost: 400 },
   { id: "upload_slot", label: "업로드 +1곡", cost: 200 },
@@ -244,7 +250,7 @@ export function positionCards(): PositionCard[] {
       id: "gold",
       label: "골드 (준비 중)",
       priceLabel: `월 ${wonKrw(PLANS.gold.priceKrw)}`,
-      items: [`월 ${PLANS.gold.monthlyUploads}곡`, "전문가 스튜디오", "6스템", `재처리 ${PLANS.gold.retriesPerSong}회`],
+      items: [`월 ${PLANS.gold.monthlyUploads}곡`, "전문가 스튜디오", "2스템(보컬·MR)", `재처리 ${PLANS.gold.retriesPerSong}회`],
       tone: "paid",
       current: false,
     },

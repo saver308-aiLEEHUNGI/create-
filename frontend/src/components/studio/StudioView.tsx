@@ -7,7 +7,7 @@ import { useSession } from "@/components/SessionProvider";
 import { QuotaBar, type QuotaValue } from "@/components/QuotaBar";
 import { SongHub, WorkflowSteps } from "@/components/SongHub";
 import { Alert, Card, Meter, SliderRow, Tag } from "@/components/ui";
-import { FilePick, MasterPanel, QuickPanel, type QuickMutes } from "./ProPanels";
+import { FilePick, QuickPanel, type QuickMutes } from "./ProPanels";
 import { DropZone, ProcessingSteps, StepBar, StepHead, type StudioStep } from "./StudioParts";
 import { SampleDemos } from "./SampleDemos";
 import { AbEnvPlayer } from "./AbEnvPlayer";
@@ -19,24 +19,19 @@ import { studioEntitlement, planOf, FREE_BETA, isFreeBetaActive } from "@/lib/pl
 import type { SurveyState } from "@/lib/survey";
 import { SurveyModal } from "@/components/SurveyModal";
 import {
-  DEFAULT_EQ_BANDS,
-  DEFAULT_MULTIBAND,
   DEFAULT_QUICK_PRO,
   DEFAULT_STEMS,
   OUTPUT_MODES,
+  STEM6_DISABLED_MESSAGE,
   defaultStudioRequest,
   keyShiftLabel,
   lufsLabel,
   outputModeInfo,
-  type EqBandId,
   type QuickProParam,
-  type StemName,
   type StemParam,
   type StudioRequest,
 } from "@/lib/studio-params";
 import { GENRES, type OutputMode, type Song, type StudioJob, type StudioMode } from "@/lib/types";
-
-type ProTier = "quick" | "master";
 
 /** 비로그인 안내 — 무료 오픈 베타 기간에는 월 5곡(FREE_BETA.monthlyUploads), 베타 후에는 무료 1곡 맛보기 */
 function guestFreeMixMessage(): string {
@@ -91,8 +86,9 @@ export function StudioView() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const sphOnly = searchParams.get("sph") === "1";
-  const [proTier, setProTier] = useState<ProTier>("quick");
-  const mode: StudioMode = tab === "simple" ? "simple" : proTier === "quick" ? "quick_pro" : "master_pro";
+  /* 2027-01-02 법무 차단선 — 6스템(master_pro)은 가중치 라이선스 검토로 신규 선택을 중단했다.
+     전문가 모드는 보컬·MR 2스템 분리(quick_pro)만 남는다. 과거 master_pro 작업 조회는 그대로 호환된다. */
+  const mode: StudioMode = tab === "simple" ? "simple" : "quick_pro";
 
   const [genre, setGenre] = useState<string>("발라드");
   const [outputMode, setOutputMode] = useState<OutputMode>("stream");
@@ -103,23 +99,12 @@ export function StudioView() {
   const [hubSong, setHubSong] = useState<{ id: string; title: string } | null>(null);
   const [vocalFile, setVocalFile] = useState<File | null>(null);
   const [instFile, setInstFile] = useState<File | null>(null);
-  const [masterFile, setMasterFile] = useState<File | null>(null);
   const [refFile, setRefFile] = useState<File | null>(null);
   const [matchStrength, setMatchStrength] = useState(0);
 
   const [quick, setQuickState] = useState<QuickProParam>(DEFAULT_QUICK_PRO);
   const [mutes, setMutesState] = useState<QuickMutes>({ vocal: false, drum: false, bass: false, other: false });
 
-  const [eqGains, setEqGains] = useState<Record<EqBandId, number>>(
-    Object.fromEntries(DEFAULT_EQ_BANDS.map((b) => [b.id, b.defaultGain])) as Record<EqBandId, number>,
-  );
-  const [lufs, setLufs] = useState<number>(outputModeInfo("stream").targetLufs);
-  const [truePeak, setTruePeak] = useState<number>(outputModeInfo("stream").truePeakDbtp);
-  const [mb, setMbState] = useState({ ...DEFAULT_MULTIBAND });
-  const [stems, setStems] = useState<StemParam[]>(DEFAULT_STEMS.map((s) => ({ ...s })));
-  const [addInstruments, setAddInstruments] = useState<string[]>([]);
-  const [exportFmt, setExportFmt] = useState<"24_48" | "32_96">("24_48");
-  const [phase, setPhase] = useState<"linear" | "analog">("linear");
 
   const [job, setJob] = useState<StudioJob | null>(null);
   const [busy, setBusy] = useState(false);
@@ -306,7 +291,7 @@ export function StudioView() {
     return "stream";
   }, [genre]);
 
-  const beforeFile = mode === "simple" ? simpleFile : mode === "quick_pro" ? vocalFile ?? instFile : masterFile;
+  const beforeFile = mode === "simple" ? simpleFile : vocalFile ?? instFile;
   const beforeUrl = useMemo(() => (beforeFile ? URL.createObjectURL(beforeFile) : null), [beforeFile]);
   useEffect(() => {
     return () => {
@@ -329,8 +314,8 @@ export function StudioView() {
     return () => clearInterval(timer);
   }, [job]);
 
-  /* 간편 모드와 전문가(통짜 마스터)는 내 방 곡을 다시 올리지 않고 쓴다. 보컬·반주 2스템 모드는 파일이 필요하다 */
-  const reuseSong = hubSong && ((mode === "simple" && !simpleFile) || (mode === "master_pro" && !masterFile)) ? hubSong : null;
+  /* 간편 모드만 내 방 곡을 다시 올리지 않고 쓴다. 보컬·반주 2스템 모드는 파일이 필요하다 */
+  const reuseSong = hubSong && mode === "simple" && !simpleFile ? hubSong : null;
   const reuseBanner = reuseSong ? (
     <div className="rounded-2xl border-2 border-primary bg-primary-soft px-3 py-2.5" data-studio-song-reuse={reuseSong.id}>
       <b className="text-[0.84rem]">🎵 {reuseSong.title}</b>
@@ -366,17 +351,8 @@ export function StudioView() {
 
   const setQuick = (patch: Partial<QuickProParam>) => setQuickState((prev) => ({ ...prev, ...patch }));
   const setMutes = (patch: Partial<QuickMutes>) => setMutesState((prev) => ({ ...prev, ...patch }));
-  const setMb = (patch: Partial<typeof mb>) => setMbState((prev) => ({ ...prev, ...patch }));
-  const setStem = (name: StemName, patch: Partial<StemParam>) =>
-    setStems((prev) => prev.map((s) => (s.name === name ? { ...s, ...patch } : s)));
-  const toggleInstrument = (id: string) =>
-    setAddInstruments((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-
   const changeOutputMode = (next: OutputMode) => {
     setOutputMode(next);
-    const info = outputModeInfo(next);
-    setLufs(info.targetLufs);
-    setTruePeak(info.truePeakDbtp);
   };
 
   /** 새 곡을 고르면 이전 결과는 지운다 (다른 곡 결과와 헷갈리지 않도록) */
@@ -407,7 +383,7 @@ export function StudioView() {
 
   /** 곡 제목 — 올린 파일명(확장자 제거). 스튜디오 작업·사운드 디렉팅 이력의 곡명으로 기록된다. */
   function sourceTitle(): string {
-    const f = mode === "simple" ? simpleFile : mode === "quick_pro" ? vocalFile ?? instFile : masterFile;
+    const f = mode === "simple" ? simpleFile : vocalFile ?? instFile;
     if (!f && reuseSong) return reuseSong.title.slice(0, 120);
     const base = f ? f.name.replace(/\.[^.]+$/, "") : "";
     return (base || `${genre} 마스터링`).slice(0, 120);
@@ -418,13 +394,6 @@ export function StudioView() {
     const title = sourceTitle();
     const reference = keys.reference ? { key: keys.reference.key } : undefined;
     const match = reference && matchStrength > 0 ? { reference, matchStrength: matchStrength / 100 } : {};
-    const eqBands = DEFAULT_EQ_BANDS.map((b) => ({
-      id: b.id,
-      type: b.type,
-      freq: b.freq,
-      q: b.q,
-      gainDb: eqGains[b.id],
-    }));
 
     if (mode === "simple") {
       return {
@@ -440,37 +409,19 @@ export function StudioView() {
       };
     }
 
-    if (mode === "quick_pro") {
-      const stemGains: StemParam[] = DEFAULT_STEMS.map((s) => {
-        const isVocal = s.name === "vocals";
-        return {
-          ...s,
-          gainDb: isVocal ? quick.vocalGainDb : quick.instGainDb,
-          muted:
-            (isVocal && mutes.vocal) ||
-            (s.name === "drums" && mutes.drum) ||
-            (s.name === "bass" && mutes.bass) ||
-            (["chorus", "guitar", "keys"].includes(s.name) && mutes.other),
-        };
-      });
+    /* 전문가 모드는 보컬·MR 2스템(quick_pro) 하나만 남는다 — 6스템(master_pro)은 법무 차단선으로 선택 불가 */
+    const stemGains: StemParam[] = DEFAULT_STEMS.map((s) => {
+      const isVocal = s.name === "vocals";
       return {
-        ...base,
-        mode,
-        title,
-        genre: genre as StudioRequest["genre"],
-        keyShift,
-        outputMode,
-        targets: { lufs: outputModeInfo(outputMode).targetLufs, truePeakDbtp: outputModeInfo(outputMode).truePeakDbtp },
-        inputs: {
-          vocal: keys.vocal ? { key: keys.vocal.key } : undefined,
-          instrumental: keys.instrumental ? { key: keys.instrumental.key } : undefined,
-        },
-        stems: stemGains,
-        quickPro: quick,
-        ...match,
+        ...s,
+        gainDb: isVocal ? quick.vocalGainDb : quick.instGainDb,
+        muted:
+          (isVocal && mutes.vocal) ||
+          (s.name === "drums" && mutes.drum) ||
+          (s.name === "bass" && mutes.bass) ||
+          (["chorus", "guitar", "keys"].includes(s.name) && mutes.other),
       };
-    }
-
+    });
     return {
       ...base,
       mode,
@@ -478,16 +429,13 @@ export function StudioView() {
       genre: genre as StudioRequest["genre"],
       keyShift,
       outputMode,
-      targets: { lufs, truePeakDbtp: truePeak },
-      inputs: { master: keys.master ? { key: keys.master.key } : undefined },
-      eqBands,
-      multiband: mb,
-      stems,
-      addInstruments: addInstruments as StudioRequest["addInstruments"],
-      output:
-        exportFmt === "24_48"
-          ? { bitDepth: 24, sampleRate: 48000, phaseMode: phase }
-          : { bitDepth: 32, sampleRate: 96000, phaseMode: phase },
+      targets: { lufs: outputModeInfo(outputMode).targetLufs, truePeakDbtp: outputModeInfo(outputMode).truePeakDbtp },
+      inputs: {
+        vocal: keys.vocal ? { key: keys.vocal.key } : undefined,
+        instrumental: keys.instrumental ? { key: keys.instrumental.key } : undefined,
+      },
+      stems: stemGains,
+      quickPro: quick,
       ...match,
     };
   }
@@ -514,7 +462,6 @@ export function StudioView() {
     if (mode === "simple" && !simpleFile && !hubSong) need.push("곡 파일");
     if (mode === "quick_pro" && !vocalFile) need.push("보컬 스템");
     if (mode === "quick_pro" && !instFile) need.push("반주 스템");
-    if (mode === "master_pro" && !masterFile && !reuseSong) need.push("통짜 마스터");
     if (need.length) {
       setFileError(`아직 ${need.join(", ")} 파일이 없어요. 1단계에서 곡을 먼저 올려 주세요.`);
       step1Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -536,7 +483,6 @@ export function StudioView() {
       if (mode === "simple" && simpleFile) keys.master = await uploadFile(simpleFile);
       if (mode === "quick_pro" && vocalFile) keys.vocal = await uploadFile(vocalFile);
       if (mode === "quick_pro" && instFile) keys.instrumental = await uploadFile(instFile);
-      if (mode === "master_pro" && masterFile) keys.master = await uploadFile(masterFile);
       if (refFile && matchStrength > 0) keys.reference = await uploadFile(refFile);
 
       const payload = {
@@ -596,7 +542,7 @@ export function StudioView() {
 
   const disabled = busy || (!!user && !entitlement.allowed);
   const quotaBlocked = Boolean(user && quota && !quota.unlimited && (quota.left ?? 0) <= 0);
-  const hasSource = mode === "simple" ? !!(simpleFile || hubSong) : mode === "quick_pro" ? !!(vocalFile && instFile) : !!(masterFile || reuseSong);
+  const hasSource = mode === "simple" ? !!(simpleFile || hubSong) : !!(vocalFile && instFile);
   const currentStep: StudioStep = job ? 3 : hasSource ? 2 : 1;
   const betaActive = isFreeBetaActive();
   // 🎛️ 지금 설정으로 기록될 사운드 디렉팅(인간 기여) 미리보기 — 서버와 같은 함수 사용
@@ -652,9 +598,7 @@ export function StudioView() {
   const modeNote =
     tab === "simple"
       ? "곡 하나만 올리고 장르·프리셋만 고르면 AI가 알아서 다듬어요."
-      : proTier === "quick"
-        ? "보컬·반주 두 파일을 올려 밸런스를 직접 잡아요."
-        : "6밴드 EQ·멀티밴드 컴프·6스템 믹서까지 세밀하게 조절해요.";
+      : "보컬·반주(2스템) 두 파일을 올려 밸런스를 직접 잡아요.";
 
   /* ✍️ 가사·프롬프트 도우미 전용 진입 화면 (?sph=1) — 믹싱 스튜디오 설명·업로드 칸 없이 도우미만 위에서 아래로 */
   if (sphOnly) {
@@ -808,85 +752,44 @@ export function StudioView() {
           </div>
         ) : (
           <div className="mt-3 flex flex-col gap-2.5">
-            <div className="grid gap-1.5 sm:grid-cols-2">
-              <button
-                type="button"
-                className={`seg-tab ${proTier === "quick" ? "active" : ""}`}
-                onClick={() => {
-                  setProTier("quick");
-                  setFileError(null);
-                }}
-              >
-                ⚡ 빠른 전문가 믹싱
-                <span className="mt-0.5 block text-[0.66rem] font-medium">보컬·반주 2개 스템</span>
-              </button>
-              <button
-                type="button"
-                className={`seg-tab ${proTier === "master" ? "active" : ""}`}
-                onClick={() => {
-                  setProTier("master");
-                  setFileError(null);
-                }}
-              >
-                🏆 최고의 마스터링 스튜디오
-                <span className="mt-0.5 block text-[0.66rem] font-medium">통짜 WAV 1개 · 6스템 자동 분리</span>
-              </button>
+            <div className="rounded-[10px] border border-dashed border-line bg-surface px-2.5 py-2 text-[0.72rem] leading-relaxed text-muted" data-studio-stem6-notice>
+              ⚡ <b className="text-ink">빠른 전문가 믹싱 — 보컬·반주(2스템)</b> 두 파일을 올려 밸런스를 잡아요.
+              <span className="mt-0.5 block">⚠️ {STEM6_DISABLED_MESSAGE} 통짜 한 파일은 🟢 간편 모드로 마스터링할 수 있어요.</span>
             </div>
-            {proTier === "quick" ? (
-              <div className="grid gap-2 sm:grid-cols-2">
-                <DropZone
-                  file={vocalFile}
-                  icon="🎤"
-                  title="보컬 스템 올리기"
-                  sub="Suno·DAW에서 분리한 보컬 파일"
-                  cta="🎤 보컬 고르기"
-                  disabled={disabled}
-                  onPick={(f) => {
-                    resetForNewSong();
-                    setVocalFile(f);
-                  }}
-                  onReject={(m) => {
-                    resetForNewSong();
-                    setFileError(m);
-                  }}
-                />
-                <DropZone
-                  file={instFile}
-                  icon="🎹"
-                  title="반주 스템 올리기"
-                  sub="보컬을 뺀 반주(Inst) 파일"
-                  cta="🎹 반주 고르기"
-                  disabled={disabled}
-                  onPick={(f) => {
-                    resetForNewSong();
-                    setInstFile(f);
-                  }}
-                  onReject={(m) => {
-                    resetForNewSong();
-                    setFileError(m);
-                  }}
-                />
-              </div>
-            ) : reuseSong ? (
-              reuseBanner
-            ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
               <DropZone
-                file={masterFile}
-                icon="🎧"
-                title="통짜 마스터 올리기"
-                sub="AI가 6스템으로 나눠 EQ·음압·리미팅을 정밀하게 다듬어요."
-                cta="🎧 곡 고르기"
+                file={vocalFile}
+                icon="🎤"
+                title="보컬 스템 올리기"
+                sub="Suno·DAW에서 분리한 보컬 파일"
+                cta="🎤 보컬 고르기"
                 disabled={disabled}
                 onPick={(f) => {
                   resetForNewSong();
-                  setMasterFile(f);
+                  setVocalFile(f);
                 }}
                 onReject={(m) => {
                   resetForNewSong();
                   setFileError(m);
                 }}
               />
-            )}
+              <DropZone
+                file={instFile}
+                icon="🎹"
+                title="반주 스템 올리기"
+                sub="보컬을 뺀 반주(Inst) 파일"
+                cta="🎹 반주 고르기"
+                disabled={disabled}
+                onPick={(f) => {
+                  resetForNewSong();
+                  setInstFile(f);
+                }}
+                onReject={(m) => {
+                  resetForNewSong();
+                  setFileError(m);
+                }}
+              />
+            </div>
             {fileError ? <Alert tone="warn">{fileError}</Alert> : null}
           </div>
         )}
@@ -908,11 +811,7 @@ export function StudioView() {
         <StepHead
           no={2}
           title="마스터링 다듬기"
-          sub={
-            mode === "master_pro"
-              ? "EQ·멀티밴드·6스템 밸런스·출력 음압을 세밀하게 조절하세요."
-              : "장르를 고르면 어울리는 프리셋을 추천해 드려요. 하나만 고르면 나머지는 AI가 알아서 맞춰요."
-          }
+          sub="장르를 고르면 어울리는 프리셋을 추천해 드려요. 하나만 고르면 나머지는 AI가 알아서 맞춰요."
           done={jobDone}
         />
 
@@ -931,9 +830,8 @@ export function StudioView() {
             </select>
           </label>
 
-          {mode !== "master_pro" ? (
-            <div>
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
+          <div>
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
                 <b className="text-[0.84rem]">✨ 원클릭 추천 프리셋</b>
                 <span className="text-[0.68rem] text-muted">음향을 몰라도 ⭐ AI 추천을 고르면 돼요</span>
               </div>
@@ -963,50 +861,24 @@ export function StudioView() {
                     </button>
                   );
                 })}
-              </div>
             </div>
-          ) : null}
+          </div>
 
           {tab === "pro" ? (
-            proTier === "quick" ? (
-              <QuickPanel
-                vocalFile={vocalFile}
-                instFile={instFile}
-                onVocal={setVocalFile}
-                onInst={setInstFile}
-                quick={quick}
-                setQuick={setQuick}
-                mutes={mutes}
-                setMutes={setMutes}
-                keyShift={keyShift}
-                setKeyShift={setKeyShift}
-                disabled={disabled}
-                hideFiles
-              />
-            ) : (
-              <MasterPanel
-                masterFile={masterFile}
-                onMaster={setMasterFile}
-                eqGains={eqGains}
-                setEqGain={(id, v) => setEqGains((prev) => ({ ...prev, [id]: v }))}
-                lufs={lufs}
-                setLufs={setLufs}
-                truePeak={truePeak}
-                setTruePeak={setTruePeak}
-                mb={mb}
-                setMb={setMb}
-                stems={stems}
-                setStem={setStem}
-                addInstruments={addInstruments}
-                toggleInstrument={toggleInstrument}
-                exportFmt={exportFmt}
-                setExportFmt={setExportFmt}
-                phase={phase}
-                setPhase={setPhase}
-                disabled={disabled}
-                hideFiles
-              />
-            )
+            <QuickPanel
+              vocalFile={vocalFile}
+              instFile={instFile}
+              onVocal={setVocalFile}
+              onInst={setInstFile}
+              quick={quick}
+              setQuick={setQuick}
+              mutes={mutes}
+              setMutes={setMutes}
+              keyShift={keyShift}
+              setKeyShift={setKeyShift}
+              disabled={disabled}
+              hideFiles
+            />
           ) : null}
 
           <details className="adv">
@@ -1395,7 +1267,7 @@ export function StudioView() {
                     </p>
                   ) : null}
                   <p className="text-[0.72rem] text-muted">
-                    출력 설정: 목표 {job.targetLufs} LUFS · 트루피크 한계 {job.truePeakDbtp} dBTP · {job.id === restoredId ? ((job.resultKey ?? "").includes("-32bit-96k") ? "32-bit / 96kHz" : "24-bit / 48kHz") : mode === "master_pro" && exportFmt === "32_96" ? "32-bit / 96kHz" : "24-bit / 48kHz"} WAV
+                    출력 설정: 목표 {job.targetLufs} LUFS · 트루피크 한계 {job.truePeakDbtp} dBTP · {job.id === restoredId ? ((job.resultKey ?? "").includes("-32bit-96k") ? "32-bit / 96kHz" : "24-bit / 48kHz") : "24-bit / 48kHz"} WAV
                   </p>
                 </div>
               </details>

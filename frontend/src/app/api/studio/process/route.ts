@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { resolveSession } from "@/lib/auth";
 import { fail, json, readJson, serverFail } from "@/lib/http";
-import { studioRequestSchema, outputModeInfo } from "@/lib/studio-params";
+import { studioRequestSchema, outputModeInfo, STEM6_DISABLED_MESSAGE } from "@/lib/studio-params";
 import { planOf, studioEntitlement } from "@/lib/plans";
 import { isDemoMode, isEngineConfigured, isR2Configured, env } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
@@ -33,6 +33,12 @@ export async function POST(req: Request) {
   const parsed = await readJson(req, studioRequestSchema);
   if (!parsed.ok) return parsed.response;
   const request = parsed.data;
+
+  // 0-a) 2027-01-02 법무 차단선 — 6스템(master_pro)은 가중치 라이선스 검토 중이라 신규 요청을 막는다.
+  //      (과거 저장된 master_pro 작업 결과 조회 GET 은 그대로 허용 — 막 읽기 호환은 깨지지 않는다)
+  if (request.mode === "master_pro") {
+    return fail(400, "stem6_disabled", STEM6_DISABLED_MESSAGE);
+  }
 
   // 0) 유료 전환 의향 설문 게이트 (2회 사용 후 1회)
   const gate = await enforceSurveyGate(session, req);
@@ -113,7 +119,7 @@ export async function POST(req: Request) {
       !request.inputs.master &&
       !request.inputs.vocal &&
       !request.inputs.instrumental &&
-      (request.mode === "simple" || request.mode === "master_pro")
+      request.mode === "simple" // master_pro(6스템)는 위에서 차단되므로 여기까지 오지 않는다
     ) {
       const { data: songRow, error: songErr } = await db
         .from("songs")

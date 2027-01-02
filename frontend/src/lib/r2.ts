@@ -7,7 +7,7 @@ export { attachmentDisposition, studioDownloadName };
 
 /**
  * Cloudflare R2 (S3 호환) — 음원 원본/마스터 결과 보관.
- * 송출료 0원이 강점이라 매장 BGM 스트리밍도 R2 presigned URL 로 처리한다.
+ * 송출 비용이 낮아 음원 스트리밍도 R2 presigned URL 로 처리한다.
  */
 
 let client: S3Client | null = null;

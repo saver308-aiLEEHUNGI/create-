@@ -31,7 +31,7 @@ export interface EqBand {
   hint: string;
 }
 
-/** 6-Band 파라메트릭 EQ 기본값 — 프로토타입 '최고의 마스터링 스튜디오'와 동일 */
+/** 6-Band 파라메트릭 EQ 기본값 — 과거 마스터링 스튜디오 프리셋과 동일(기록·읽기 호환용) */
 export const DEFAULT_EQ_BANDS: EqBand[] = [
   { id: "sub30", label: "30Hz 서브컷", type: "high_pass", freq: 30, q: 0.707, gainDb: 0, min: -6, max: 4, defaultGain: 0, hint: "러블·무대 진동 정리" },
   { id: "body120", label: "120Hz 바디", type: "low_shelf", freq: 120, q: 0.7, gainDb: 0, min: -6, max: 6, defaultGain: 0, hint: "킥·베이스 두께" },
@@ -150,10 +150,18 @@ export function outputModeInfo(mode: OutputMode): OutputModeInfo {
   return OUTPUT_MODES.find((m) => m.id === mode) ?? OUTPUT_MODES[1];
 }
 
+/**
+ * 6스템(master_pro) 분리 중단 안내 — 2027-01-02 법무 차단선.
+ * Demucs htdemucs_6s 가중치에 상업 라이선스가 없어(연구 목적 한정) 6스템 판매·신규 선택을 중단했다.
+ * 과거 저장된 master_pro 작업 결과 조회(읽기 호환)는 그대로 유지한다.
+ */
+export const STEM6_DISABLED_MESSAGE =
+  "6스템 분리는 라이선스 검토 중이라 잠시 중단했어요. 보컬·MR 2스템 분리로 이용해 주세요.";
+
+/** 화면에 노출하는 모드 목록 — 6스템(master_pro)은 신규 선택에서 빠진다(과거 작업 조회 호환만 유지) */
 export const STUDIO_MODES: { id: StudioMode; label: string; sub: string }[] = [
   { id: "simple", label: "🟢 일반용 (원클릭 자동)", sub: "WAV 하나만 올리면 AI가 분석해 자동 처리" },
-  { id: "quick_pro", label: "⚡ 빠른 전문가 믹싱", sub: "2스템(보컬·반주) · 직관 조절" },
-  { id: "master_pro", label: "🏆 최고의 마스터링 스튜디오", sub: "6스템 · 멀티밴드 · LUFS/트루피크" },
+  { id: "quick_pro", label: "⚡ 빠른 전문가 믹싱", sub: "2스템(보컬·MR) · 직관 조절" },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -184,6 +192,7 @@ const stemSchema = z.object({
 
 export const studioRequestSchema = z
   .object({
+    /** master_pro 는 과거 저장 작업 조회 호환용으로 스키마에만 남긴다 — 신규 요청은 /api/studio/process 가 차단 */
     mode: z.enum(["simple", "quick_pro", "master_pro"]),
     songId: z.string().uuid().nullish(),
     title: z.string().trim().max(120).optional(),
@@ -264,7 +273,7 @@ export const studioRequestSchema = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["inputs"],
-        message: "마스터링 스튜디오는 통짜 WAV 또는 최소 보컬 스템이 필요합니다.",
+        message: STEM6_DISABLED_MESSAGE,
       });
     }
   });

@@ -1,4 +1,4 @@
-import { fail, json, serverFail } from "@/lib/http";
+import { json, serverFail } from "@/lib/http";
 import { isDemoMode, isR2Configured } from "@/lib/env";
 import { getServiceClient } from "@/lib/supabase";
 import { presignGet } from "@/lib/r2";
@@ -6,14 +6,20 @@ import { resolveSession } from "@/lib/auth";
 import { chartPreviewUrl } from "@/lib/chart-audio";
 import { DEMO_BGM_TRACKS } from "@/lib/demo-data";
 import { PLANS } from "@/lib/plans";
+import { BGM_LEGAL } from "@/lib/bgm-legal";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
  * 매장 BGM 플레이리스트.
- * 편성 기준: 3단계 심사 통과(SELECTED·PREMIUM) + 협회 미신탁 확인 + Store-Safe + -14 LUFS 평준화.
- * 업종(카페·식당·미용실·헬스·기타) / 시간대(오픈·피크·마감) / 연주·보컬 / 장르로 분류한다.
+ *
+ * 2027-01-02 법무 차단선:
+ *   · 2027-01-04(월)부터 음저협(KOMCA)이 '사람 창작 기여 인정 AI 활용곡' 신탁 등록을 시작 →
+ *     '공연권료 0원'·'공연권료 면제' 보장성 문구를 내리고 안전 문구(BGM_LEGAL)로 교체.
+ *   · 외부 창작자 곡의 매장 BGM 신규 공개·송출은 법무 검토 완료까지 중단 —
+ *     관리자·운영자(직접 재생·점검)에게만 플레이리스트를 내려준다. 그 밖에는 legalHold=true + 빈 목록.
+ * 편성 기준(운영자용): 3단계 심사 통과(SELECTED·PREMIUM) + Store-Safe + -14 LUFS 평준화.
  */
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -27,48 +33,48 @@ export async function GET(req: Request) {
     priceKrw: p.priceKrw,
     note: p.note,
   }));
+  const filters = { industry, timeSlot, genre };
+  const certification = { title: BGM_LEGAL.certificationTitle, note: BGM_LEGAL.certificationNote };
+  const demo = isDemoMode();
 
-  if (isDemoMode()) {
-    let tracks = DEMO_BGM_TRACKS;
-    if (genre !== "all") tracks = tracks.filter((t) => t.genre === genre);
+  // 관리자·운영자만 플레이리스트 열람·재생(직접 곡 재생 체험은 깨지지 않게 유지)
+  const session = await resolveSession(req).catch(() => null);
+  const operator = Boolean(session && (session.user.admin || session.user.role === "admin"));
+
+  if (demo) {
+    const tracks = operator
+      ? genre !== "all"
+        ? DEMO_BGM_TRACKS.filter((t) => t.genre === genre)
+        : DEMO_BGM_TRACKS
+      : [];
     return json({
       tracks,
       plans,
-      filters: { industry, timeSlot, genre },
-      certification: {
-        title: "협회 미신탁(공연권료 0원) 상업 이용 확인서",
-        note: "4개 저작권 신탁단체 미신탁 AI 곡만 송출하므로 공연권료가 부과되지 않습니다. (법률 검토 후 최종 문구 확정)",
-      },
+      filters,
+      certification,
+      fullAccess: operator,
+      legalHold: !operator,
+      legalNotice: operator ? null : BGM_LEGAL.holdNotice,
       demo: true,
+    });
+  }
+
+  // 일반 방문자·회원(비운영자) — 법무 검토 완료까지 매장 BGM 공개·송출 중단
+  if (!operator) {
+    return json({
+      tracks: [],
+      plans,
+      filters,
+      certification,
+      fullAccess: false,
+      legalHold: true,
+      legalNotice: BGM_LEGAL.holdNotice,
+      demo: false,
     });
   }
 
   try {
     const db = getServiceClient();
-
-    // 완곡 발급은 매장 BGM 구독자(store_basic·store_pro 또는 활성 store_subscriptions)와 관리자만.
-    // 그 밖의 방문자·일반 회원에게는 60초 미리듣기 스트림만 내려준다.
-    const session = await resolveSession(req).catch(() => null);
-    let fullAccess = false;
-    if (session && !session.demo) {
-      if (
-        session.user.admin ||
-        session.user.role === "admin" ||
-        session.user.plan === "store_basic" ||
-        session.user.plan === "store_pro"
-      ) {
-        fullAccess = true;
-      } else {
-        const { data: sub } = await db
-          .from("store_subscriptions")
-          .select("id")
-          .eq("owner_id", session.user.id)
-          .eq("status", "active")
-          .limit(1)
-          .maybeSingle();
-        fullAccess = Boolean(sub);
-      }
-    }
 
     let query = db
       .from("songs")
@@ -86,12 +92,9 @@ export async function GET(req: Request) {
     const tracks = [];
     for (const row of data ?? []) {
       const songId = String(row.id);
-      let audioUrl: string | null = null;
-      if (fullAccess && isR2Configured()) {
-        audioUrl = await presignGet(String(row.wav_key), 3600).catch(() => null);
-      }
-      // 비구독자·방문자: 60초 미리듣기(공개 차트 곡만). 그 밖에는 null.
-      if (!audioUrl) audioUrl = chartPreviewUrl(songId);
+      const audioUrl = isR2Configured()
+        ? await presignGet(String(row.wav_key), 3600).catch(() => null)
+        : chartPreviewUrl(songId);
       tracks.push({
         songId,
         title: String(row.title),
@@ -101,18 +104,17 @@ export async function GET(req: Request) {
         instrumental: String(row.genre).includes("연주"),
         minutes: row.duration_sec ? Math.round(Number(row.duration_sec) / 60) : null,
         audioUrl,
-        previewOnly: !fullAccess,
+        previewOnly: false,
       });
     }
     return json({
       tracks,
       plans,
-      filters: { industry, timeSlot, genre },
-      fullAccess,
-      certification: {
-        title: "협회 미신탁(공연권료 0원) 상업 이용 확인서",
-        note: "4개 저작권 신탁단체 미신탁 AI 곡만 송출하므로 공연권료가 부과되지 않습니다.",
-      },
+      filters,
+      fullAccess: true,
+      legalHold: false,
+      legalNotice: null,
+      certification,
       demo: false,
     });
   } catch (err) {

@@ -8,6 +8,7 @@ import { DEMO_MY_SONGS } from "@/lib/demo-data";
 import { applyDemoStage, readDemoStages, serializeDemoStages, DEMO_STAGE_COOKIE } from "@/lib/demo-state";
 import { runFirstPassAnalysis } from "@/lib/song-service";
 import { isScoreOnlySong } from "@/lib/score-only";
+import { BGM_ENROLLMENT_OPEN } from "@/lib/bgm-legal";
 import { runBlindAutoAssignment, runExpertAutoAssignment } from "@/lib/review-assignment-server";
 import type { Song, SongStage } from "@/lib/types";
 
@@ -107,8 +108,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         playCount: song.playCount,
       });
       if (transition.grade === "NEEDS_REWORK") patch.rejection_reason = transition.message;
-      // 승인 등급(SELECTED·PREMIUM)으로 확정된 곡만 매장 BGM 편입 대상(store_eligible)이 된다.
-      if (transition.grade === "SELECTED" || transition.grade === "PREMIUM" || transition.grade === "BGM") {
+      // 2027-01-02 법무 차단선 — 외부 창작자 곡의 매장 BGM 신규 편입(store_eligible)은 법무 검토 완료까지 중단한다.
+      // (등급 확정·일반 차트 반영은 그대로. 기존 편입 곡도 /api/bgm/tracks 가 차단한다)
+      if (BGM_ENROLLMENT_OPEN && (transition.grade === "SELECTED" || transition.grade === "PREMIUM" || transition.grade === "BGM")) {
         patch.store_eligible = true;
       }
     }

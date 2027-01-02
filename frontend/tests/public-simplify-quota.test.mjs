@@ -156,6 +156,11 @@ test("한 줄 한도 게이지 — 단일 출처(/api/limits · /api/studio/quot
   assert.equal(planOf("general").monthlyUploads, PLANS.general.monthlyUploads);
   assert.equal(planOf("silver").monthlyUploads, PLANS.silver.monthlyUploads);
   assert.equal(planOf("gold").monthlyUploads, PLANS.gold.monthlyUploads);
-  assert.equal(studioEntitlement("general", "master_pro").previewOnly, true);
-  assert.equal(studioEntitlement("silver", "master_pro").allowed, true);
+  // 2027-01-02 법무 차단선 — 6스템(master_pro)은 요금제와 무관하게 신규 실행 불가(라이선스 검토 중)
+  const stem6Blocked = studioEntitlement("silver", "master_pro");
+  assert.equal(stem6Blocked.allowed, false);
+  assert.equal(stem6Blocked.previewOnly, false);
+  assert.ok(stem6Blocked.reason && stem6Blocked.reason.includes("6스템 분리는 라이선스 검토 중"));
+  assert.equal(studioEntitlement("general", "quick_pro").previewOnly, true);
+  assert.equal(studioEntitlement("silver", "quick_pro").allowed, true);
 });

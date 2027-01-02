@@ -337,7 +337,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="mb-1 text-[0.74rem] font-extrabold text-ink">이지코리아 주식회사 · K-AI MUSIC · 한국AI음악협회</div>
         상호 이지코리아 주식회사 · 대표 이홍기 · 사업자등록번호 163-88-03418 · 경기도 평택시 세교산단로 37, 10층 1044호
         <br />
-        4개 저작권 신탁단체 미신탁 AI 곡만 유통 · 개인 정산 3.3% 원천징수
+        AI 음악 공정 심사·차트·스튜디오 · 개인 정산 3.3% 원천징수
         <br />
         악보 만들기 기능은 Ultimate Vocal Remover(Anjok07, aufr33)의 UVR-MDX-NET 모델과 Alibaba Group FunAudioLLM의 SenseVoice 모델을 사용합니다.
         <br />

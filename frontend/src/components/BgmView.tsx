@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { Card, Empty, SectionTitle, Spinner, Tag } from "@/components/ui";
 import { apiFetch, errorMessage } from "@/lib/client-api";
 import { SETTLEMENT_POLICY } from "@/lib/plans";
+import { BGM_LEGAL } from "@/lib/bgm-legal";
 
 interface BgmTrack {
   songId: string;
@@ -26,6 +27,9 @@ interface BgmResponse {
   certification: { title: string; note: string };
   /** 매장 BGM 구독자·관리자만 완곡 발급 */
   fullAccess?: boolean;
+  /** 법무 검토 중 — 외부 창작자 곡 공개·송출 중단(운영자 외 빈 목록) */
+  legalHold?: boolean;
+  legalNotice?: string | null;
   demo: boolean;
 }
 
@@ -84,8 +88,10 @@ export function BgmView() {
   return (
     <div className="flex flex-col gap-3">
       <Card>
-        <SectionTitle title="☕ 매장 BGM" right={data?.demo ? "체험 데이터" : "미신탁 AI 곡 · 공연권료 0원"} />
-        <p className="mt-1 text-[0.78rem] leading-snug text-muted">장르로 골라 틀어 보세요. 협회 미신탁 AI 곡만 송출합니다.</p>
+        <SectionTitle title="☕ 매장 BGM" right={data?.legalHold ? BGM_LEGAL.badge : data?.demo ? "체험 데이터" : "운영자 점검"} />
+        <p className="mt-1 text-[0.78rem] leading-snug text-muted">
+          {data?.legalHold ? BGM_LEGAL.holdDetail : `운영자 점검용 — 장르로 골라 틀어 보세요. ${BGM_LEGAL.holdDetail}`}
+        </p>
 
         <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
           {data?.plans.map((p) => (
@@ -194,7 +200,11 @@ export function BgmView() {
           )}
         </div>
 
-        {loading ? (
+        {data?.legalHold ? (
+          <div className="mt-2 rounded-lg border border-dashed border-amber-500/50 bg-amber-500/10 px-2.5 py-2 text-[0.74rem] font-semibold leading-relaxed" data-bgm-legal-hold role="status">
+            ⚖️ {data.legalNotice ?? BGM_LEGAL.holdNotice}
+          </div>
+        ) : loading ? (
           <div className="py-4">
             <Spinner label="플레이리스트를 불러오는 중" />
           </div>
@@ -236,12 +246,12 @@ export function BgmView() {
         </p>
         <details className="mt-1.5 rounded-[10px] border border-line bg-surface2 px-3 py-2 text-[0.74rem] leading-relaxed">
           <summary className="cursor-pointer font-bold">확인서 내용 미리보기</summary>
-          <b className="mt-1.5 block text-good">{data?.certification.title ?? "협회 미신탁(공연권료 0원) 상업 이용 확인서"}</b>
+          <b className="mt-1.5 block text-good">{data?.certification.title ?? BGM_LEGAL.certificationTitle}</b>
           <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-muted">
             <li>이용 요금제: {selectedPlan ? `${selectedPlan.label} · 월 ${selectedPlan.priceKrw.toLocaleString()}원` : "-"}</li>
             <li>업종 / 시간대: {INDUSTRIES.find((i) => i.id === industry)?.label} / {TIMES.find((t) => t.id === timeSlot)?.label}</li>
-            <li>송출 범위: 매장 내 상업 이용(방송·공연 제외), 협회 미신탁 AI 곡 한정</li>
-            <li>공연권료: 4개 신탁단체 미신탁 곡 기준 안내 (확인서 최종 문구는 준비 중)</li>
+            <li>송출 범위: {BGM_LEGAL.scopeText}</li>
+            <li>공연권료: {BGM_LEGAL.holdDetail}</li>
             <li>정산 배분: {SETTLEMENT_POLICY.shareText}</li>
             <li>순매출 기준: 실제 결제액에서 부가가치세·PG 결제수수료·환불 등 직접비용만 차감 (운영비 등 기타 비용은 임의 차감하지 않음)</li>
             <li>수익 발생 시점: {SETTLEMENT_POLICY.accrualText}</li>

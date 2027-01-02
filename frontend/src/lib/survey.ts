@@ -62,14 +62,14 @@ export const SURVEY_PLANS: SurveyPlanDef[] = [
     label: "Starter",
     price: "월 ₩6,900 ($4.90)",
     qty: "월 30곡",
-    features: "24bit · 6밴드 콘솔 · Match EQ 1곡",
+    features: "24bit · 2스템(보컬·MR) 믹싱 · 악보 확대",
   },
   {
     code: "pro",
     label: "Pro",
     price: "월 ₩12,900 ($9.90)",
     qty: "월 80곡", // /pricing 카드·CS 안내와 동일한 실제 한도(무제한 아님)
-    features: "6스템 밸런서 · Match EQ 3곡 · 세션 악기",
+    features: "2스템(보컬·MR) 밸런서 · 전문가 우선 심사 · 상업용 음원·증빙",
   },
 ];
 
