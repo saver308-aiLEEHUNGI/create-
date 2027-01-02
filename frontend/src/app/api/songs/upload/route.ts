@@ -110,8 +110,9 @@ export async function POST(req: Request) {
     );
   }
   const rights: RightsV2Input = body.rights;
-  /* 옛 화면(다른 정책 버전)이 보낸 v2 본문은 일반 오류 대신 '새로고침 후 새 문항으로 다시 작성' 안내로 거절한다. */
-  if (rights.policyVersion && rights.policyVersion !== RIGHTS_POLICY_VERSION) {
+  /* 옛 화면(다른 정책 버전·버전 없음)이 보낸 v2 본문은 일반 오류 대신 '새로고침 후 새 문항으로 다시 작성' 안내로 거절한다.
+   * 정책 버전이 빠진 본문도 받지 않는다(서버가 동의 기록을 현재 정책 버전으로 저장하므로 버전 없는 동의를 통과시키지 않는다). */
+  if (rights.policyVersion !== RIGHTS_POLICY_VERSION) {
     return fail(
       422,
       "rights_update_required",
@@ -123,11 +124,14 @@ export async function POST(req: Request) {
    * (새로고침 안내를 주기 위해) 라우트에서 한 번 더 거절한다. */
   const v3Missing = rightsV3MissingError(rights);
   if (v3Missing) return fail(422, "validation_error", v3Missing);
+  /* 기발매 여부(released_elsewhere)는 화면이 보낸 값을 믿지 않고 platformRelease 에서 서버가 다시 계산한다 —
+   * '음원유통사에 배포함'과 '미발매'가 한 기록에 함께 남지 않게. */
+  const releasedElsewhere = rights.platformRelease !== "none";
   /* 업로드 갈래(악보 전용·공개 보류·1차 AI 청음)를 한 곳에서 정한다 — 저장 목적(storedPurpose)도 이 값으로 맞춘다. */
   const uploadGate = planUploadGate(body.purpose, Boolean(body.studioJobId), rights.membership);
-  /* 심사용으로 저장되는 업로드는 기발매·Content ID 여부를 묻는다 — null(묻지 않은 답)이면 거절한다. */
-  if (uploadGate.storedPurpose === "review" && (rights.releasedElsewhere === null || rights.contentIdRegistered === null)) {
-    return fail(422, "validation_error", "타 플랫폼 기발매 여부와 유튜브 Content ID 등록 여부를 선택해 주세요.");
+  /* 심사용으로 저장되는 업로드는 유튜브 Content ID 등록 여부를 묻는다 — null(묻지 않은 답)이면 거절한다. */
+  if (uploadGate.storedPurpose === "review" && rights.contentIdRegistered === null) {
+    return fail(422, "validation_error", "유튜브 Content ID 등록 여부를 선택해 주세요.");
   }
   /* 답 사이의 모순은 클라이언트 검증을 믿지 않고 서버가 같은 규칙으로 한 번 더 거절한다. */
   const consistency = rightsConsistencyError(rights);
@@ -170,7 +174,7 @@ export async function POST(req: Request) {
     const noTrustContract = rights.membership === "none"; // 인별신탁 — 비회원("none")일 때만 참
     const isScoreOnlyUpload = uploadGate.isScoreOnlyUpload;
     const submittedAt = new Date().toISOString();
-    const storedRights = buildStoredRights(rights, uploadGate.storedPurpose, submittedAt);
+    const storedRights = buildStoredRights({ ...rights, releasedElsewhere }, uploadGate.storedPurpose, submittedAt);
     /* 회원·가입 예정·모름(v2) — 업로드는 받고 공개(심사·차트·매장)는 보류한다. */
     const holdForMemberCheck = uploadGate.hold;
 
@@ -184,9 +188,10 @@ export async function POST(req: Request) {
           user_id: session.user.id,
           paid_ai_plan: rights.aiPlan === "paid",
           contribution_scope: contributionScope,
-          /* 악보 전용은 기발매·Content ID 를 묻지 않아 null 이다 — 기존 NOT NULL 컬럼에는 false 로 넣고
-           * "답하지 않은 기록" 은 policy_version = SCORE_ONLY_POLICY 로 구분한다(JSONB 에는 null 그대로). */
-          released_elsewhere: rights.releasedElsewhere ?? false,
+          /* 악보 전용은 Content ID 를 묻지 않아 null 이다 — 기존 NOT NULL 컬럼에는 false 로 넣고
+           * "답하지 않은 기록" 은 policy_version = SCORE_ONLY_POLICY 로 구분한다(JSONB 에는 null 그대로).
+           * 기발매 여부는 platformRelease 에서 서버가 다시 계산한 값(releasedElsewhere)을 쓴다. */
+          released_elsewhere: releasedElsewhere,
           content_id_registered: rights.contentIdRegistered ?? false,
           no_infringement: rights.noInfringement,
           no_trust_contract: true,

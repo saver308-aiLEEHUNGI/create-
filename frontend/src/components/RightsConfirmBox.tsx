@@ -283,8 +283,8 @@ export function RightsConfirmBox({
             data-rights-platform-release
             onChange={(e) => {
               onChange({ ...answers, platformRelease: selectValue(e) as PlatformRelease | "" });
-              /* 선택을 바꾸면 제한 가능성 확인 체크를 다시 받는다 */
-              onConsentChange({ ...consent, platformWarningAck: false });
+              /* 답을 바꾸면 제한 가능성 확인과 '사실대로 적었습니다' 확인을 다시 받는다 */
+              onConsentChange({ ...consent, platformWarningAck: false, platformConsent: false });
             }}
           >
             <option value="">선택해 주세요 (필수)</option>

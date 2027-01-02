@@ -7,8 +7,9 @@
  *         AI 미사용 본인 창작곡은 '해당 없음(AI 미사용)' 선택 가능(모순은 rightsConsistencyError 가 막는다).
  *      ② 타 사이트(YouTube·음원유통사) 기등록 여부 5택(platformRelease) + 상세 유의점 고지 + 필수 확인(platformConsent)·
  *         음원유통사·둘 다·잘 모름 선택 시 제한 가능성 경고 + 확인 체크(platformWarningAck).
- *      ③ 책임·면책 원칙 동의(liabilityAgreed) — 약관규제법 제7조(면책조항의 금지)에 맞춰 "회사의 고의 또는 중대한 과실이
- *         없는 한"을 명시한 표준 문구만 쓴다. "일체 책임을 지지"·"민형사상 책임을 지지" 같은 과도한 면책 표현은 금지(가드 시험).
+ *      ③ 책임·면책 원칙 동의(liabilityAgreed) — 약관규제법 제7조(면책조항의 금지)를 고려한 문구(법률 검토 전).
+ *         "일체 책임을 지지"·"민형사상 책임을 지지" 같은 과도한 면책 표현은 금지(가드 시험).
+ *         회사 조치의 사유 안내·회원 이의 제기·회원 책임 있는 사유 한정·회사의 고의 또는 과실 책임을 명시한다.
  *  · 매장 BGM 은 이 서약과 무관하게 계속 법무 검토 전까지 제공 중단(BGM_ENROLLMENT_OPEN=false) — 서약만 받고 재개하지 않는다.
  *
  *  · 기존 문항(곡 단위 신탁단체 확인)은 사람 단위 인별신탁 구조와 어긋나므로
@@ -27,7 +28,7 @@
  *  · 이 기록은 협회 등록이나 저작권 인정을 보장하지 않는다.
  */
 
-export const RIGHTS_POLICY_VERSION = "2027-01-02.3";
+export const RIGHTS_POLICY_VERSION = "2027-01-02.4";
 
 export type Membership = "none" | "komca" | "koscap" | "pending" | "unknown" | "other_org";
 export type CommercialRight = "paid_official" | "na";
@@ -81,7 +82,7 @@ export interface RightsConsent {
   platformConsent: boolean;
   /** ⑦ (음원유통사·둘 다·잘 모름 선택 시 필수) 확인 전까지 공개·매장 BGM 이용에 제한이 생길 수 있음을 확인합니다. */
   platformWarningAck: boolean;
-  /** ⑧ 책임·면책 원칙 동의(약관규제법 제7조 준수 표준 문구) */
+  /** ⑧ 책임·면책 원칙 동의(약관규제법 제7조를 고려한 문구 — 법률 검토 전) */
   liabilityAgreed: boolean;
 }
 
@@ -141,7 +142,7 @@ export const RECORD_OPTIONS: { value: ProcessRecord; label: string }[] = [
 ];
 
 export const COMMERCIAL_RIGHT_OPTIONS: { value: CommercialRight; label: string }[] = [
-  { value: "paid_official", label: "해당 있음 — 유료 요금제에서 정식 다운로드 · 상업적 이용 권한 있음" },
+  { value: "paid_official", label: "해당 있음 — 유료 요금제 구독 중 생성 · 정식 다운로드 · 상업적 이용 권한 있음" },
   { value: "na", label: "해당 없음 (AI 미사용 본인 창작곡)" },
 ];
 
@@ -155,7 +156,7 @@ export const PLATFORM_RELEASE_OPTIONS: { value: PlatformRelease; label: string }
 
 /** 유료 요금제 · 정식 다운로드 상업적 이용 권리 확인 안내 */
 export const COMMERCIAL_RIGHT_NOTICE =
-  "AI 도구를 쓴 경우 해당 도구의 유료 요금제에서 정식 다운로드해 상업적 이용 권한이 있는 곡만 올릴 수 있습니다. Suno 무료 플랜으로 받은 곡, 타인 곡, 무단 녹음 곡은 올릴 수 없습니다. AI를 쓰지 않은 본인 창작곡은 '해당 없음(AI 미사용)'을 골라 주세요.";
+  "AI 도구를 쓴 경우 유료 요금제 구독 중에 생성하고 정식 다운로드해 상업적 이용 권한이 있는 곡만 올릴 수 있습니다. Suno 무료 플랜으로 만든 곡은 나중에 유료로 바꿔도 올릴 수 없습니다. 타인 곡, 무단 녹음 곡도 올릴 수 없습니다. AI를 쓰지 않은 본인 창작곡은 '해당 없음(AI 미사용)'을 골라 주세요.";
 
 export const PLATFORM_RELEASE_QUESTION =
   "이미 다른 사이트(YouTube, DistroKid·멜론·스포티파이 등 음원유통사)에 올렸거나 올릴 예정인가요?";
@@ -167,15 +168,15 @@ export const PLATFORM_RELEASE_NOTICES: { title: string; body: string }[] = [
   },
   {
     title: "YouTube Content ID 자동 차단·수익 청구",
-    body: "Content ID에 등록된 곡은 다른 이용자 영상이나 매장 홍보 영상에서 저작권 경고·수익 귀속 충돌이 발생할 수 있습니다.",
+    body: "Content ID에 등록된 곡은 다른 이용자 영상이나 매장 홍보 영상에서 소유권 주장·차단·수익 귀속 충돌이 발생할 수 있습니다.",
   },
   {
     title: "저작권·인접권 등록 확인",
-    body: "유통사 등록 과정에서 자동으로 신탁·관리 계약이 묶이는 경우가 있으니 계약서를 꼭 확인해 주세요.",
+    body: "유통사 등록 과정에서 자동으로 권리 관리 위임(신탁 등)·관리 계약이 묶이는 경우가 있으니 계약서를 꼭 확인해 주세요.",
   },
   {
     title: "허위·누락 시 조치",
-    body: "사실과 다르거나 빠뜨린 것이 확인되면 업로드 보류·비공개·삭제 조치가 되며, 분쟁이 생기면 회원이 자신의 비용과 책임으로 해결합니다.",
+    body: "사실과 다르거나 빠뜨린 것이 확인되면 업로드 보류·비공개·삭제 조치가 되며, 책임 범위는 아래 책임 원칙 동의에 따릅니다.",
   },
 ];
 
@@ -189,7 +190,7 @@ export const PLATFORM_WARNING_ACK_TEXT =
   "유통사 비독점 여부·Content ID 설정을 확인하기 전까지 공개·매장 BGM 이용에 제한이 생길 수 있음을 확인합니다.";
 
 export const LIABILITY_AGREED_TEXT =
-  "[필수 동의] 허위·부정확한 확인이나 권한 없는 업로드가 확인되면 서비스 이용 제한·공개 중단·삭제 조치에 동의하며, 회사의 고의 또는 중대한 과실이 없는 한 그로 인한 제3자 분쟁·손해에 대해 회사는 책임을 지지 않고 회원이 자신의 비용과 책임으로 해결합니다.";
+  "[필수 동의] 허위·부정확한 확인이나 권한 없는 업로드가 확인되면 회사는 사유를 알리고(긴급하면 조치 후 지체 없이) 서비스 이용 제한·공개 중단·삭제 조치를 할 수 있으며, 회원은 이의를 제기할 수 있습니다. 회원의 책임 있는 사유로 생긴 제3자 분쟁·손해는 회원이 자신의 비용과 책임으로 해결합니다. 다만 회사(임직원·이행보조자 포함)의 고의 또는 과실로 생긴 손해는 회사가 책임집니다.";
 
 /** 음원유통사·둘 다·잘 모름을 고르면 제한 가능성 경고와 확인 체크를 요구한다 */
 export function needsPlatformWarning(p: PlatformRelease | ""): boolean {
@@ -501,7 +502,7 @@ export function buildStoredRights(
     commercialRight: (r.commercialRight || "na") as CommercialRight,
     originalWork: r.originalWork,
     processRecord: r.processRecord as ProcessRecord,
-    releasedElsewhere: r.releasedElsewhere,
+    releasedElsewhere: r.platformRelease ? r.platformRelease !== "none" : r.releasedElsewhere,
     contentIdRegistered: r.contentIdRegistered,
     platformRelease: (r.platformRelease || "unknown") as PlatformRelease,
     noInfringement: r.noInfringement,

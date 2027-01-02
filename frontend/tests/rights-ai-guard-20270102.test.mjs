@@ -380,7 +380,8 @@ test("② 스키마 — v2(.strict) 만 통과 · legacy 는 여분 필드를 �
   assert.equal(rightsSchema.safeParse(validPayload({ membership: "HACK" })).success, false);
   // 정책 버전이 다른 옛 v2 본문은 라우트가 rights_update_required 로 거절한다(일반 validation_error 아님)
   const route = read("src/app/api/songs/upload/route.ts");
-  assert.ok(route.includes("if (rights.policyVersion && rights.policyVersion !== RIGHTS_POLICY_VERSION) {"));
+  assert.ok(route.includes("if (rights.policyVersion !== RIGHTS_POLICY_VERSION) {"));
+  assert.equal(route.includes("rights.policyVersion && rights.policyVersion !== RIGHTS_POLICY_VERSION"), false, "정책 버전이 빠진 본문도 거절해야 합니다");
   assert.ok(route.indexOf("rights.policyVersion !== RIGHTS_POLICY_VERSION") < route.indexOf("planUploadGate(body.purpose"));
   // v3 신규 필드는 optional — 바로 직전 화면(v2 = 2027-01-02.2) 본문도 스키마를 통과해야 새로고침 안내를 받는다
   const oldV2 = validPayload();
@@ -476,13 +477,25 @@ test("② API(업로드) — v2 만 받고 옛 문항은 rights_update_required 
     "policy_version: isScoreOnlyUpload ? SCORE_ONLY_POLICY : RIGHTS_POLICY_VERSION",
     "const v3Missing = rightsV3MissingError(rights);",
     "if (v3Missing) return fail(422, \"validation_error\", v3Missing);",
+    "const releasedElsewhere = rights.platformRelease !== \"none\";",
+    "released_elsewhere: releasedElsewhere,",
+    "buildStoredRights({ ...rights, releasedElsewhere }, uploadGate.storedPurpose, submittedAt)",
     "const uploadGate = planUploadGate(body.purpose, Boolean(body.studioJobId), rights.membership)",
-    "rights.releasedElsewhere === null || rights.contentIdRegistered === null",
+    "if (uploadGate.storedPurpose === \"review\" && rights.contentIdRegistered === null)",
     "const holdForMemberCheck = uploadGate.hold",
     "if (holdForMemberCheck) {",
   ]) {
     assert.ok(route.includes(must), `업로드 라우트에 「${must}」 가 없습니다`);
   }
+  // 기발매 여부는 화면이 보낸 값을 쓰지 않고 platformRelease 에서 서버가 다시 계산한다(값이 어긋난 기록 방지)
+  assert.equal(route.includes("rights.releasedElsewhere ?? false"), false, "released_elsewhere 를 화면이 보낸 값으로 저장하면 안 됩니다");
+  assert.equal(route.includes("rights.releasedElsewhere === null ||"), false, "기발매 null 검사를 화면 값으로 하면 안 됩니다");
+  assert.ok(route.indexOf("const releasedElsewhere = rights.platformRelease !== \"none\";") < route.indexOf("released_elsewhere: releasedElsewhere,"));
+  // 저장 함수도 platformRelease 가 있으면 그것으로 다시 계산한다
+  assert.equal(buildStoredRights(validPayload({ platformRelease: "distributor", releasedElsewhere: false }), "review").releasedElsewhere, true, "유통사 배포인데 미발매(false)로 저장되면 안 됩니다");
+  assert.equal(buildStoredRights(validPayload({ platformRelease: "both", releasedElsewhere: null }), "score").releasedElsewhere, true);
+  assert.equal(buildStoredRights(validPayload({ platformRelease: "unknown", releasedElsewhere: false }), "review").releasedElsewhere, true);
+  assert.equal(buildStoredRights(validPayload({ platformRelease: "none", releasedElsewhere: true }), "review").releasedElsewhere, false, "아니요인데 기발매(true)로 저장되면 안 됩니다");
   assert.ok(route.includes("isRightsV2(body.rights)"));
   assert.equal(/no_trust_contract:\s*false/.test(route), false, "no_trust_contract=false 는 DB CHECK 로 저장할 수 없습니다");
   assert.ok(route.indexOf("if (noTrustContract) {") < route.indexOf(".from(\"rights_declarations\")"));
@@ -725,8 +738,9 @@ test("⑥ 서버도 모순 답을 거절한다 — rightsConsistencyError 를 �
   const route = read("src/app/api/songs/upload/route.ts");
   assert.ok(route.includes("rightsConsistencyError(rights)"));
   assert.ok(route.includes("if (consistency) return fail(422, \"validation_error\", consistency);"));
-  // 악보+studioJobId 로 저장 목적이 review 가 되는 경우에도 기발매 null 검사를 한다
-  assert.ok(route.includes("if (uploadGate.storedPurpose === \"review\" && (rights.releasedElsewhere === null || rights.contentIdRegistered === null))"));
+  // 악보+studioJobId 로 저장 목적이 review 가 되는 경우에도 유튜브 Content ID null 검사를 한다
+  assert.ok(route.includes("if (uploadGate.storedPurpose === \"review\" && rights.contentIdRegistered === null)"));
+  assert.equal(route.includes("rights.releasedElsewhere === null || rights.contentIdRegistered === null"), false, "기발매 여부는 platformRelease 에서 서버가 다시 계산합니다");
   assert.equal(route.includes("body.purpose === \"review\" && (rights.releasedElsewhere === null"), false);
 });
 
@@ -825,11 +839,11 @@ test("⑥ 문구·이름 — '기록 지문(기록 내용 변경 확인용)' · 
 /* ------------------------------------------------------------------ */
 /* ⑦ 2027-01-02.3 — 유료 상업권리 확인 · 타 사이트(YouTube·음원유통사) 유의점 동의 강화 */
 /* ------------------------------------------------------------------ */
-test("⑦ 유료 요금제 · 정식 다운로드 상업적 이용 권리 확인 — 2지선다(유료 정식 다운로드 / AI 미사용 해당 없음) · Suno 무료 플랜·타인 곡·무단 녹음 불가 안내", () => {
+test("⑦ 유료 요금제 · 정식 다운로드 상업적 이용 권리 확인 — 2지선다(유료 정식 다운로드 / AI 미사용 해당 없음) · Suno 무료 플랜은 나중에 유료로 바꿔도 불가 안내", () => {
   assert.deepEqual(COMMERCIAL_RIGHT_OPTIONS.map((o) => o.value), ["paid_official", "na"]);
   assert.ok(COMMERCIAL_RIGHT_OPTIONS.some((o) => o.value === "paid_official" && o.label.includes("유료 요금제") && o.label.includes("상업적 이용 권한")));
   assert.ok(COMMERCIAL_RIGHT_OPTIONS.some((o) => o.value === "na" && o.label.includes("해당 없음") && o.label.includes("AI 미사용")));
-  for (const must of ["유료 요금제", "정식 다운로드", "상업적 이용 권한", "Suno 무료 플랜", "타인 곡", "무단 녹음"]) {
+  for (const must of ["유료 요금제", "구독 중에 생성", "정식 다운로드", "상업적 이용 권한", "Suno 무료 플랜", "나중에 유료로 바꿔도 올릴 수 없습니다", "타인 곡", "무단 녹음"]) {
     assert.ok(COMMERCIAL_RIGHT_NOTICE.includes(must), `상업적 이용 권리 안내에 「${must}」 가 없습니다`);
   }
   // 상자 어디에나 같은 문구가 보인다(접힘·숨김 없음 — details/summary 안이 아니다)
@@ -853,15 +867,17 @@ test("⑦ 타 사이트 기등록 5택 질문 + 상세 유의점 4종(접힘 없
     "계약 위반",
     "매장 BGM",
     "YouTube Content ID",
-    "저작권 경고",
+    "소유권 주장",
     "수익",
-    "신탁·관리 계약",
+    "권리 관리 위임",
     "계약서",
     "업로드 보류·비공개·삭제",
-    "비용과 책임",
+    "책임 원칙 동의에 따릅니다",
   ]) {
     assert.ok(all.includes(must), `타 사이트 유의점에 「${must}」 가 없습니다`);
   }
+  // 유의점 항목 안에 한계 없는 면책 문구가 없어야 한다(책임 범위는 책임 원칙 동의를 따른다)
+  assert.equal(all.includes("회원이 자신의 비용과 책임으로 해결"), false, "유의점 항목에 한계 없는 책임 문구가 들어 있습니다");
   // 유통사·둘 다·잘 모름을 고르면 정직한 경고 문구가 그대로 보인다
   assert.ok(PLATFORM_DISTRIBUTOR_WARNING.includes("유통사 비독점 여부·Content ID 설정 확인 전까지 공개·매장 BGM 이용에 제한이 생길 수 있습니다"));
   assert.ok(PLATFORM_CONSENT_TEXT.includes("유의사항을 확인") && PLATFORM_CONSENT_TEXT.includes("사실대로"));
@@ -877,8 +893,16 @@ test("⑦ 타 사이트 기등록 5택 질문 + 상세 유의점 4종(접힘 없
   assert.ok(box.includes("platformWarning ? (") || box.includes("{platformWarning ?"));
 });
 
-test("⑦ 책임·면책 원칙 동의 — 약관규제법 제7조에 맞는 표준 문구(고의·중대한 과실이 없는 한)만 쓴다", () => {
-  for (const must of ["고의 또는 중대한 과실이 없는 한", "제3자 분쟁", "권한 없는 업로드", "허위·부정확한 확인", "서비스 이용 제한·공개 중단·삭제", "자신의 비용과 책임으로 해결"]) {
+test("⑦ 책임·면책 원칙 동의 — 약관규제법 제7조를 고려한 문구(사유 안내·이의 제기·회원 책임 한정·회사 고의·과실 책임)", () => {
+  for (const must of [
+    "허위·부정확한 확인",
+    "권한 없는 업로드",
+    "사유를 알리고",
+    "서비스 이용 제한·공개 중단·삭제",
+    "회원은 이의를 제기할 수 있습니다",
+    "회원의 책임 있는 사유로 생긴 제3자 분쟁·손해는 회원이 자신의 비용과 책임으로 해결합니다",
+    "회사(임직원·이행보조자 포함)의 고의 또는 과실로 생긴 손해는 회사가 책임집니다",
+  ]) {
     assert.ok(LIABILITY_AGREED_TEXT.includes(must), `책임·면책 동의 문구에 「${must}」 가 없습니다`);
   }
   // 과도 면책(무효 소지) 문구는 없다
