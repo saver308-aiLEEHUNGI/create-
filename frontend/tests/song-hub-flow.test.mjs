@@ -111,7 +111,7 @@ test("가사 1회 입력 재사용 — 곡(songId)마다 저장·복원, 빈 가
   assert.match(videoPanel, /const saved = loadSongLyrics\(trackId\)/);
   assert.match(videoPanel, /saveSongLyrics\(trackId, lyrics, lyricsImportState\)/);
   // 새 파일을 고르면(다른 곡) 앞 곡 가사를 비운다
-  assert.match(score, /function pickFile[\s\S]{0,400}lyricsSongRef\.current = "";[\s\S]{0,120}setLyrics\(""\)/);
+  assert.match(score, /function pickFile[\s\S]{0,700}lyricsSongRef\.current = "";[\s\S]{0,120}setLyrics\(""\)/);
 });
 
 test("1→2→3 이어가기 — 믹싱(저장 직후) → 영상 → 악보, 악보 완료 후 믹싱·영상으로", () => {

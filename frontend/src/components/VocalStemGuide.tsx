@@ -19,6 +19,7 @@ export default function VocalStemGuideButton({
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<GuideTab["id"]>(defaultTab ?? "mobile");
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const prevFocus = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -26,7 +27,30 @@ export default function VocalStemGuideButton({
     prevFocus.current = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
     const t = setTimeout(() => closeRef.current?.focus(), 0);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setOpen(false);
+        return;
+      }
+      // Tab 초점을 이 안내창 안에 가둔다 (뒤쪽 화면으로 빠져나가지 않게)
+      if (e.key === "Tab" && cardRef.current) {
+        const items = Array.from(
+          cardRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])'),
+        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+        if (items.length > 0) {
+          const first = items[0];
+          const last = items[items.length - 1];
+          const active = document.activeElement as HTMLElement | null;
+          if (e.shiftKey) {
+            if (active === first || !cardRef.current.contains(active)) {
+              e.preventDefault();
+              last.focus();
+            }
+          } else if (active === last || !cardRef.current.contains(active)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => {
@@ -65,7 +89,7 @@ export default function VocalStemGuideButton({
             if (e.target === e.currentTarget) setOpen(false);
           }}
         >
-          <div className="vsg-card" role="dialog" aria-modal="true" aria-labelledby="vsg-title">
+          <div className="vsg-card" ref={cardRef} role="dialog" aria-modal="true" aria-labelledby="vsg-title">
             <div className="vsg-head">
               <h3 id="vsg-title" className="vsg-title">
                 {VOCAL_STEM_GUIDE_TITLE}

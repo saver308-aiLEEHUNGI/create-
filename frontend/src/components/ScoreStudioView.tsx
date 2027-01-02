@@ -28,7 +28,7 @@ import { TimedSyncBadge } from "@/components/TimedSyncBadge";
 import { FullLyricsImportBox } from "@/components/FullLyricsImport";
 import { ScoreNotice, scoreErrMsg } from "@/components/ScorePanel";
 import { DropZone } from "@/components/studio/StudioParts";
-import VocalStemBox, { vocalStemGateNotice, type VocalStemState } from "@/components/VocalStemBox";
+import VocalStemBox, { type VocalStemState } from "@/components/VocalStemBox";
 import BpmAutoFields from "@/components/BpmAutoFields";
 import { useBpmAutoFill } from "@/components/useBpmAutoFill";
 import { estimateBpmFromFile } from "@/lib/score/bpm-audio";
@@ -105,6 +105,8 @@ export function ScoreStudioView() {
   /* 🎤 수노 보컬 스템(필수) — 올리면 악보 서버가 목소리 재분리를 건너뛰고 그 스템으로 음정·가사를 잡는다 */
   const [stem, setStem] = useState<VocalStemState | null>(null);
   const [stemSkip, setStemSkip] = useState(false);
+  /* 곡을 바꿀 때마다 올리는 상자(VocalStemBox)를 새로 만들어, 앞 곡의 스템·업로드·체크가 남지 않게 한다 */
+  const [songSeq, setSongSeq] = useState(0);
 
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -258,6 +260,8 @@ export function ScoreStudioView() {
   }, [user, songs]);
 
   function pickSong(id: string) {
+    // 다른 곡을 고르면(또는 '— 곡을 고르세요 —' 로 비우면) 앞 곡의 스템·BPM·체크를 비운다
+    if (id !== songId) resetSongInputs();
     setSongId(id);
     setErr("");
     setErrCode("");
@@ -281,6 +285,17 @@ export function ScoreStudioView() {
     void loadTrack(s.id);
   }
 
+  /** 곡을 바꿀 때 이 곡에 딸린 입력(보컬 스템·스킵 체크·BPM·프롬프트·예상 BPM)을 모두 비운다 */
+  function resetSongInputs() {
+    estSeqRef.current++;
+    setBpmEst("");
+    setAudioGuess(null);
+    setStem(null);
+    setStemSkip(false);
+    setSongSeq((n) => n + 1);
+    bpmAuto.resetForNewSong();
+  }
+
   /** 🎧 음원 파일에서 예상 BPM 추정(Web Audio) — 직접 넣었거나 프롬프트에서 뽑은 값이 있으면 덮지 않는다 */
   async function runBpmEstimate(f: File) {
     const seq = ++estSeqRef.current;
@@ -301,8 +316,12 @@ export function ScoreStudioView() {
     setFileErr("");
     setErr("");
     setErrCode("");
+    // 이미 다른 곡(내 방 곡·앞 파일)이 있던 상태에서 새 음원을 고르면 앞 곡의 스템·BPM·체크를 먼저 비운다
+    if (f && (songId || file || activeTrack)) resetSongInputs();
     setFile(f);
     if (f) {
+      // 도우미 최근 초안이 있고 BPM 칸이 비어 있으면 새 음원에 한해 자동으로 넣는다
+      bpmAuto.applyHelperIfEmpty();
       void runBpmEstimate(f);
       setSongId("");
       setActiveTrack(null);
@@ -713,7 +732,7 @@ export function ScoreStudioView() {
         </div>
 
         {/* 🎤 수노 보컬 스템 — 맨 앞 · 필수 (접힘 안에 숨기지 않는다) */}
-        <VocalStemBox value={stem} onChange={setStem} skip={stemSkip} onSkipChange={setStemSkip} idPrefix="score-studio" />
+        <VocalStemBox key={songSeq} value={stem} onChange={setStem} skip={stemSkip} onSkipChange={setStemSkip} idPrefix="score-studio" />
 
         {/* 🎵 BPM 자동 채우기 — 프롬프트 붙여넣기 추출 · 음원 예상 BPM · 도우미 초안 */}
         <BpmAutoFields auto={bpmAuto} estimate={bpmEst} audioGuess={audioGuess} idPrefix="score-studio" />
@@ -796,7 +815,7 @@ export function ScoreStudioView() {
             ) : null}
             {lyricsGateDone && !stemGateOpen ? (
               <p role="note" className="mt-1.5 rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] font-semibold leading-relaxed text-gold" data-score-stem-gate-reason>
-                🔒 {vocalStemGateNotice(stem?.status)} {VOCAL_STEM_GATE_DONE_HINT}
+                🔒 {VOCAL_STEM_GATE_NOTICE} {VOCAL_STEM_GATE_DONE_HINT}
               </p>
             ) : null}
           </>

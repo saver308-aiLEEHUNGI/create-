@@ -3,7 +3,6 @@
  * 내 방의 곡 카드 안에 붙는 "악보 만들기" 칸.
  * 전 회원 무료, 한 달에 5곡(score_plans.free.monthly_limit 을 서버가 알려준다).
  * 기본 입력: 가사(텍스트 붙여 넣기 또는 .txt/.lrc/.srt 파일 업로드 — 가사는 기본으로 넣어 주세요).
- * 기본 입력: 가사(텍스트 붙여 넣기 또는 .txt/.lrc/.srt 파일 업로드 — 가사는 기본으로 넣어 주세요).
  * 필수 입력(맨 앞): 수노 보컬 스템(WAV/MP3 · 80MB 이하) + [📖 받는 법 (모바일 · PC)] 가이드 — 없으면 「보컬 스템 없이 진행」 체크.
  * 자동 채우기: 빠르기(BPM) — 도우미 최근 초안 · 수노 프롬프트 붙여넣기 · (예상 BPM은 /score 음원 업로드 때).
  * 선택 입력(더 정확하게 만들기): 박자표 · 조성 · 수노 창법 정리 3모드.
@@ -16,7 +15,7 @@ import { TimedSyncBadge } from "./TimedSyncBadge";
 import { QuotaBar } from "./QuotaBar";
 import { FULL_LYRICS_GATE_REASON, FullLyricsImportBox } from "./FullLyricsImport";
 import { useSession } from "./SessionProvider";
-import VocalStemBox, { vocalStemGateNotice, type VocalStemState } from "./VocalStemBox";
+import VocalStemBox, { type VocalStemState } from "./VocalStemBox";
 import BpmAutoFields from "./BpmAutoFields";
 import { useBpmAutoFill } from "./useBpmAutoFill";
 import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gate";
@@ -144,6 +143,17 @@ export default function ScorePanel({
   const [stem, setStem] = useState<VocalStemState | null>(null);
   const [stemSkip, setStemSkip] = useState(false);
   const stemGateOpen = stem?.status === "done" || stemSkip;
+  /* 이 패널은 곡 카드(trackId)마다 따로 만들어지지만, 같은 자리에서 곡이 바뀌는 경우에도 앞 곡 입력이 남지 않게 비운다 */
+  const panelSongRef = useRef(trackId);
+  const [panelSongSeq, setPanelSongSeq] = useState(0);
+  useEffect(() => {
+    if (panelSongRef.current === trackId) return;
+    panelSongRef.current = trackId;
+    setStem(null);
+    setStemSkip(false);
+    setPanelSongSeq((n) => n + 1);
+    bpmAuto.resetForNewSong();
+  }, [trackId]); // eslint-disable-line react-hooks/exhaustive-deps
   // 선택 입력(더 정확하게 만들기)
   const [meter, setMeter] = useState("");
   const [keyHint, setKeyHint] = useState("");
@@ -388,7 +398,7 @@ export default function ScorePanel({
       <ScoreNotice />
 
       {/* 🎤 수노 보컬 스템 — 맨 앞 · 필수 (접힘 안에 숨기지 않는다) */}
-      <VocalStemBox value={stem} onChange={setStem} skip={stemSkip} onSkipChange={setStemSkip} idPrefix="score-panel" />
+      <VocalStemBox key={panelSongSeq} value={stem} onChange={setStem} skip={stemSkip} onSkipChange={setStemSkip} idPrefix="score-panel" />
 
       {/* 🎵 빠르기(BPM) 자동 채우기 — 도우미 최근 초안 · 수노 프롬프트 붙여넣기 추출 */}
       <BpmAutoFields auto={bpmAuto} idPrefix="score-panel" compact />
@@ -584,7 +594,7 @@ export default function ScorePanel({
       ) : null}
       {lyricsGateDone && !stemGateOpen ? (
         <p role="note" className="rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-[0.72rem] font-semibold leading-relaxed text-gold" data-score-stem-gate-reason>
-          🔒 {vocalStemGateNotice(stem?.status)} {VOCAL_STEM_GATE_DONE_HINT}
+          🔒 {VOCAL_STEM_GATE_NOTICE} {VOCAL_STEM_GATE_DONE_HINT}
         </p>
       ) : null}
       {err ? (

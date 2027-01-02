@@ -22,8 +22,8 @@ import {
   VOCAL_STEM_GUIDE_TABS,
   VOCAL_STEM_GUIDE_TITLE,
   VOCAL_STEM_LABEL,
+  VOCAL_STEM_CREDIT_NOTE,
   VOCAL_STEM_MAX_BYTES,
-  VOCAL_STEM_OPTIONAL_TITLE,
   VOCAL_STEM_ROLE_NOTE,
   VOCAL_STEM_SKIP_LABEL,
   VOCAL_STEM_TIP,
@@ -52,8 +52,16 @@ test("BPM 추출 — '~68 BPM' · '68bpm' · 'BPM: 68' · '빠르기 90' 꼴을 
   assert.equal(extractBpmFromText("빠르기: 90"), 90);
   assert.equal(extractBpmFromText("템포 84"), 84);
   assert.equal(extractBpmFromText("68 비피엠"), 68);
+  assert.equal(extractBpmFromText("Tempo: 68"), 68);
   // 글에 여러 개면 앞에 나온 유효값
   assert.equal(extractBpmFromText("BPM: 68 / 72 BPM"), 68);
+  // 클로드 1차 지적 — "80s" 연대 표기를 BPM 으로 잘못 뽑지 않는다
+  assert.equal(extractBpmFromText("72 BPM 80s ballad"), 72);
+  assert.equal(extractBpmFromText("72 BPM\n90s R&B"), 72);
+  assert.equal(extractBpmFromText("120 BPM 80s synthwave"), 120);
+  // 마침표가 붙은 "BPM: 68." 도 찾는다
+  assert.equal(extractBpmFromText("BPM: 68."), 68);
+  assert.equal(extractBpmFromText("BPM: 68.5"), null);
   // 범위 밖(40~240)·소수·BPM 없는 글은 null
   assert.equal(extractBpmFromText("300 BPM"), null);
   assert.equal(extractBpmFromText("1,000 BPM"), null);
@@ -174,30 +182,36 @@ test("보컬 스템 안내 문구 — 모바일/PC 두 탭에 사용자가 짚�
     "Library(내 노래)",
     "줄기 가져오기(Get Stems)",
     "믹스에서 분리됨(Split from Mix)",
-    "10크레딧",
+    "스템당 10크레딧",
+    "20크레딧",
+    "추출 전 화면의 숫자 확인",
     "50크레딧",
-    "`보컬` 선택 → `추출(Extract)`",
-    "`다운로드` → `WAV`",
+    "「보컬」 선택 → 「추출(Extract)」",
+    "「다운로드」 → 「WAV」",
+    "앱 버전에 따라 곡의 편집(Edit) 메뉴",
     "찬성",
     "프로",
     "아이폰",
   ]) {
     assert.ok(mob.includes(key), `모바일 탭에 빠짐: ${key}`);
   }
-  for (const key of ["suno.com", "Library", "Get Stems", "Split from Mix", "Extract", "Download", "WAV", "10크레딧", "최근 사용", "찬성", "프로"]) {
+  for (const key of ["suno.com", "Library", "Get Stems", "Split from Mix", "Extract", "Download", "WAV", "스템당 10크레딧", "20크레딧", "최근 사용", "찬성", "프로"]) {
     assert.ok(pct.includes(key), `PC 탭에 빠짐: ${key}`);
   }
   assert.ok(VOCAL_STEM_TIP.includes("68 BPM"));
   assert.equal(VOCAL_STEM_MAX_BYTES, 80 * 1024 * 1024);
   assert.equal(VOCAL_STEM_LABEL, "🎤 수노 보컬 스템 올리기 (필수 · WAV/MP3 · 80MB 이하)");
-  assert.ok(VOCAL_STEM_SKIP_LABEL.includes("보컬 스템 없이 진행") && VOCAL_STEM_SKIP_LABEL.includes("음정 정확도 낮아질 수 있음"));
+  assert.ok(VOCAL_STEM_SKIP_LABEL.includes("보컬 스템 없이 진행") && VOCAL_STEM_SKIP_LABEL.includes("음정 정확도 낮아질 수 있음") && VOCAL_STEM_SKIP_LABEL.includes("연주곡"));
+  assert.ok(VOCAL_STEM_GATE_NOTICE.includes("위 보컬 스템 상자의"));
   assert.ok(VOCAL_STEM_GATE_NOTICE.includes("보컬 스템 없이 진행"));
   assert.ok(VOCAL_STEM_GATE_DONE_HINT.includes("버튼이 열립니다"));
   // 원곡(코드·박자·반주) / 보컬 스템(음정·가사) 역할 한 줄
   assert.ok(VOCAL_STEM_ROLE_NOTE.includes("원곡") && VOCAL_STEM_ROLE_NOTE.includes("코드·박자·반주"));
   assert.ok(VOCAL_STEM_ROLE_NOTE.includes("보컬 스템") && VOCAL_STEM_ROLE_NOTE.includes("음정") && VOCAL_STEM_ROLE_NOTE.includes("가사"));
-  // 영상 쪽 안내는 "선택"임을 밝힌다 — 영상은 여전히 원곡+가사만으로 만든다
-  assert.ok(VOCAL_STEM_OPTIONAL_TITLE.includes("선택"));
+  assert.ok(VOCAL_STEM_CREDIT_NOTE.includes("스템당 10크레딧") && VOCAL_STEM_CREDIT_NOTE.includes("20크레딧"));
+  // 안내 문구에 백틱(`)이 그대로 보이지 않는다 (클로드 1차 권장)
+  const allText = JSON.stringify(VOCAL_STEM_GUIDE_TABS) + VOCAL_STEM_ROLE_NOTE + VOCAL_STEM_SKIP_LABEL + VOCAL_STEM_GATE_NOTICE + VOCAL_STEM_GATE_DONE_HINT + VOCAL_STEM_TIP;
+  assert.ok(!allText.includes("`"), "안내 문구에 백틱이 남으면 화면에 그대로 보인다");
 });
 
 test("VocalStemGuide 컴포넌트 — 탭 전환·닫기(Esc·바깥 클릭)·포커스 복귀가 있고 두 안내(tab)를 화면에 그린다", () => {
@@ -206,6 +220,7 @@ test("VocalStemGuide 컴포넌트 — 탭 전환·닫기(Esc·바깥 클릭)·�
   assert.ok(guide.includes("e.key === \"Escape\"") && guide.includes("e.target === e.currentTarget"));
   assert.ok(guide.includes("data-vsg-close") && guide.includes("닫기 ✕"));
   assert.ok(guide.includes("prevFocus.current?.focus?.()"));
+  assert.ok(guide.includes("e.key === \"Tab\"") && guide.includes("cardRef") && guide.includes("e.preventDefault();"));
   assert.ok(guide.includes("VOCAL_STEM_GUIDE_TABS.map"));
   assert.ok(css.includes(".vsg-backdrop") && css.includes(".vsg-card") && css.includes(".vsg-tab.on"));
 });
@@ -218,18 +233,27 @@ test("VocalStemBox — 필수 배지·역할 안내·받는 법 버튼이 바로
   assert.ok(box.includes("ext !== \"wav\" && ext !== \"mp3\"") && box.includes("VOCAL_STEM_MAX_BYTES"));
   assert.ok(box.includes("\"/api/score/stem\"") && box.includes("uploadToPutUrl"));
   assert.ok(box.includes("data-vocal-stem-skip") && box.includes("onSkipChange(false)"));
+  assert.ok(box.includes("className=\"sr-only\"") && !box.includes("className=\"hidden\""));
+  assert.ok(box.includes("data-vocal-stem-cancel") && box.includes("xhrRef.current?.abort()"));
+  assert.ok(box.includes("aliveRef.current") && box.includes("canceledRef.current"));
   assert.ok(box.includes("data-vocal-stem-done") && box.includes("data-vocal-stem-error"));
   assert.ok(css.includes(".vsg-stem-box") && css.includes(".vsg-required") && css.includes(".vsg-skip"));
 });
 
-test("BPM 자동 채우기 훅 — 도우미 초안은 빈 칸에만 · 프롬프트는 직접 입력을 말없이 덮지 않음 · 음원은 직접/프롬프트 값을 지킨다", () => {
+test("BPM 자동 채우기 훅 — 도우미 초안은 자동으로 넣지 않는다(새 음원만 applyHelperIfEmpty) · 직접 입력 보호 · 음원은 직접/프롬프트 값을 지킨다 · 곡을 바꾸면 비운다", () => {
   assert.ok(hook.includes("SUNO_HELPER_DRAFT_KEY") && hook.includes("bpmFromHelperDraft(raw, userId ?? null)"));
   assert.ok(hook.includes("extractBpmFromText(v)"));
   assert.ok(hook.includes("ownerRef.current === \"manual\" && bpmStr && clampBpm(bpmStr) !== found"));
   assert.ok(hook.includes("if (ownerRef.current === \"manual\" || sourceRef.current === \"prompt\") return false;"));
+  // 도우미 초안: 읽기만 하고 자동 적용하지 않는다 — applyHelperIfEmpty(새 음원) · applyHelperBpm(버튼)
+  assert.ok(!/useEffect\(\(\) => \{[\s\S]*applyBpm\(h\.bpm/.test(hook), "도우미 초안을 자동 적용하면 관련 없는 곡에 장르 권장 BPM 이 들어간다");
+  assert.ok(hook.includes("function applyHelperIfEmpty()") && hook.includes("if (!helperDraft || ownerRef.current || sourceRef.current) return false;"));
+  assert.ok(hook.includes("function applyHelperBpm()") && hook.includes("function resetForNewSong()"));
+  assert.ok(hook.includes("if (sourceRef.current === \"prompt\") {\n        setBpmStr(\"\");\n        setSource(\"\");\n      }"), "BPM 없는 글로 프롬프트를 바꾸면 뽑아 넣은 값도 지운다");
+  assert.ok(hook.includes("function applyAudioBpm(n: number)"));
   assert.ok(fields.includes("data-score-prompt") && fields.includes("data-score-bpm"));
-  assert.ok(fields.includes("data-score-prompt-apply") && fields.includes("data-score-bpm-helper-note") && fields.includes("data-score-bpm-audio-note"));
-  assert.ok(fields.includes("data-score-bpm-estimate"));
+  assert.ok(fields.includes("data-score-prompt-apply") && fields.includes("data-score-bpm-helper-note") && fields.includes("data-score-bpm-helper-apply"));
+  assert.ok(fields.includes("data-score-bpm-estimate") && fields.includes("data-score-bpm-half") && fields.includes("data-score-bpm-double"));
   assert.ok(css.includes(".bpm-box") && css.includes(".bpm-prompt") && css.includes(".bpm-note-ok"));
 });
 
@@ -253,10 +277,25 @@ test("/score — 보컬 스템이 ③ 맨 앞(접힘 밖)이고 가사·BPM·제
   assert.ok(studio.includes("disabled={busy || running || !lyricsGateDone || stem?.status === \"uploading\" || !stemGateOpen}"));
   assert.ok(studio.includes("data-stem-gate={stemGateOpen ? \"open\" : \"locked\"}"));
   assert.ok(studio.includes("data-score-stem-gate-reason"));
-  assert.ok(studio.includes("vocalStemGateNotice(stem?.status)"));
+  assert.ok(studio.includes("VOCAL_STEM_GATE_NOTICE"));
   assert.ok(studio.includes("VOCAL_STEM_GATE_DONE_HINT"));
   // 안내문도 갱신
   assert.ok(studio.includes("가사 · 보컬 스템 · BPM"));
+});
+
+test("/score — 곡을 바꾸면 앞 곡의 보컬 스템·스킵 체크·BPM·프롬프트가 비워진다 (클로드 1차 필수 1)", () => {
+  assert.ok(studio.includes("function resetSongInputs()") && studio.includes("estSeqRef.current++;") && studio.includes("setStem(null);") && studio.includes("setStemSkip(false);"));
+  assert.ok(studio.includes("bpmAuto.resetForNewSong();"));
+  // 새 음원을 고를 때: 앞 곡이 있으면 먼저 비운다
+  const pick = studio.slice(studio.indexOf("function pickFile(f: File | null)"), studio.indexOf("function pickFile(f: File | null)") + 900);
+  assert.ok(pick.includes("if (f && (songId || file || activeTrack)) resetSongInputs();"));
+  assert.ok(pick.indexOf("resetSongInputs();") < pick.indexOf("void runBpmEstimate(f);"));
+  // 새 음원일 때만 도우미 초안 자동 채움
+  assert.ok(pick.includes("bpmAuto.applyHelperIfEmpty();"));
+  // 내 방 곡을 고를 때도 비운다 (다른 곡이면)
+  const pickS = studio.slice(studio.indexOf("function pickSong(id: string)"), studio.indexOf("function pickSong(id: string)") + 400);
+  assert.ok(pickS.includes("if (id !== songId) resetSongInputs();"));
+  assert.ok(studio.includes("<VocalStemBox key={songSeq}"));
 });
 
 test("ScorePanel(내 방) — 보컬 스템을 details 밖 맨 앞으로 끌어올리고 BPM 자동 채우기를 같은 부품으로 쓴다", () => {
@@ -271,7 +310,11 @@ test("ScorePanel(내 방) — 보컬 스템을 details 밖 맨 앞으로 끌어�
   assert.ok(more.includes("박자표 · 조성 · 수노 창법 정리"));
   assert.ok(panel.includes("...(stem?.status === \"done\" ? { vocalStemKey: stem.key } : {}),"));
   assert.ok(panel.includes("...(bpmAuto.bpmStr && bpmNum >= 40 && bpmNum <= 240 ? { bpm: bpmNum } : {}),"));
-  assert.ok(panel.includes("vocalStemGateNotice(stem?.status)") && panel.includes("data-score-stem-gate-reason"));
+  assert.ok(panel.includes("VOCAL_STEM_GATE_NOTICE") && panel.includes("data-score-stem-gate-reason"));
+  // 곡(trackId)이 바뀌면 스템·체크·BPM 을 비운다 + 도우미 초안은 자동 적용하지 않는다(버튼만)
+  assert.ok(panel.includes("panelSongRef.current === trackId") && panel.includes("setStem(null);") && panel.includes("setStemSkip(false);"));
+  assert.ok(panel.includes("bpmAuto.resetForNewSong();") && panel.includes("<VocalStemBox key={panelSongSeq}"));
+  assert.ok(!panel.includes("applyHelperIfEmpty"));
   assert.ok(panel.includes("data-stem-gate={stemGateOpen ? \"open\" : \"locked\"}"));
   assert.ok(panel.includes("const bpmAuto = useBpmAutoFill(user?.id ?? null);"));
   // 안내문에 보컬 스템 필수·BPM 자동 채우기

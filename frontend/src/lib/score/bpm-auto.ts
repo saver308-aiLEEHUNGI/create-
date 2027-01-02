@@ -27,22 +27,24 @@ export function clampBpm(n: unknown): number | null {
 /*  1) 수노 프롬프트·곡 설명에서 BPM 숫자 추출                          */
 /* ------------------------------------------------------------------ */
 
-/** "~68 BPM" · "68bpm" · "약 68 BPM" · "68 비피엠" — 숫자가 앞에 오는 꼴 */
-const RE_NUM_BPM = /(?<![\d.])(\d{2,3})\s*(?:bpm|비피엠)(?![a-z])/i;
-/** "BPM: 68" · "BPM 68" · "BPM=68" · "BPM 약 68" — BPM 이 앞에 오는 꼴 */
-const RE_BPM_NUM = /(?:bpm|비피엠)\s*[:：=\-]?\s*(?:~|～|≈|약|about|approx\.?)?\s*(\d{2,3})(?![\d.])/i;
-/** 한국어 "빠르기: 68" · "템포 68" */
-const RE_KO_TEMPO = /(?:빠르기|템포)\s*[:：=]?\s*(?:약|~|～|≈)?\s*(\d{2,3})(?![\d.])/;
+/** "~68 BPM" · "68bpm" · "약 68 BPM" · "68 비피엠" — 숫자가 앞에 오는 꼴 ("80s" 같은 연대 표기·"68.5" 는 제외) */
+const RE_NUM_BPM = /(?<![\d.,])(\d{2,3})\s*(?:bpm|비피엠)(?![a-z])/i;
+/** "BPM: 68" · "BPM=68" · "BPM：68" — BPM 뒤에 기호가 있는 꼴 */
+const RE_BPM_LABEL = /(?:bpm|비피엠)[ \t]*[:：=][ \t]*(?:~|～|≈|약|about|approx\.?)?[ \t]*(\d{2,3})(?!\d|\.\d|[a-z])/i;
+/** "BPM 68" · "BPM-68" · "BPM 약 68" — BPM 뒤 공백만 있는 꼴 */
+const RE_BPM_NUM = /(?:bpm|비피엠)[ \t]*-?[ \t]*(?:~|～|≈|약|about|approx\.?)?[ \t]*(\d{2,3})(?!\d|\.\d|[a-z])/i;
+/** 한국어 "빠르기: 68" · "템포 68" · "Tempo: 68" */
+const RE_KO_TEMPO = /(?:빠르기|템포|tempo)\s*[:：=]?\s*(?:약|~|～|≈)?\s*(\d{2,3})(?!\d|\.\d|[a-z])/i;
 
 /**
  * 글에서 BPM 숫자를 하나 찾아 40~240 이면 돌려준다. 없으면 null.
- * 우선순위: "BPM: 68" 꼴 → "~68 BPM" 꼴 → "빠르기 68" 꼴. 같은 꼴이 여러 개면 글에 먼저 나온 것.
- * 40~240 밖의 숫자(예: "1,000 BPM", "300 BPM")는 건너뛴다.
+ * 우선순위: "BPM: 68" 꼴 → "~68 BPM" 꼴 → "BPM 68" 꼴 → "빠르기·Tempo 68" 꼴. 같은 꼴이 여러 개면 글에 먼저 나온 것.
+ * 40~240 밖의 숫자(예: "1,000 BPM", "300 BPM")·소수(68.5)·"80s" 같은 연도 표기는 건너뛴다.
  */
 export function extractBpmFromText(text: string): number | null {
   if (!text) return null;
   const s = String(text).slice(0, 20000);
-  for (const re of [RE_BPM_NUM, RE_NUM_BPM, RE_KO_TEMPO]) {
+  for (const re of [RE_BPM_LABEL, RE_NUM_BPM, RE_BPM_NUM, RE_KO_TEMPO]) {
     const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g");
     let m: RegExpExecArray | null;
     while ((m = g.exec(s))) {

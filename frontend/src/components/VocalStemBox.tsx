@@ -3,15 +3,15 @@
  * 🎤 수노 보컬 스템 올리기 (필수) — 악보 만들기(/score · 내 방 ScorePanel) 공용 상자.
  *  · 바로 옆 [📖 받는 법 (모바일 · PC)] 상세 가이드(VocalStemGuideButton)
  *  · 원곡(코드·박자·반주) / 보컬 스템(음정·가사) 역할 한 줄 안내
- *  · WAV/MP3 · 80MB 이하 → POST {endpoint} 로 서명받아 R2 에 바로 올린다
- *  · 빠뜨림 방지: 안 올렸으면 만들기 버튼 옆 안내가 뜨고, 「보컬 스템 없이 진행」 체크로 통과할 수 있다
- *    (수노 Pro 가 아니거나 본인 녹음곡이 영원히 막히지 않게)
+ *  · WAV/MP3 · 80MB 이하 → POST /api/score/stem 으로 서명받아 R2 에 바로 올린다 (취소 버튼 있음)
+ *  · 빠뜨림 방지: 안 올렸으면 만들기 버튼이 잠기고 안내가 뜨며, 「보컬 스템 없이 진행」 체크로 통과할 수 있다
+ *    (수노 Pro 가 아니거나 본인 녹음곡·연주곡이 영원히 막히지 않게)
+ *  · 곡을 바꾸면 부모가 key 를 바꿔 이 상자를 새로 만든다 — 그래서 올리던 파일이 늦게 끝나도 새 곡에 섞이지 않는다
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import VocalStemGuideButton from "./VocalStemGuide";
 import { scoreFetch } from "@/lib/score/client";
 import {
-  VOCAL_STEM_GATE_NOTICE,
   VOCAL_STEM_MAX_BYTES,
   VOCAL_STEM_PICK,
   VOCAL_STEM_ROLE_NOTE,
@@ -31,9 +31,16 @@ const STEM_ERR: Record<string, string> = {
   server: "보컬 스템 업로드 준비에 실패했습니다. 잠시 뒤 다시 시도해 주세요.",
 };
 
-function uploadToPutUrl(url: string, file: File, contentType: string, onProgress: (pct: number) => void): Promise<void> {
+function uploadToPutUrl(
+  url: string,
+  file: File,
+  contentType: string,
+  onProgress: (pct: number) => void,
+  onXhr: (xhr: XMLHttpRequest) => void,
+): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    onXhr(xhr);
     xhr.open("PUT", url, true);
     xhr.setRequestHeader("content-type", contentType);
     xhr.upload.onprogress = (e) => {
@@ -41,6 +48,7 @@ function uploadToPutUrl(url: string, file: File, contentType: string, onProgress
     };
     xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`업로드 실패 (${xhr.status})`)));
     xhr.onerror = () => reject(new Error("업로드 중 네트워크 오류가 났습니다."));
+    xhr.onabort = () => reject(Object.assign(new Error("업로드를 취소했습니다."), { name: "AbortError" }));
     xhr.send(file);
   });
 }
@@ -58,11 +66,24 @@ export default function VocalStemBox({
   onSkipChange: (v: boolean) => void;
   idPrefix?: string;
 }) {
-  const [localErr, setLocalErr] = useState("");
+  const aliveRef = useRef(true);
+  const xhrRef = useRef<XMLHttpRequest | null>(null);
+  const canceledRef = useRef(false);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      try {
+        xhrRef.current?.abort();
+      } catch {
+        /* noop */
+      }
+    };
+  }, []);
 
   async function pick(f: File | null) {
-    setLocalErr("");
     if (!f) return;
+    canceledRef.current = false;
     const ext = /\.([A-Za-z0-9]+)\s*$/.exec(f.name)?.[1]?.toLowerCase();
     if (ext !== "wav" && ext !== "mp3") {
       onChange({ status: "error", name: f.name, msg: STEM_ERR.bad_stem_type });
@@ -77,17 +98,41 @@ export default function VocalStemBox({
       method: "POST",
       body: JSON.stringify({ name: f.name, size: f.size }),
     });
+    if (!aliveRef.current || canceledRef.current) return;
     if (!r.ok || !r.data?.ok || !r.data.putUrl || !r.data.key) {
       onChange({ status: "error", name: f.name, msg: STEM_ERR[r.data?.code ?? ""] ?? STEM_ERR.server });
       return;
     }
     try {
-      await uploadToPutUrl(r.data.putUrl, f, r.data.contentType ?? "audio/mpeg", (pct) => onChange({ status: "uploading", name: f.name, progress: pct }));
+      await uploadToPutUrl(
+        r.data.putUrl,
+        f,
+        r.data.contentType ?? "audio/mpeg",
+        (pct) => {
+          if (aliveRef.current && !canceledRef.current) onChange({ status: "uploading", name: f.name, progress: pct });
+        },
+        (xhr) => {
+          xhrRef.current = xhr;
+        },
+      );
+      if (!aliveRef.current || canceledRef.current) return;
       onChange({ status: "done", name: f.name, key: r.data.key });
       onSkipChange(false);
     } catch (e) {
+      if (!aliveRef.current || canceledRef.current || (e as Error).name === "AbortError") return;
       onChange({ status: "error", name: f.name, msg: (e as Error).message || "업로드에 실패했습니다." });
     }
+  }
+
+  function cancelUpload() {
+    canceledRef.current = true;
+    try {
+      xhrRef.current?.abort();
+    } catch {
+      /* noop */
+    }
+    xhrRef.current = null;
+    onChange(null);
   }
 
   const uploading = value?.status === "uploading";
@@ -114,7 +159,7 @@ export default function VocalStemBox({
           <input
             type="file"
             accept=".wav,.mp3,audio/wav,audio/mpeg"
-            className="hidden"
+            className="sr-only"
             onChange={(e) => {
               const f = e.target.files?.[0] ?? null;
               e.target.value = "";
@@ -126,24 +171,21 @@ export default function VocalStemBox({
           />
         </label>
         {uploading ? (
-          <span className="text-[0.72rem] font-semibold text-primary" role="status">
-            업로드 중… {value.progress}% ({value.name})
-          </span>
+          <>
+            <span className="text-[0.72rem] font-semibold text-primary" role="status">
+              업로드 중… {value.progress}% ({value.name})
+            </span>
+            <button type="button" className="btn-sub px-2 py-0.5 text-[0.68rem]" onClick={() => cancelUpload()} data-vocal-stem-cancel>
+              취소
+            </button>
+          </>
         ) : null}
         {done ? (
           <>
             <span className="text-[0.74rem] font-semibold text-good" data-vocal-stem-done data-score-stem-done>
               ✅ {value.name} 올림 — 악보 만들기 때 함께 씁니다
             </span>
-            <button
-              type="button"
-              className="btn-sub px-2 py-0.5 text-[0.68rem]"
-              onClick={() => {
-                onChange(null);
-                setLocalErr("");
-              }}
-              data-vocal-stem-clear
-            >
+            <button type="button" className="btn-sub px-2 py-0.5 text-[0.68rem]" onClick={() => onChange(null)} data-vocal-stem-clear>
               빼기
             </button>
           </>
@@ -151,11 +193,6 @@ export default function VocalStemBox({
         {value?.status === "error" ? (
           <span className="text-[0.72rem] font-semibold text-danger" role="alert" data-vocal-stem-error>
             {value.msg}
-          </span>
-        ) : null}
-        {localErr ? (
-          <span className="text-[0.72rem] font-semibold text-danger" role="alert">
-            {localErr}
           </span>
         ) : null}
       </div>
@@ -167,10 +204,4 @@ export default function VocalStemBox({
       ) : null}
     </div>
   );
-}
-
-/** 만들기 버튼 옆에 뜨는 빠뜨림 방지 안내(스템도 없고 「보컬 스템 없이 진행」도 안 했을 때) */
-export function vocalStemGateNotice(stemStatus: VocalStemState["status"] | null | undefined): string {
-  if (stemStatus === "done") return "";
-  return VOCAL_STEM_GATE_NOTICE;
 }

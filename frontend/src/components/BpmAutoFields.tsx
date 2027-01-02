@@ -4,6 +4,7 @@
  * /score(ScoreStudioView) · 내 방(ScorePanel) 공용. 상태는 useBpmAutoFill 훅이 들고 있다.
  */
 import type { useBpmAutoFill } from "./useBpmAutoFill";
+import { BPM_MAX, BPM_MIN } from "@/lib/score/bpm-auto";
 
 type Auto = ReturnType<typeof useBpmAutoFill>;
 
@@ -17,13 +18,15 @@ export default function BpmAutoFields({
   auto: Auto;
   /** 음원 예상 BPM 계산 상태(음원을 올리는 /score 에서만) */
   estimate?: "" | "working" | "done" | "none";
-  /** 음원에서 찾은 예상 BPM(덮지 않았을 때도 안내) */
+  /** 음원에서 찾은 예상 BPM(덮지 않았을 때도 안내 · 반값/두배 버튼 기준) */
   audioGuess?: number | null;
   idPrefix?: string;
   compact?: boolean;
 }) {
-  const { bpmStr, source, helperLabel, promptText, promptBpm } = auto;
+  const { bpmStr, source, helperLabel, helperDraft, promptText, promptBpm } = auto;
   const promptApplied = promptBpm !== null && bpmStr === String(promptBpm) && source === "prompt";
+  const half = audioGuess ? Math.round(audioGuess / 2) : null;
+  const dbl = audioGuess ? audioGuess * 2 : null;
 
   return (
     <div className="bpm-box" data-score-bpm-section data-score-bpm-source={source || "none"}>
@@ -65,14 +68,16 @@ export default function BpmAutoFields({
             ✍️ 가사·프롬프트 도우미 최근 초안{helperLabel ? `(${helperLabel})` : ""}에서 {bpmStr} BPM을 가져왔어요 — 다르면 직접 고치세요
           </span>
         ) : null}
-        {source === "audio" ? (
-          <span className="bpm-note bpm-note-ok" role="status" data-score-bpm-audio-note>
-            🎧 음원에서 예상 BPM {bpmStr}을 찾아 넣었어요 — 다르면 직접 고치세요
-          </span>
-        ) : null}
         {source === "manual" ? (
           <span className="bpm-note" data-score-bpm-manual-note>
             ✏️ 직접 입력한 값입니다
+          </span>
+        ) : null}
+        {helperDraft && source !== "helper" ? (
+          <span className="bpm-note">
+            <button type="button" className="btn-sub px-2 py-0.5 text-[0.68rem]" onClick={() => auto.applyHelperBpm()} data-score-bpm-helper-apply>
+              ✍️ 도우미 최근 초안{helperDraft.label ? `(${helperDraft.label})` : ""} {helperDraft.bpm} BPM 넣기
+            </button>
           </span>
         ) : null}
       </div>
@@ -101,7 +106,17 @@ export default function BpmAutoFields({
       {estimate === "done" && audioGuess ? (
         <p className="bpm-note" role="status" data-score-bpm-estimate>
           🎧 음원에서 찾은 예상 BPM: <b>{audioGuess}</b>
-          {source === "audio" ? "" : " (이미 넣은 값이 있어 그대로 두었어요 — 바꾸려면 BPM 칸에 직접 넣으세요)"}
+          {source === "audio" ? "" : " (이미 넣은 값이 있어 그대로 두었어요)"}
+          {half !== null && half >= BPM_MIN && half <= BPM_MAX ? (
+            <button type="button" className="btn-sub ml-1 px-2 py-0.5 text-[0.68rem]" onClick={() => auto.applyAudioBpm(half)} data-score-bpm-half>
+              반값 {half} BPM
+            </button>
+          ) : null}
+          {dbl !== null && dbl >= BPM_MIN && dbl <= BPM_MAX ? (
+            <button type="button" className="btn-sub ml-1 px-2 py-0.5 text-[0.68rem]" onClick={() => auto.applyAudioBpm(dbl)} data-score-bpm-double>
+              두배 {dbl} BPM
+            </button>
+          ) : null}
         </p>
       ) : null}
       {estimate === "none" ? (
