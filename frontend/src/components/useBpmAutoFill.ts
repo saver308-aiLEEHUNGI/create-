@@ -1,16 +1,16 @@
 "use client";
 /**
- * 🎵 BPM 자동 채우기 상태 훅 (악보 /score · 내 방 ScorePanel 공용)
- *  - 수노 프롬프트 붙여넣기 → BPM 숫자 추출 (직접 넣은 값은 말없이 덮지 않고 [넣기] 버튼)
- *  - 음원 예상 BPM → 직접 입력·프롬프트 추출 값이 없을 때만 덮는다
+ * ⚙️ 빠르기(BPM) 자동 채우기 상태 훅 (악보 /score · 내 방 ScorePanel 공용)
+ *  - 음원 예상 BPM → 직접 입력한 값이 없을 때만 덮는다
  *  - 가사·프롬프트 도우미 최근 초안 → BPM: **자동으로 넣지 않는다.** 새 음원을 올릴 때만 applyHelperIfEmpty() 로 넣고,
  *    이미 올린 곡(내 방 곡·ScorePanel)에서는 [도우미 초안 N BPM 넣기] 버튼으로만 넣는다 (관련 없는 곡에 장르 권장값이 들어가지 않게)
- *  - 곡을 바꾸면 resetForNewSong() 으로 BPM·프롬프트를 비운다
+ *  - 곡을 바꾸면 resetForNewSong() 으로 BPM 을 비운다
+ *  - 2027-01-02: '수노 프롬프트 · 곡 설명 붙여넣기' 칸을 화면에서 완전히 빼면서(사용자 요청) 프롬프트 추출 상태도 함께 정리했다.
  */
 import { useEffect, useRef, useState } from "react";
-import { SUNO_HELPER_DRAFT_KEY, bpmFromHelperDraft, clampBpm, extractBpmFromText } from "@/lib/score/bpm-auto";
+import { SUNO_HELPER_DRAFT_KEY, bpmFromHelperDraft, clampBpm } from "@/lib/score/bpm-auto";
 
-export type BpmSource = "" | "helper" | "prompt" | "audio" | "manual";
+export type BpmSource = "" | "helper" | "audio" | "manual";
 
 export interface HelperDraftBpm {
   bpm: number;
@@ -22,8 +22,6 @@ export function useBpmAutoFill(userId: string | null | undefined) {
   const [source, setSourceState] = useState<BpmSource>("");
   const [helperLabel, setHelperLabel] = useState("");
   const [helperDraft, setHelperDraft] = useState<HelperDraftBpm | null>(null);
-  const [promptText, setPromptText] = useState("");
-  const [promptBpm, setPromptBpm] = useState<number | null>(null);
   const ownerRef = useRef<"" | "manual">("");
   const sourceRef = useRef<BpmSource>("");
 
@@ -69,47 +67,25 @@ export function useBpmAutoFill(userId: string | null | undefined) {
     setSource(digits ? "manual" : "");
   }
 
-  /** 수노 프롬프트·곡 설명 붙여넣기 → BPM 숫자 추출 */
-  function onPromptChange(v: string) {
-    setPromptText(v);
-    const found = extractBpmFromText(v);
-    setPromptBpm(found);
-    if (found === null) {
-      // 프롬프트에서 뽑아 넣은 값인데 이제 BPM 이 없는 글로 바뀌면 → 그 값도 지운다 (앞 값이 남아 있지 않게)
-      if (sourceRef.current === "prompt") {
-        setBpmStr("");
-        setSource("");
-      }
-      return;
-    }
-    if (ownerRef.current === "manual" && bpmStr && clampBpm(bpmStr) !== found) return; // 직접 넣은 값은 말없이 덮지 않는다
-    applyBpm(found, "prompt");
-  }
-  function applyPromptBpm() {
-    if (promptBpm !== null) applyBpm(promptBpm, "prompt");
-  }
-
-  /** 음원 예상 BPM — 직접 입력·프롬프트 추출 값이 있으면 덮지 않는다(덮었으면 true) */
+  /** 음원 예상 BPM — 직접 입력한 값이 있으면 덮지 않는다(덮었으면 true) */
   function applyAudioEstimate(n: number): boolean {
-    if (ownerRef.current === "manual" || sourceRef.current === "prompt") return false;
+    if (ownerRef.current === "manual") return false;
     applyBpm(n, "audio");
     return true;
   }
-  /** 사용자가 음원 예상 BPM 의 반값/두배를 직접 고를 때 (버튼) */
+  /** 사용자가 음원 예상 BPM 의 반값/두배/되돌리기 를 직접 고를 때 (버튼) */
   function applyAudioBpm(n: number) {
     const v = clampBpm(n);
     if (v === null) return;
     applyBpm(v, "audio");
   }
 
-  /** 곡을 바꿀 때 — BPM·프롬프트·도우미 적용 상태를 모두 비운다 (도우미 초안 자체는 남는다) */
+  /** 곡을 바꿀 때 — BPM·도우미 적용 상태를 모두 비운다 (도우미 초안 자체는 남는다) */
   function resetForNewSong() {
     setBpmStr("");
     setSource("");
     ownerRef.current = "";
     setHelperLabel("");
-    setPromptText("");
-    setPromptBpm(null);
   }
 
   const bpm = clampBpm(bpmStr);
@@ -119,11 +95,7 @@ export function useBpmAutoFill(userId: string | null | undefined) {
     source,
     helperLabel,
     helperDraft,
-    promptText,
-    promptBpm,
     onBpmInput,
-    onPromptChange,
-    applyPromptBpm,
     applyHelperBpm,
     applyHelperIfEmpty,
     applyAudioEstimate,

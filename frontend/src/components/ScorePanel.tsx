@@ -4,7 +4,7 @@
  * 전 회원 무료, 한 달에 5곡(score_plans.free.monthly_limit 을 서버가 알려준다).
  * 기본 입력: 가사(텍스트 붙여 넣기 또는 .txt/.lrc/.srt 파일 업로드 — 가사는 기본으로 넣어 주세요).
  * 필수 입력(맨 앞): 수노 보컬 스템(WAV/MP3 · 80MB 이하) + [📖 받는 법 (모바일 · PC)] 가이드 — 없으면 「보컬 스템 없이 진행」 체크.
- * 자동 채우기: 빠르기(BPM) — 도우미 최근 초안 · 수노 프롬프트 붙여넣기 · (예상 BPM은 /score 음원 업로드 때).
+ * 자동 채우기: 빠르기(BPM) — 도우미 최근 초안 · (예상 BPM은 /score 음원 업로드 때). 직접 입력은 맨 아래 ⚙️ 고급 설정 (선택) 접힘 안.
  * 선택 입력(더 정확하게 만들기): 박자표 · 조성 · 수노 창법 정리 3모드.
  * 완성되면 사이트 안에서 직접 고치고 저장(ScoreEditor)하거나 PDF·MusicXML·MIDI·검산 음원을 내려받는다.
  */
@@ -16,7 +16,7 @@ import { QuotaBar } from "./QuotaBar";
 import { FULL_LYRICS_GATE_REASON, FullLyricsImportBox } from "./FullLyricsImport";
 import { useSession } from "./SessionProvider";
 import VocalStemBox, { type VocalStemState } from "./VocalStemBox";
-import BpmAutoFields from "./BpmAutoFields";
+import BpmAutoFields, { BPM_ADVANCED_SUMMARY } from "./BpmAutoFields";
 import { useBpmAutoFill } from "./useBpmAutoFill";
 import { lyricsGateStatus, type LyricsImportState } from "@/lib/score/lyrics-gate";
 import { VOCAL_STEM_GATE_DONE_HINT, VOCAL_STEM_GATE_NOTICE } from "@/lib/score/vocal-stem-guide";
@@ -48,7 +48,7 @@ export const SCORE_NOTICE = {
   title: "AI가 만드는 악보 초안입니다 · 전 회원 무료 (한 달에 5곡)",
   lines: [
     "🎤 수노 보컬 스템은 필수입니다(맨 앞 · WAV/MP3 · 80MB 이하 · 받는 법은 바로 옆 [📖 받는 법 (모바일 · PC)]) — 올리면 목소리 재분리를 건너뛰고 그 스템으로 음정과 가사 위치를 잡아 더 정확합니다. 수노 Pro가 아니거나 본인 녹음곡이면 작은 「보컬 스템 없이 진행」을 체크하세요(음정 정확도는 낮아질 수 있음).",
-    "🎵 빠르기(BPM)는 저절로 채워집니다 — ✍️ 가사·프롬프트 도우미 최근 초안 · 📋 수노 프롬프트 붙여넣기에서 숫자 추출 · 🎧 음원 예상 BPM(악보 화면 /score). 직접 고쳐도 됩니다.",
+    "🎵 빠르기(BPM)는 저절로 채워집니다 — ✍️ 가사·프롬프트 도우미 최근 초안 · 🎧 음원 예상 BPM(악보 화면 /score). 대부분은 자동이 맞고, 느린 곡이 2배로 잘못 잡힐 때만 맨 아래 ⚙️ 고급 설정 (선택)에서 직접 고치세요.",
     "🎤 ① 전체 가사 가져오기는 필수입니다 — 가사를 붙여넣거나 파일(.txt/.lrc/.srt)로 올리세요(수노 앱·메모장 등 어디서 복사한 가사든 OK). 2줄·20자 이상부터 AI 받아쓰기 없이 바로 확인되고 악보 만들기 버튼이 열립니다. 수노 웹 열기(선택)는 웹 로그인 사용자용이며, 전화번호 로그인 등 다른 방법으로 가입한 분은 수노 앱(보관함)에서 복사해 붙여넣으세요. 원본 가사가 없을 때만 작은 「AI로 받아쓰기」 보조 버튼을 쓰세요(오타 주의 · 1~3분).",
     "음 높이, 박자, 가사 위치, 코드가 조금 틀릴 수 있습니다. 결과 파일: 멜로디·2부(S+A)·혼성 4부 PDF/MusicXML · 가사+코드 요약 PDF · MIDI(.mid) · 🎧 L/R 검산 음원 · 보컬/반주 스템 MP3(2부·4부는 파트별 연습 MP3 포함).",
     "🎧 L/R 검산 음원은 왼쪽 귀(L)=악보 피아노, 오른쪽 귀(R)=원곡 보컬입니다. 이어폰으로 들으면 틀린 마디를 귀로 바로 잡을 수 있습니다.",
@@ -137,7 +137,7 @@ export default function ScorePanel({
   const [satb, setSatb] = useState(false);
   const [duet, setDuet] = useState(false);
   const { user } = useSession();
-  /* 🎵 빠르기(BPM) 자동 채우기 — 도우미 최근 초안 · 수노 프롬프트 붙여넣기 추출 */
+  /* 🎵 빠르기(BPM) 자동 채우기 — 도우미 최근 초안 (직접 입력은 아래 ⚙️ 고급 설정 접힘 안) */
   const bpmAuto = useBpmAutoFill(user?.id ?? null);
   /* 🎤 수노 보컬 스템(필수 · 맨 앞) — 없으면 「보컬 스템 없이 진행」 체크로 통과 */
   const [stem, setStem] = useState<VocalStemState | null>(null);
@@ -400,9 +400,6 @@ export default function ScorePanel({
       {/* 🎤 수노 보컬 스템 — 맨 앞 · 필수 (접힘 안에 숨기지 않는다) */}
       <VocalStemBox key={panelSongSeq} value={stem} onChange={setStem} skip={stemSkip} onSkipChange={setStemSkip} idPrefix="score-panel" />
 
-      {/* 🎵 빠르기(BPM) 자동 채우기 — 도우미 최근 초안 · 수노 프롬프트 붙여넣기 추출 */}
-      <BpmAutoFields auto={bpmAuto} idPrefix="score-panel" compact />
-
       {/* 편성 선택 — 1부(멜로디)는 항상 기본 포함, 2부(S+A)·4부(SATB)는 토글 */}
       <div className="grid gap-1" role="group" aria-label="악보 편성 선택" data-score-arrangement>
         <span className="text-[0.78rem] font-semibold">
@@ -517,10 +514,13 @@ export default function ScorePanel({
         </label>
       </div>
 
-      {/* 선택 입력 — 더 정확하게 만들기 */}
-      <details className="rounded-[10px] border border-line bg-surface px-2.5 py-2" data-score-more>
-        <summary className="cursor-pointer text-[0.78rem] font-extrabold">➕ 더 정확하게 만들기 (선택) — 박자표 · 조성 · 수노 창법 정리</summary>
+      {/* 선택 입력 — 맨 아래 ⚙️ 고급 설정 (선택) · 기본 닫힘 — 빠르기(BPM) 직접 입력 · 박자표 · 조성 · 수노 창법 정리 */}
+      <details className="rounded-[10px] border border-line bg-surface px-2.5 py-2" data-score-more data-score-bpm-section data-score-bpm-source={bpmAuto.source || "none"}>
+        <summary className="cursor-pointer text-[0.78rem] font-extrabold">
+          {BPM_ADVANCED_SUMMARY} · 박자표 · 조성 · 수노 창법
+        </summary>
         <div className="mt-2 grid gap-2">
+          <BpmAutoFields auto={bpmAuto} idPrefix="score-panel" embedded />
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <label className="flex items-center gap-1 text-[0.76rem] font-semibold">
               박자표

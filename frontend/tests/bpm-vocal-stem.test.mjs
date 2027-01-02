@@ -242,32 +242,43 @@ test("VocalStemBox — 필수 배지·역할 안내·받는 법 버튼이 바로
   assert.ok(css.includes(".vsg-stem-box") && css.includes(".vsg-required") && css.includes(".vsg-skip"));
 });
 
-test("BPM 자동 채우기 훅 — 도우미 초안은 자동으로 넣지 않는다(새 음원만 applyHelperIfEmpty) · 직접 입력 보호 · 음원은 직접/프롬프트 값을 지킨다 · 곡을 바꾸면 비운다", () => {
+test("BPM 자동 채우기 훅 — 도우미 초안은 자동으로 넣지 않는다(새 음원만 applyHelperIfEmpty) · 직접 입력 보호 · 곡을 바꾸면 비운다 · 프롬프트 상태 없음(2027-01-02)", () => {
   assert.ok(hook.includes("SUNO_HELPER_DRAFT_KEY") && hook.includes("bpmFromHelperDraft(raw, userId ?? null)"));
-  assert.ok(hook.includes("extractBpmFromText(v)"));
-  assert.ok(hook.includes("ownerRef.current === \"manual\" && bpmStr && clampBpm(bpmStr) !== found"));
-  assert.ok(hook.includes("if (ownerRef.current === \"manual\" || sourceRef.current === \"prompt\") return false;"));
+  assert.ok(hook.includes("if (ownerRef.current === \"manual\") return false;"));
   // 도우미 초안: 읽기만 하고 자동 적용하지 않는다 — applyHelperIfEmpty(새 음원) · applyHelperBpm(버튼)
   assert.ok(!/useEffect\(\(\) => \{[\s\S]*applyBpm\(h\.bpm/.test(hook), "도우미 초안을 자동 적용하면 관련 없는 곡에 장르 권장 BPM 이 들어간다");
   assert.ok(hook.includes("function applyHelperIfEmpty()") && hook.includes("if (!helperDraft || ownerRef.current || sourceRef.current) return false;"));
   assert.ok(hook.includes("function applyHelperBpm()") && hook.includes("function resetForNewSong()"));
-  assert.ok(hook.includes("if (sourceRef.current === \"prompt\") {\n        setBpmStr(\"\");\n        setSource(\"\");\n      }"), "BPM 없는 글로 프롬프트를 바꾸면 뽑아 넣은 값도 지운다");
   assert.ok(hook.includes("function applyAudioBpm(n: number)"));
-  assert.ok(fields.includes("data-score-prompt") && fields.includes("data-score-bpm"));
-  assert.ok(fields.includes('bpmStr ? " (이미 넣은 값이 있어 그대로 두었어요)" : " — BPM 칸에 넣었어요"'));
-  assert.ok(fields.includes("data-score-prompt-apply") && fields.includes("data-score-bpm-helper-note") && fields.includes("data-score-bpm-helper-apply"));
+  // 수노 프롬프트 붙여넣기 칸 삭제 — 훅에도 프롬프트 추출 상태가 남지 않는다
+  assert.ok(!hook.includes("extractBpmFromText") && !hook.includes("promptText") && !hook.includes("onPromptChange"));
+  // ⚙️ 고급 설정 (선택) 1줄 접힘 — 기본 닫힘(details open 없음) · 헤더/도움말 문구 그대로
+  assert.ok(fields.includes("<details") && fields.includes("data-score-advanced") && fields.includes("data-score-advanced-summary"));
+  assert.ok(!fields.includes("<details open") && fields.includes("⚙️ 고급 설정 (선택) — 빠르기(BPM) 직접 입력"));
+  assert.ok(fields.includes("대부분은 자동이 맞아요. 느린 곡이 2배로 잘못 잡힐 때만 직접 적어 주세요."));
+  assert.ok(fields.includes("placeholder=\"자동\"") && fields.includes("40~240 · 비우면 자동") && fields.includes("onChange={(e) => auto.onBpmInput(e.target.value)}"));
+  // 수노 프롬프트 · 곡 설명 붙여넣기 textarea 는 완전히 삭제
+  assert.ok(!fields.includes("data-score-prompt") && !fields.includes("<textarea") && !fields.includes("📋 수노 프롬프트"));
+  assert.ok(fields.includes("data-score-bpm-helper-note") && fields.includes("data-score-bpm-helper-apply"));
   assert.ok(fields.includes("data-score-bpm-estimate") && fields.includes("data-score-bpm-half") && fields.includes("data-score-bpm-double") && fields.includes("data-score-bpm-restore"));
+  assert.ok(fields.includes("지금은 비워 두어 자동으로 맞춰요") && fields.includes("↩ 되돌리기"));
   assert.ok(css.includes(".vsg-stem-row label:focus-within"));
-  assert.ok(css.includes(".bpm-box") && css.includes(".bpm-prompt") && css.includes(".bpm-note-ok"));
+  assert.ok(css.includes(".bpm-box") && css.includes(".bpm-adv-summary") && css.includes(".bpm-chip") && css.includes(".bpm-note-ok"));
+  assert.ok(!css.includes(".bpm-prompt"), "삭제한 프롬프트 칸 CSS 도 남기지 않는다");
 });
 
-test("/score — 보컬 스템이 ③ 맨 앞(접힘 밖)이고 가사·BPM·제출에 실제로 연결된다", () => {
+test("/score — ③ 순서는 보컬 스템(접힘 밖) → 가사 → 맨 아래 ⚙️ 고급 설정(접힘) → 체크 → 악보 만들기", () => {
   const s3 = studio.slice(studio.indexOf('data-score-step="3"'), studio.indexOf("data-score-jobs"));
   const iStem = s3.indexOf("<VocalStemBox");
-  const iBpm = s3.indexOf("<BpmAutoFields");
   const iLyrics = s3.indexOf("<FullLyricsImportBox");
-  assert.ok(iStem > 0 && iBpm > iStem && iLyrics > iBpm, "③ 안 순서: 보컬 스템 → BPM → 가사");
+  const iBpm = s3.indexOf("<BpmAutoFields");
+  const iConsent = s3.indexOf("data-score-consent");
+  const iMake = s3.indexOf("data-score-make");
+  assert.ok(iStem > 0 && iLyrics > iStem && iBpm > iLyrics, "③ 안 순서: 보컬 스템 → 가사 → (맨 아래) BPM 고급 설정");
+  assert.ok(iConsent > iBpm && iMake > iConsent, "고급 설정 다음에 권리 확인 체크 → 악보 만들기 버튼");
   assert.ok(!s3.slice(0, iStem).includes("<details"), "보컬 스템은 접힘(details) 안에 숨기지 않는다");
+  assert.ok(!s3.slice(iStem, iLyrics).includes("<details"), "보컬 스템과 가사 사이에는 접힘·다른 칸이 끼지 않는다");
+  assert.ok(studio.includes("보컬 스템 · 가사") && !studio.includes("가사 · 보컬 스템 · BPM"));
   assert.ok(studio.includes("<BpmAutoFields auto={bpmAuto} estimate={bpmEst} audioGuess={audioGuess}"));
   assert.ok(studio.includes("const bpmAuto = useBpmAutoFill(user?.id ?? null);"));
   assert.ok(studio.includes("estimateBpmFromFile(f)") && studio.includes("bpmAuto.applyAudioEstimate(bpm)"));
@@ -283,8 +294,8 @@ test("/score — 보컬 스템이 ③ 맨 앞(접힘 밖)이고 가사·BPM·제
   assert.ok(studio.includes("data-score-stem-gate-reason"));
   assert.ok(studio.includes("VOCAL_STEM_GATE_NOTICE"));
   assert.ok(studio.includes("VOCAL_STEM_GATE_DONE_HINT"));
-  // 안내문도 갱신
-  assert.ok(studio.includes("가사 · 보컬 스템 · BPM"));
+  // 프롬프트 붙여넣기 칸은 /score 에서도 완전히 사라졌다
+  assert.ok(!studio.includes("data-score-prompt") && !studio.includes("BPM 숫자를 찾아"));
 });
 
 test("/score — 곡을 바꾸면 앞 곡의 보컬 스템·스킵 체크·BPM·프롬프트가 비워진다 (클로드 1차 필수 1)", () => {
@@ -307,16 +318,23 @@ test("/score — 곡을 바꾸면 앞 곡의 보컬 스템·스킵 체크·BPM·
   assert.ok(studio.includes("<VocalStemBox key={songSeq}"));
 });
 
-test("ScorePanel(내 방) — 보컬 스템을 details 밖 맨 앞으로 끌어올리고 BPM 자동 채우기를 같은 부품으로 쓴다", () => {
+test("ScorePanel(내 방) — 보컬 스템(맨 앞·접힘 밖) → 가사 → 맨 아래 ⚙️ 고급 설정 접힘 안에 BPM 같은 부품으로 쓴다", () => {
   const iNotice = panel.indexOf("<ScoreNotice />");
   const iBox = panel.indexOf("<VocalStemBox");
-  const iBpm = panel.indexOf("<BpmAutoFields");
+  const iLyrics = panel.indexOf("data-score-lyrics-section");
   const iDetails = panel.indexOf("data-score-more");
-  assert.ok(iBox > iNotice && iBpm > iBox && iDetails > iBpm);
+  const iConsent = panel.indexOf("내가 권리를 가진 곡입니다.");
+  const iSubmit = panel.indexOf("data-score-submit");
+  assert.ok(iBox > iNotice && iLyrics > iBox && iDetails > iLyrics && iConsent > iDetails && iSubmit > iConsent,
+    "내 방 순서: 보컬 스템 → 가사 → (맨 아래) 고급 설정 → 권리 확인 → 악보 만들기");
+  assert.equal(panel.split("<BpmAutoFields").length - 1, 1, "BPM 입력은 고급 설정 접힘 한 곳에만 있다");
+  assert.ok(panel.includes("data-score-more data-score-bpm-section") && panel.includes("data-score-bpm-source={bpmAuto.source || \"none\"}"));
+  assert.ok(panel.includes("{BPM_ADVANCED_SUMMARY} · 박자표 · 조성 · 수노 창법"));
   const more = panel.slice(iDetails, panel.indexOf("</details>", iDetails));
   assert.ok(!more.includes("<VocalStemBox") && !more.includes("보컬 스템 직접"), "옛 details 안 보컬 스템 칸은 없앴다");
-  assert.ok(!more.includes("data-score-bpm"), "BPM 칸도 details 밖(BpmAutoFields)에 있다");
-  assert.ok(more.includes("박자표 · 조성 · 수노 창법 정리"));
+  assert.ok(more.includes("<BpmAutoFields auto={bpmAuto} idPrefix=\"score-panel\" embedded />"), "BPM 입력은 고급 설정 접힘 안에 있다");
+  assert.ok(more.includes("박자표 · 조성 · 수노 창법"));
+  assert.ok(!panel.includes("data-score-prompt") && !panel.includes("BpmAutoFields auto={bpmAuto} idPrefix=\"score-panel\" compact"));
   assert.ok(panel.includes("...(stem?.status === \"done\" ? { vocalStemKey: stem.key } : {}),"));
   assert.ok(panel.includes("...(bpmAuto.bpmStr && bpmNum >= 40 && bpmNum <= 240 ? { bpm: bpmNum } : {}),"));
   assert.ok(panel.includes("VOCAL_STEM_GATE_NOTICE") && panel.includes("data-score-stem-gate-reason"));

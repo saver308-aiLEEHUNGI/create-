@@ -3,7 +3,8 @@
  * 🎼 /score — 악보 전용 화면 (초간단 3단계).
  *   ① 음원 올리기 (WAV·MP3 — 로그인하면 이미 올린 내 방 곡도 고를 수 있다)
  *   ② 부수 고르기 — 1부(멜로디) · 2부(S+A) · 4부(혼성 SATB)
- *   ③ 수노 보컬 스템(필수) · 빠르기(BPM 자동 채우기) · 가사 넣기 → [악보 만들기]
+ *   ③ 보컬 스템(필수) → 가사(필수) → 맨 아래 ⚙️ 고급 설정 (선택) 안에 빠르기(BPM) 접힘 → [악보 만들기]
+ *     (2027-01-02 사용자 요청: '수노 프롬프트 · 곡 설명 붙여넣기' 칸 삭제 · BPM 은 접힘 1줄로만)
  * 비로그인: 화면 전체가 보이고 [악보 만들기]를 누를 때만 로그인 창(openLogin)을 연다.
  * 로그인: 서버 단일 출처(/api/score quota · /api/songs/upload 권리 서약·월 한도)가 자동으로 한도를 적용한다.
  * 새 음원은 기존 /api/songs/upload → /api/score 경로를 그대로 쓴다(정책 우회 없음).
@@ -97,7 +98,7 @@ export function ScoreStudioView() {
   const [lyricsFileErr, setLyricsFileErr] = useState("");
   const [lyricsImportState, setLyricsImportState] = useState<LyricsImportState>("idle");
 
-  /* 🎵 BPM 자동 채우기 3종 — 도우미 초안 · 프롬프트 추출 (useBpmAutoFill) + 음원 예상 BPM (아래 추정) */
+  /* 🎵 BPM 자동 채우기 2종 — 도우미 초안 (useBpmAutoFill) + 음원 예상 BPM (아래 추정). 직접 입력은 맨 아래 ⚙️ 고급 설정 (선택) 접힘 안 */
   const bpmAuto = useBpmAutoFill(user?.id ?? null);
   const [bpmEst, setBpmEst] = useState<"" | "working" | "done" | "none">("");
   const [audioGuess, setAudioGuess] = useState<number | null>(null);
@@ -291,7 +292,7 @@ export function ScoreStudioView() {
     void loadTrack(s.id);
   }
 
-  /** 곡을 바꿀 때 이 곡에 딸린 입력(보컬 스템·스킵 체크·BPM·프롬프트·예상 BPM)을 모두 비운다 */
+  /** 곡을 바꿀 때 이 곡에 딸린 입력(보컬 스템·스킵 체크·BPM·예상 BPM)을 모두 비운다 */
   function resetSongInputs() {
     estSeqRef.current++;
     setBpmEst("");
@@ -303,7 +304,7 @@ export function ScoreStudioView() {
     hadSongRef.current = false;
   }
 
-  /** 🎧 음원 파일에서 예상 BPM 추정(Web Audio) — 직접 넣었거나 프롬프트에서 뽑은 값이 있으면 덮지 않는다 */
+  /** 🎧 음원 파일에서 예상 BPM 추정(Web Audio) — 직접 넣은 값이 있으면 덮지 않는다 */
   async function runBpmEstimate(f: File) {
     const seq = ++estSeqRef.current;
     setBpmEst("working");
@@ -733,19 +734,16 @@ export function ScoreStudioView() {
         <p className="mt-1.5 text-[0.66rem] text-muted">2부·4부 악보에는 1부 멜로디도 함께 들어 있어요.</p>
       </section>
 
-      {/* ───────── ③ 가사 · 보컬 스템 · BPM + 악보 만들기 ───────── */}
+      {/* ───────── ③ 보컬 스템 → 가사 → (맨 아래 접힘) 고급 설정 · 악보 만들기 ───────── */}
       <section className="card p-3 sm:p-4" data-score-step="3">
         <div className="flex items-center gap-2">
           <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-primary text-[0.72rem] font-black text-white">3</span>
-          <h2 className="text-[0.95rem] font-black">가사 · 보컬 스템 · BPM</h2>
+          <h2 className="text-[0.95rem] font-black">보컬 스템 · 가사</h2>
           <span className="ml-auto text-[0.66rem] font-semibold text-muted">가사 2줄 · 20자 이상</span>
         </div>
 
         {/* 🎤 수노 보컬 스템 — 맨 앞 · 필수 (접힘 안에 숨기지 않는다) */}
         <VocalStemBox key={songSeq} value={stem} onChange={setStem} skip={stemSkip} onSkipChange={setStemSkip} idPrefix="score-studio" />
-
-        {/* 🎵 BPM 자동 채우기 — 프롬프트 붙여넣기 추출 · 음원 예상 BPM · 도우미 초안 */}
-        <BpmAutoFields auto={bpmAuto} estimate={bpmEst} audioGuess={audioGuess} idPrefix="score-studio" />
 
         <div className="mt-2">
           <FullLyricsImportBox
@@ -794,6 +792,9 @@ export function ScoreStudioView() {
             <TimedSyncBadge lines={timedLines} source={timedSource} trackId={currentTrackId} onClear={clearTimed} />
           </FullLyricsImportBox>
         </div>
+
+        {/* ⚙️ 고급 설정 (선택) — 빠르기(BPM) 직접 입력 · 기본 닫힘 (평소에는 자동 BPM 그대로) */}
+        <BpmAutoFields auto={bpmAuto} estimate={bpmEst} audioGuess={audioGuess} idPrefix="score-studio" />
 
         <label className="mt-2 flex items-start gap-2 text-[0.74rem] leading-snug">
           <input type="checkbox" className="mt-0.5" checked={consent} onChange={(e) => setConsent(e.target.checked)} data-score-consent />
