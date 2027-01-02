@@ -69,7 +69,7 @@ export const SURVEY_PLANS: SurveyPlanDef[] = [
     label: "Pro",
     price: "월 ₩12,900 ($9.90)",
     qty: "월 80곡", // /pricing 카드·CS 안내와 동일한 실제 한도(무제한 아님)
-    features: "4스템 밸런서 · Match EQ 3곡 · 세션 악기",
+    features: "6스템 밸런서 · Match EQ 3곡 · 세션 악기",
   },
 ];
 

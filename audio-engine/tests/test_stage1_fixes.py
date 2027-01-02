@@ -376,7 +376,7 @@ def test_run_job_verification_failure_sends_failed_callback_with_code_and_refund
     monkeypatch.setattr(main, "post_callback", lambda url, payload: sent.append(payload))
     monkeypatch.setattr(main, "ALLOW_FILE_URLS", True)
 
-    def fake_render(request, input_paths, workdir, progress=None, reference_path=None):
+    def fake_render(request, input_paths, workdir, progress=None, reference_path=None, **_kw):
         raise pipeline.QualityVerificationError(
             "음질 검증(LUFS·트루피크·리미팅)을 통과하지 못해 마스터링을 완성하지 못했습니다 — 과도한 리미팅. 이용 횟수는 차감되지 않았습니다.",
             detail={"passed": False, "limiting_db": 9.9},

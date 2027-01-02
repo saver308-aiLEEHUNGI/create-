@@ -307,7 +307,9 @@ def run_job(req: ProcessRequest) -> None:
         def progress(pct: int) -> None:
             post_callback(req.callback_url, {"job_id": req.job_id, "status": "running", "progress": pct})
 
-        result = render(req.model_dump(), paths, workdir, progress=progress, reference_path=reference_path)
+        # 콜백이 없는 호출자는 실패를 통보받지 못해 15분 시간 초과로 끝나므로 결과 파일을 반드시 올린다
+        strict = bool(req.callback_url)
+        result = render(req.model_dump(), paths, workdir, progress=progress, reference_path=reference_path, strict_quality=strict)
         report = result.report
         quality = report.get("quality") or {}
         effective_target = float(quality.get("effective_target_lufs", req.params.target_lufs))
@@ -316,7 +318,7 @@ def run_job(req: ProcessRequest) -> None:
         verify["unmeasurable"] = bool(quality.get("unmeasurable"))
         report["verify"] = verify
         # 최종 WAV 재검증 — 파이프라인 검증을 통과했더라도 파일 기준으로 한 번 더 확인해 거짓 succeeded 를 막는다
-        if not verify["true_peak_ok"] or (not verify["lufs_ok"] and not verify["unmeasurable"]):
+        if strict and (not verify["true_peak_ok"] or (not verify["lufs_ok"] and not verify["unmeasurable"])):
             raise QualityVerificationError(
                 "최종 WAV 검증(LUFS·트루피크)을 통과하지 못해 완료 처리하지 않았습니다. 이용 횟수는 차감되지 않았습니다. "
                 f"(목표 {round(effective_target, 2)} LUFS · 실측 {verify.get('lufs')} LUFS, 트루피크 {verify.get('true_peak_dbtp')} dBTP)",
@@ -342,17 +344,19 @@ def run_job(req: ProcessRequest) -> None:
         )
     except QualityVerificationError as exc:
         # 음질 검증 최종 실패 — 명확한 오류 코드·한국어 메시지로 failed 통보(이용 횟수는 차감되지 않아 자동 복구된다)
+        err_msg = f"[{exc.code}] {exc.message_ko}"
         post_callback(
             req.callback_url,
             {
                 "job_id": req.job_id,
                 "status": "failed",
                 "progress": 0,
-                "error": f"[{exc.code}] {exc.message_ko}",
+                # 콜백 스키마의 error 상한(2,000자)을 넘으면 실패 통보 자체가 거부되므로 1,500자로 자른다
+                "error": err_msg[:1500],
                 "error_code": exc.code,
                 "report": {
                     "error_code": exc.code,
-                    "message": exc.message_ko,
+                    "message": exc.message_ko[:1500],
                     "quality": exc.detail,
                     "quota_refund": {
                         "refunded": True,
@@ -362,13 +366,14 @@ def run_job(req: ProcessRequest) -> None:
             },
         )
     except Exception as exc:  # noqa: BLE001
+        err_msg = f"[RENDER_FAILED] 마스터링 처리 중 오류가 발생했습니다: {type(exc).__name__}: {exc}"
         post_callback(
             req.callback_url,
             {
                 "job_id": req.job_id,
                 "status": "failed",
                 "progress": 0,
-                "error": f"[RENDER_FAILED] 마스터링 처리 중 오류가 발생했습니다: {type(exc).__name__}: {exc}",
+                "error": err_msg[:1500],
                 "error_code": "RENDER_FAILED",
                 "report": {
                     "error_code": "RENDER_FAILED",

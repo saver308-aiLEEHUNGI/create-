@@ -1187,7 +1187,7 @@ export function StudioView() {
             </div>
           ) : job.status === "failed" ? (
             <Alert tone="error">
-              처리에 실패했어요: {job.error ?? "알 수 없는 오류"} — 위의 [▶ AI 믹싱·마스터링 시작]을 다시 눌러 주세요.
+              처리에 실패했어요: {job.error ?? "알 수 없는 오류"} — 목표 음량(출력 모드)을 낮추거나 위의 [▶ AI 믹싱·마스터링 시작]을 다시 눌러 주세요.
               <span className="mt-1 block text-[0.72rem] opacity-90">
                 실패한 작업은 이번 달 이용 횟수(곡 수)와 곡당 재처리 횟수에 차감되지 않아 자동으로 복구됩니다.
               </span>

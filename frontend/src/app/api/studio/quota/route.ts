@@ -43,15 +43,14 @@ export async function GET(req: Request) {
 
   try {
     const db = getServiceClient();
-    // 맛보기(베타 종료 후 무료)는 실행 라우트와 똑같이 실패한 작업까지 센다.
+    // 맛보기(베타 종료 후 무료)도 실행 라우트와 똑같이 failed 작업은 세지 않는다(이용 횟수 복구).
     const base = db
       .from("studio_jobs")
       .select("id", { count: "exact", head: true })
       .eq("user_id", session.user.id)
+      .in("status", ["dispatched", "running", "succeeded"])
       .gte("created_at", kstMonthStartIso());
-    const { count, error } = await (plan.simpleStudio === "trial"
-      ? base.eq("mode", "simple")
-      : base.in("status", ["dispatched", "running", "succeeded"]));
+    const { count, error } = await (plan.simpleStudio === "trial" ? base.eq("mode", "simple") : base);
     if (error) return serverFail("studio_quota_failed", error);
     const used = count ?? 0;
     const limit = studioMonthlyLimit(plan);

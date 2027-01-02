@@ -256,6 +256,13 @@ def _quick_chain(vocal: np.ndarray, inst: np.ndarray, sr: int, params: dict, rep
     inst = stereo_width(inst, width)
     inst = inst * float(10 ** (inst_gain / 20))
 
+    # 반주를 악기별로 나누지 않는 모드라 드럼·베이스 등 개별 제거는 적용할 수 없다 — 조용히 무시하지 않고 알린다
+    ignored = [s for s in (params.get("stems") or []) if s.get("muted") and str(s.get("name")) in ("drums", "bass", "chorus", "other", "guitar", "keys")]
+    if ignored:
+        report["applied"].setdefault("warnings", []).append(
+            "빠른 전문가 믹싱은 드럼·베이스·기타 악기를 따로 제거할 수 없어 적용하지 않았습니다. '최고의 마스터링 스튜디오'의 6스템 믹서를 이용해 주세요."
+        )
+
     # 3) 2스템 합성 (보컬은 중앙, 반주는 그대로)
     n = max(vocal.shape[-1], inst.shape[-1])
     vocal_f, inst_f = _fit(vocal, n), _fit(inst, n)
@@ -484,7 +491,10 @@ def render(
     workdir: str,
     progress: ProgressCb | None = None,
     reference_path: str | None = None,
+    strict_quality: bool = True,
 ) -> RenderResult:
+    # strict_quality=False: 실패를 통보할 콜백이 없는 호출(AI MIX MASTERING)은 재처리·실패 없이
+    # 요청 목표 그대로 결과를 내고 검증값만 report 에 남긴다.
     params = request.get("params") or {}
     out_spec = request.get("output") or {}
     mode = request.get("mode", "simple")
@@ -622,7 +632,7 @@ def render(
     quality["retry_adjusted"] = False
 
     # --- 음질 검증 실패 · 과도한 리미팅 시 제한 범위(±2 dB) 안에서 자동 재처리(최대 1회) ---
-    while (not quality["passed"]) and quality_retries < MAX_QUALITY_RETRIES:
+    while strict_quality and (not quality["passed"]) and quality_retries < MAX_QUALITY_RETRIES:
         quality_retries += 1
         step(84)
         step_db = min(RETRY_TARGET_STEP_DB, RETRY_TARGET_MAX_SHIFT_DB)
@@ -648,7 +658,7 @@ def render(
         quality["retry_adjusted"] = True
         quality["retry_adjusted_target_db"] = round(float(effective_target - target_lufs), 2)
 
-    if not quality["passed"]:
+    if strict_quality and not quality["passed"]:
         reasons: list[str] = []
         if not quality["lufs_ok"]:
             reasons.append(

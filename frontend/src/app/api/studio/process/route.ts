@@ -504,11 +504,13 @@ async function countTrialUsage(userId: string, demo: boolean): Promise<{ blocked
   const monthStart = new Date();
   monthStart.setUTCDate(1);
   monthStart.setUTCHours(0, 0, 0, 0);
+  // 실패(failed)한 작업은 이용 횟수를 차감하지 않는다 — 월 한도 집계와 같은 기준
   const { count } = await db
     .from("studio_jobs")
     .select("id", { count: "exact", head: true })
     .eq("user_id", userId)
     .eq("mode", "simple")
+    .in("status", ["dispatched", "running", "succeeded"])
     .gte("created_at", monthStart.toISOString());
   return { blocked: (count ?? 0) >= 1 };
 }

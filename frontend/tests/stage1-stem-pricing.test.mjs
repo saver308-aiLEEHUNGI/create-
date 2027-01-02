@@ -13,6 +13,8 @@ const studio = read("../src/components/studio/StudioView.tsx");
 const callback = read("../src/app/api/studio/process/callback/route.ts");
 const proPanels = read("../src/components/studio/ProPanels.tsx");
 const survey = read("../src/lib/survey.ts");
+const processRoute = read("../src/app/api/studio/process/route.ts");
+const quotaRoute = read("../src/app/api/studio/quota/route.ts");
 
 test("6스템 명칭 — 실제 Demucs 출력에 맞게 보컬(리드·화음 포함)·기타 악기·신스·코러스 등으로 표기", () => {
   // 잘못된 표기 제거
@@ -47,6 +49,24 @@ test("설문 요금제 문항도 실제 한도와 통일 — Pro '무제한' →
   assert.equal(survey.includes('qty: "무제한"'), false);
   assert.ok(survey.includes('qty: "월 30곡"'));
   assert.ok(survey.includes('qty: "월 80곡"'));
+  // 실제 6스템 믹서와 다른 '4스템 밸런서' 표현 제거
+  assert.equal(survey.includes("4스템 밸런서"), false);
+});
+
+test("빠른 전문가 믹싱 — 작동하지 않던 드럼·베이스·기타 제거 버튼 제거 + 6스템 안내", () => {
+  assert.equal(proPanels.includes("드럼 제거"), false);
+  assert.equal(proPanels.includes("베이스 제거"), false);
+  assert.equal(proPanels.includes("기타·건반 줄이기"), false);
+  assert.ok(proPanels.includes("🚫 보컬 제거 (MR)"));
+  assert.ok(proPanels.includes("‘최고의 마스터링 스튜디오’의 6스템 풀 믹서를 이용해 주세요."));
+});
+
+test("이용 횟수 복구 — 월 한도·곡당 재처리·무료 맛보기 모두 failed 작업을 세지 않는다", () => {
+  // 무료 맛보기(베타 후) 1회 계산에도 실패 작업을 제외
+  const trial = processRoute.slice(processRoute.indexOf("async function countTrialUsage"), processRoute.indexOf("async function countRetries("));
+  assert.ok(trial.includes('.in("status", ["dispatched", "running", "succeeded"])'));
+  // /api/studio/quota 도 같은 상태 기준
+  assert.ok(quotaRoute.includes('.in("status", ["dispatched", "running", "succeeded"])'));
 });
 
 test("무료 오픈 베타 기간·가격 숫자는 그대로 (2026-12-16 ~ 2027-02-28)", () => {

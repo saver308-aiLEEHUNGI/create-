@@ -229,14 +229,11 @@ export function QuickPanel({
       </div>
 
       <div className="step-box flex flex-col gap-1.5">
-        <b className="text-[0.8rem]">🎛️ 스템 제거 · 줄이기</b>
+        <b className="text-[0.8rem]">🎛️ 보컬 제거</b>
         <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
           {(
             [
               ["vocal", "🚫 보컬 제거 (MR)"],
-              ["drum", "🚫 드럼 제거"],
-              ["bass", "🚫 베이스 제거"],
-              ["other", "🚫 기타·건반 줄이기"],
             ] as const
           ).map(([key, label]) => (
             <label key={key} className="flex items-center gap-1.5 rounded-[8px] border border-line bg-surface px-2 py-1.5 text-[0.74rem]">
@@ -245,6 +242,9 @@ export function QuickPanel({
             </label>
           ))}
         </div>
+        <p className="text-[0.66rem] leading-snug text-muted">
+          드럼·베이스·기타 악기를 따로 빼려면 ‘최고의 마스터링 스튜디오’의 6스템 풀 믹서를 이용해 주세요.
+        </p>
       </div>
     </div>
   );
