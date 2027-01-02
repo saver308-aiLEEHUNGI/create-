@@ -1,0 +1,94 @@
+# K-AI MUSIC — 회귀 방지 CI (2027-01-02 하드닝)
+#
+# main 푸시와 PR 마다 자동 실행되어, 아래 중 하나라도 실패하면 즉시 빨간불로 막는다.
+#   · frontend (Node 20): npm ci → tsc --noEmit → npm test → next build
+#       - tests/copy-drift-guard.test.mjs : plans.ts 단일 출처와 모순되는 "무제한"·구 베타 종료일·옛 요금 문구 차단
+#       - scripts/ts-loader.mjs : Node 20 에서도 .ts 모듈을 import 하는 시험을 그대로 돌린다
+#   · audio-engine (Python 3.11): pytest
+#       - tests/test_hardening_invariants.py : ① apply_eq("linear") 밴드 오차 ≤0.1 dB · 2배 적용 금지
+#                                               ② 2스템 MR 모노 보존 RMS > 0.1
+#                                               ③ 음질 검증 실패 AUDIO_VERIFY_FAILED + 이용 횟수 복구(quota_refund)
+#       - tests/test_hardening_contract.py   : 의존성 정확 핀(==) 삼중 일치 · /health 진단(비밀값 비노출)
+#                                               · AI MIX MASTERING(callback_url 없음) 호환 계약
+#
+# 엔진 테스트는 torch·demucs 없이 돈다(테스트가 가짜 모듈로 대체). requirements.txt 의 나머지 핀은 그대로 설치한다.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend · Node 20 (tsc · test · build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies (lockfile exact)
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck (tsc --noEmit)
+        run: npx tsc --noEmit
+
+      - name: Unit tests + copy-drift guard (npm test)
+        run: npm test
+
+      - name: Production build (next build)
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+  audio-engine:
+    name: Audio engine · Python 3.11 (pytest invariants)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: audio-engine
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: audio-engine/requirements.txt
+
+      - name: Install pinned engine dependencies (GPU 전용 torch·torchaudio·demucs 제외)
+        run: |
+          set -euo pipefail
+          grep -vE '^(torch|torchaudio|demucs)([=><~!]|$)' requirements.txt | grep -vE '^[[:space:]]*(#|$)' > "$RUNNER_TEMP/requirements-ci.txt"
+          echo 'pytest==8.3.4' >> "$RUNNER_TEMP/requirements-ci.txt"
+          cat "$RUNNER_TEMP/requirements-ci.txt"
+          python -m pip install --upgrade pip
+          python -m pip install -r "$RUNNER_TEMP/requirements-ci.txt"
+
+      - name: Core invariants (EQ linear ≤0.1 dB · 2-stem MR mono RMS>0.1 · AUDIO_VERIFY_FAILED/quota refund)
+        run: python -m pytest tests/test_hardening_invariants.py -q
+
+      - name: Full engine test suite (pins · /health · AI MIX MASTERING contract)
+        run: python -m pytest tests -q
