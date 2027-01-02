@@ -82,10 +82,13 @@ const FILES = listSourceFiles(SRC)
 /* ① 매장 BGM — 보장성 문구 재유입 차단 (허용 목록 밖 '미신탁·공연권' 줄은 전부 위반) */
 /* ------------------------------------------------------------------ */
 
-// 보장성·단정 문구가 들어가는 주제어 — 이 단어가 있는 줄은 반드시 아래 허용 패턴에 맞아야 한다
-const BGM_TOPIC = /미신탁|공연권|로열티|royalt|걱정\s*없|부과되지|저작권료/i;
-// 정직한 부정형·법무 검토 안내·권리 서약처럼 남겨도 되는 줄 (줄 전체에 이 패턴 중 하나가 있어야 통과)
-const BGM_ALLOWED_LINE = [
+// 금지 패턴 — 허용 문구를 줄에서 먼저 지운 '나머지 글자'에서 이 패턴이 하나라도 남으면 위반.
+//  · '미신탁'·'공연권'·'로열티/royalty'·'걱정 없'·'부과되지'·'저작권료'·'0원 보장'·'음악 사용료 0원'·'copyright-free'·'면제'
+//  (대표님 지정 금지어 '0원 보장' 포함 — r1 가드에서 빠졌던 규칙 복원)
+const BGM_DENY =
+  /미신탁|공연권|로열티|royalt|걱정\s*없|부과되지|저작권료|0\s*원[^\n.]{0,8}보장|copyright[-\s]?free|사용료[^\n.]{0,8}0\s*원|면제/i;
+// 정직한 부정형·법무 검토 안내·권리 서약처럼 남겨도 되는 구절 (줄에서 이 구절만 지우고 나머지를 검사)
+const BGM_ALLOWED_SEGMENTS = [
   /공연권료 면제를 보장하지 않습니다/,
   /신탁 여부 확인 후 정식 안내 예정/,
   /공연권 처리 방식은 법무 검토 완료 후 확정/,
@@ -99,13 +102,18 @@ const BGM_ALLOWED_LINE = [
   /매장 BGM 공연권료에 대해 "0원"·"면제"·"부과되지 않는다"·"걱정 없다"처럼 보장하거나 단정하지 마세요/,
 ];
 
+function bgmResidual(line) {
+  let rest = line;
+  for (const re of BGM_ALLOWED_SEGMENTS) rest = rest.replace(new RegExp(re.source, "g"), " ");
+  return rest;
+}
+
 function bgmViolations(lines) {
   const out = [];
   for (const { rel, lines: ls } of lines) {
     ls.forEach((line, idx) => {
-      if (!BGM_TOPIC.test(line)) return;
-      if (BGM_ALLOWED_LINE.some((re) => re.test(line))) return;
-      out.push(`${rel}:${idx + 1} | ${line.trim().slice(0, 140)}`);
+      const rest = bgmResidual(line);
+      if (BGM_DENY.test(rest)) out.push(`${rel}:${idx + 1} | ${line.trim().slice(0, 140)}`);
     });
   }
   return out;
@@ -128,6 +136,11 @@ test("① 가드 자체 점검 — 삭제한 원문·우회 문구를 실제로 
     '"협회 미신탁 확인서"',
     '"공연권료 면제 보장"',
     '"로열티 없는 음악"',
+    // r2 클로드가 지적한 구멍 — 허용 구절이 같은 줄에 있어도 나머지 금지어를 잡아야 한다
+    '"미신탁이면 가능합니다. 매장 공연권료는 0원입니다."',
+    '"0원 보장"',
+    '"음악 사용료 0원"',
+    '"copyright-free"',
   ];
   for (const trap of TRAPS) {
     const hits = bgmViolations([{ rel: "trap.ts", lines: [trap] }]);
@@ -140,6 +153,7 @@ test("① 가드 자체 점검 — 삭제한 원문·우회 문구를 실제로 
     '<li>공연권료: {BGM_LEGAL.holdDetail}</li>',
     '<option value="yes">이미 발매 (미신탁이면 가능)</option>',
     '<span>음저협·함저협·음실련·음산협 4개 단체 미신탁 · 타사 독점계약이 없는 곡입니다.</span>',
+    '"Guest 항목: YouTube ToS — not to violate others\' copyright or privacy rights."',
   ]) {
     assert.equal(bgmViolations([{ rel: "ok.ts", lines: [ok] }]).length, 0, `허용 문구를 잘못 막았습니다: ${ok}`);
   }
@@ -168,6 +182,11 @@ test("① 안전 문구 단일 출처(BGM_LEGAL) — 보장하지 않음을 밝�
   const pricingCode = stripComments(read("src/app/pricing/page.tsx"));
   assert.ok(pricingCode.includes("지금은 신청·결제를 받지 않습니다"));
   assert.equal(pricingCode.includes("도입·결제 방법은 문의로 안내"), false);
+  // 상업용 음원·증빙 — 확인서가 법무 검토 중이라 요금제 카드·CS AI 에서 뺀다(가격 숫자는 그대로)
+  assert.equal(pricingCode.includes("상업용 음원"), false);
+  assert.ok(pricingCode.includes("매장 BGM 예정 요금 · 오픈 소식 문의"));
+  assert.equal(read("src/lib/cs-ai.ts").includes("상업용 음원·증빙"), false);
+  assert.ok(read("src/lib/cs-ai.ts").includes("고화질 다운로드·AI 작사·악보 확대"));
   // CS AI 규칙 — 공연권료 없음·면제 단정 금지 지시 포함
   assert.ok(read("src/lib/cs-ai.ts").includes("공연권료에 대해 \"0원\"·\"면제\"·\"부과되지 않는다\"·\"걱정 없다\"처럼 보장하거나 단정하지 마세요"));
 });
@@ -188,7 +207,12 @@ test("① 외부 창작자 곡 매장 BGM 공개·송출 중단 — 비운영자
   assert.equal(BGM_ENROLLMENT_OPEN, false);
   const bgmRoute = read("src/app/api/bgm/tracks/route.ts");
   assert.ok(bgmRoute.includes("const operator = isBgmOperator(session)"), "운영자 판별이 있어야 관리자 재생 체험이 유지된다");
-  assert.ok(bgmRoute.includes("if (!operator)"));
+  // 비운영자 분기는 실제로 빈 목록·legalHold 를 반환해야 한다(주석 처리·삭제로 차단이 꺼지면 실패)
+  assert.match(
+    bgmRoute,
+    /if \(!operator\) \{\s*return json\(\{\s*tracks: \[\],[\s\S]{0,160}legalHold: true,[\s\S]{0,80}legalNotice: BGM_LEGAL\.holdNotice/,
+    "비운영자 차단 분기(빈 tracks·legalHold)가 그대로 있어야 합니다",
+  );
   // 차단이 DB 조회(getServiceClient)보다 먼저 — 비운영자는 곡 데이터를 만지지도 않는다
   assert.ok(bgmRoute.indexOf("if (!operator)") > 0 && bgmRoute.indexOf("if (!operator)") < bgmRoute.indexOf("getServiceClient()"));
   assert.ok(bgmRoute.includes("legalHold: true"));
@@ -224,6 +248,13 @@ test("① 외부 창작자 곡 매장 BGM 공개·송출 중단 — 비운영자
 /* ② 6스템(master_pro) — 판매·선택·요청 중단                              */
 /* ------------------------------------------------------------------ */
 
+// 6스템 표기 변형 가드 — 허용은 중단 안내 문장(STEM6_DISABLED_MESSAGE)뿐
+const STEM6_VARIANT = /(?<!\d)6\s*[-_]?\s*스템|(?<!\d)6\s*[-_]?\s*stems?|six[\s-]*stems?|식스\s*[-]?\s*스템/i;
+const STEM6_ALLOWED = [
+  /STEM6_DISABLED_MESSAGE/,
+  /6스템 분리는 라이선스 검토 중이라 잠시 제공하지 않습니다\. 보컬·반주 파일이 따로 있으면 2스템 믹싱을, 한 파일이면 간편 모드를 이용해 주세요\./,
+];
+
 test("② 6스템 판매·제공 문구('6스템 마스터링'·'6스템 밸런서'·'최고의 마스터링 스튜디오'·'6 스템'·'6-Stem'·'six stem'·htdemucs) 재유입 시 실패", () => {
   const BANNED_LITERAL = [
     "6스템 마스터링",
@@ -241,11 +272,7 @@ test("② 6스템 판매·제공 문구('6스템 마스터링'·'6스템 밸런�
     "다중 스템",
   ];
   // 표기 변형(6 스템 · 6_스템 · 6-Stem · 6 Stems · six stem · 식스스템)은 중단 안내 문장 안에서만 허용
-  const STEM6_VARIANT = /6\s*[-_]?\s*(스템|stems?)\b|six[\s-]*stems?|식스\s*[-]?\s*스템|6\s*[-_]?\s*stems?/i;
-  const STEM6_ALLOWED = [
-    /STEM6_DISABLED_MESSAGE/,
-    /6스템 분리는 라이선스 검토 중이라 잠시 제공하지 않습니다\. 보컬·반주 파일이 따로 있으면 2스템 믹싱을, 한 파일이면 간편 모드를 이용해 주세요\./,
-  ];
+  //  (한글 '스템' 뒤에는 \b 단어 경계가 성립하지 않아 \b 를 쓰지 않는다. 숫자 바로 뒤 '16스템' 같은 오탐은 lookbehind 로 막는다)
   const violations = [];
   for (const file of FILES) {
     file.lines.forEach((line, idx) => {
@@ -258,6 +285,16 @@ test("② 6스템 판매·제공 문구('6스템 마스터링'·'6스템 밸런�
     });
   }
   assert.deepEqual(violations, [], `6스템 판매·제공 문구가 다시 들어왔습니다:\n${violations.join("\n")}`);
+});
+
+test("② 6스템 변형 가드 자체 점검 — '6 스템'·'6_스템'·'6스템 분리'·'골드: 6스템'은 잡고, '16스템'·중단 안내는 통과", () => {
+  const hit = (line) => STEM6_VARIANT.test(line) && !STEM6_ALLOWED.some((re) => re.test(line));
+  for (const trap of ["6 스템 마스터링", "6_스템 믹서", "6스템 분리", "골드: 6스템", "6-Stem", "6 Stems", "six stem", "식스스템"]) {
+    assert.equal(hit(trap), true, `가드가 6스템 변형을 놓쳤습니다: ${trap}`);
+  }
+  // 숫자 오탐 방지(16스템) · 중단 안내 문장은 통과
+  assert.equal(hit("16스템"), false, "'16스템'을 6스템으로 오탐하면 안 됩니다");
+  assert.equal(hit(STEM6_DISABLED_MESSAGE), false, "중단 안내 문장은 통과해야 합니다");
 });
 
 test("② 화면 — 6스템 선택 옵션·MasterPanel 제거, 중단 안내(STEM6_DISABLED_MESSAGE) 표시, 과거 작업 조회는 호환", () => {

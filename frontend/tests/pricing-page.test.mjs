@@ -28,12 +28,13 @@ test("/pricing — 개인 창작자 3단(Free·Starter·Pro) 가격·한도", ()
   assert.match(page, /고화질 다운로드/);
   assert.match(page, /믹싱·마스터링 월 80곡/);
   assert.match(page, /전문가 우선 심사/);
-  assert.match(page, /상업용 음원 · 증빙/);
+  assert.equal(page.includes("상업용 음원"), false, "상업용 음원·증빙은 법무 검토 중이라 요금제 카드에서 뺐다");
+  assert.match(page, /고화질 다운로드 · AI 작사·악보 확대/);
   assert.equal((page.match(/베타 종료 후 오픈 예정/g) ?? []).length >= 4, true);
 });
 
 test("/pricing — 매장 BGM (B2B) 카드 + 결제 대신 안전한 링크", () => {
-  assert.match(page, /매장 BGM 요금 · 도입 문의/);
+  assert.match(page, /매장 BGM 예정 요금 · 오픈 소식 문의/);
   assert.match(page, /store_basic/);
   assert.match(page, /store_pro/);
   assert.match(page, /PLANS\.store_basic\.priceKrw/);

@@ -56,7 +56,7 @@ const PERSONAL_PLANS: PersonalPlan[] = [
     vat: "부가세 포함",
     badge: "베타 종료 후 오픈 예정",
     summary: "심사·상업 이용까지 본격적으로",
-    features: ["믹싱·마스터링 월 80곡", "전문가 우선 심사", "상업용 음원 · 증빙", "베타 종료 후 오픈 예정"],
+    features: ["믹싱·마스터링 월 80곡", "전문가 우선 심사", "고화질 다운로드 · AI 작사·악보 확대", "베타 종료 후 오픈 예정"],
     cta: { href: "/cs", label: "문의하기" },
   },
 ];
@@ -174,7 +174,7 @@ export default function PricingPage() {
         <div className="svc-cats-head px-1">
           <div>
             <span className="svc-cats-badge">☕ 매장 BGM (B2B)</span>
-            <h2 id="pricing-store-title">매장 BGM 요금 · 도입 문의</h2>
+            <h2 id="pricing-store-title">매장 BGM 예정 요금 · 오픈 소식 문의</h2>
             <p>매장 BGM은 현재 법무 검토 중입니다. {BGM_LEGAL.holdDetail} 지금은 신청·결제를 받지 않습니다. 오픈 소식은 문의로 남겨 주시면 알려 드립니다.</p>
           </div>
         </div>
