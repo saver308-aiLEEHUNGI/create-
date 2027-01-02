@@ -69,7 +69,7 @@ export const SURVEY_PLANS: SurveyPlanDef[] = [
     label: "Pro",
     price: "월 ₩12,900 ($9.90)",
     qty: "월 80곡", // /pricing 카드·CS 안내와 동일한 실제 한도(무제한 아님)
-    features: "2스템(보컬·MR) 밸런서 · 전문가 우선 심사 · 상업용 음원·증빙",
+    features: "2스템(보컬·MR) 밸런서 · 전문가 우선 심사 · AI 작사·악보 확대",
   },
 ];
 

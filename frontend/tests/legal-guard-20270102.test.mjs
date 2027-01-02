@@ -1,11 +1,14 @@
-// 2027-01-02 법무 차단선 회귀 방지 가드 — 매장 BGM '공연권료 0원' 보장 문구 재유입 · 6스템 판매 재유입 차단
+// 2027-01-02 법무 차단선 회귀 방지 가드 — 매장 BGM 보장성 문구 재유입 · 6스템 판매/제공 재유입 차단
 //
 //  ① 매장 BGM — 2027-01-04 음저협(KOMCA) AI 활용곡 신탁 등록 시행 전 정리
-//     · '공연권료 0원' · '공연권료 면제/무료' · '협회 미신탁' · '미신탁 확인서' 같은 보장성 문구가
-//       frontend/src 에 다시 들어오면 실패 (단, "공연권료 면제를 보장하지 않습니다" 부정 문구는 허용)
-//     · 외부 창작자 곡의 매장 BGM 공개·송출 중단(legalHold) — 운영자 외 빈 목록 · 신규 편입 스위치 OFF
+//     · '공연권료 0원' · '공연권료 면제' · '공연권료가 부과되지 않습니다' · '협회 미신탁' · '미신탁 확인서' ·
+//       '저작권료' · '로열티/royalty' · '걱정 없이' 같은 보장성 문구가 frontend/src 에 다시 들어오면 실패.
+//     · 허용 문구는 정직한 부정형("공연권료 면제를 보장하지 않습니다")·법무 검토 안내·
+//       권리 서약(미신탁 사실 확인)뿐 — 아래 허용 목록에 정확히 들어가는 줄만 통과한다.
+//     · 외부 창작자 곡의 매장 BGM 공개·송출 중단(legalHold) — 운영자만 열람(isBgmOperator 동작 시험) · 신규 편입 스위치 OFF
 //  ② 6스템(master_pro) — Demucs htdemucs_6s 가중치 상업 라이선스 없음 → 판매·신규 선택·요청 중단
-//     · '6스템 마스터링' · '6스템 밸런서' · '6스템 풀 믹서' · '최고의 마스터링 스튜디오' 등 판매 문구 재유입 차단
+//     · '6스템 마스터링' · '6스템 밸런서' · '6스템 풀 믹서' · '최고의 마스터링 스튜디오' · '6 스템/6-Stem/six stem' 등
+//       판매·제공 문구 재유입 차단 (화면의 유일한 '6스템' 언급은 중단 안내 STEM6_DISABLED_MESSAGE 뿐)
 //     · 화면(StudioView·ProPanels)에서 선택 옵션·MasterPanel 제거, API(process·upload) 400 차단,
 //       요금제(plans·survey) 문구 정리 · 과거 master_pro 작업 조회(읽기 호환)는 유지
 //
@@ -17,7 +20,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PLANS, positionCards, studioEntitlement } from "../src/lib/plans.ts";
 import { STUDIO_MODES, STEM6_DISABLED_MESSAGE } from "../src/lib/studio-params.ts";
-import { BGM_LEGAL, BGM_ENROLLMENT_OPEN } from "../src/lib/bgm-legal.ts";
+import { BGM_LEGAL, BGM_ENROLLMENT_OPEN, isBgmOperator } from "../src/lib/bgm-legal.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
@@ -76,37 +79,82 @@ const FILES = listSourceFiles(SRC)
   .sort((a, b) => a.rel.localeCompare(b.rel));
 
 /* ------------------------------------------------------------------ */
-/* ① 매장 BGM — 보장성 문구 재유입 차단                                  */
+/* ① 매장 BGM — 보장성 문구 재유입 차단 (허용 목록 밖 '미신탁·공연권' 줄은 전부 위반) */
 /* ------------------------------------------------------------------ */
 
-test("① '공연권료 0원'·'공연권료 면제/무료'·'협회 미신탁'·'미신탁 확인서' 보장성 문구가 src 에 다시 들어오면 실패", () => {
-  const RULES = [
-    { name: "공연권료 0원", re: /공연권료[^\n.]{0,20}0\s*원/ },
-    { name: "공연권료 면제/무료", re: /공연권료[^\n.]{0,20}(면제|무료)/, allowNegation: true },
-    { name: "협회 미신탁", re: /협회\s*미신탁/ },
-    { name: "미신탁 확인서", re: /미신탁[^\n.]{0,12}확인서/ },
-    { name: "0원 보장", re: /0\s*원[^\n.]{0,8}보장/ },
-  ];
-  const violations = [];
-  for (const file of FILES) {
-    file.lines.forEach((line, idx) => {
-      for (const rule of RULES) {
-        if (!rule.re.test(line)) continue;
-        // "공연권료 면제를 보장하지 않습니다" 같은 정직한 부정 문구는 허용
-        if (rule.allowNegation && line.includes("보장하지 않")) continue;
-        violations.push(`${file.rel}:${idx + 1} [${rule.name}] ${line.trim().slice(0, 120)}`);
-      }
+// 보장성·단정 문구가 들어가는 주제어 — 이 단어가 있는 줄은 반드시 아래 허용 패턴에 맞아야 한다
+const BGM_TOPIC = /미신탁|공연권|로열티|royalt|걱정\s*없|부과되지|저작권료/i;
+// 정직한 부정형·법무 검토 안내·권리 서약처럼 남겨도 되는 줄 (줄 전체에 이 패턴 중 하나가 있어야 통과)
+const BGM_ALLOWED_LINE = [
+  /공연권료 면제를 보장하지 않습니다/,
+  /신탁 여부 확인 후 정식 안내 예정/,
+  /공연권 처리 방식은 법무 검토 완료 후 확정/,
+  /공연권료를 내나요\?/,
+  /공연권료: \{BGM_LEGAL\.holdDetail\}/,
+  /미신탁이면 가능합니다/,
+  /이미 발매 \(미신탁이면 가능\)/,
+  /4개 단체 미신탁 · 타사 독점계약이 없는 곡입니다/,
+  /4개 신탁단체 미신탁 · 타인 저작물 도용 없음/,
+  // CS AI 에 대한 금지 지시문(보장·단정 금지 그 자체)
+  /매장 BGM 공연권료에 대해 "0원"·"면제"·"부과되지 않는다"·"걱정 없다"처럼 보장하거나 단정하지 마세요/,
+];
+
+function bgmViolations(lines) {
+  const out = [];
+  for (const { rel, lines: ls } of lines) {
+    ls.forEach((line, idx) => {
+      if (!BGM_TOPIC.test(line)) return;
+      if (BGM_ALLOWED_LINE.some((re) => re.test(line))) return;
+      out.push(`${rel}:${idx + 1} | ${line.trim().slice(0, 140)}`);
     });
   }
+  return out;
+}
+
+test("① '공연권료 0원'·'부과되지 않습니다'·'미신탁 AI 곡만 유통'·'저작권료'·'royalty'·'걱정 없이' 보장성 문구가 src 에 다시 들어오면 실패", () => {
+  const violations = bgmViolations(FILES);
   assert.deepEqual(violations, [], `매장 BGM 보장성 문구가 남아 있습니다:\n${violations.join("\n")}`);
 });
 
+test("① 가드 자체 점검 — 삭제한 원문·우회 문구를 실제로 잡아낸다(가드가 비어 통과하지 않음)", () => {
+  const TRAPS = [
+    "…미신탁 AI 곡만 송출하므로 공연권료가 부과되지 않습니다",
+    "4개 저작권 신탁단체 미신탁 AI 곡만 유통",
+    '"저작권료 0원"',
+    '"공연권료 걱정 없이"',
+    '"royalty-free"',
+    '"공연권료 전액 면제! (단, 수익은 보장하지 않습니다)"',
+    '"공연권료 0원"',
+    '"협회 미신탁 확인서"',
+    '"공연권료 면제 보장"',
+    '"로열티 없는 음악"',
+  ];
+  for (const trap of TRAPS) {
+    const hits = bgmViolations([{ rel: "trap.ts", lines: [trap] }]);
+    assert.equal(hits.length, 1, `가드가 우회 문구를 놓쳤습니다: ${trap}`);
+  }
+  // 정직한 부정형·권리 서약은 통과해야 한다(오탐 방지)
+  for (const ok of [
+    'holdDetail: "현재 제공 중단 · 신탁 여부 확인 후 정식 안내 예정 (공연권료 면제를 보장하지 않습니다)"',
+    'scopeText: "매장 내 배경음악 재생 예정 — 이용 범위와 공연권 처리 방식은 법무 검토 완료 후 확정"',
+    '<li>공연권료: {BGM_LEGAL.holdDetail}</li>',
+    '<option value="yes">이미 발매 (미신탁이면 가능)</option>',
+    '<span>음저협·함저협·음실련·음산협 4개 단체 미신탁 · 타사 독점계약이 없는 곡입니다.</span>',
+  ]) {
+    assert.equal(bgmViolations([{ rel: "ok.ts", lines: [ok] }]).length, 0, `허용 문구를 잘못 막았습니다: ${ok}`);
+  }
+});
+
 test("① 안전 문구 단일 출처(BGM_LEGAL) — 보장하지 않음을 밝히고 화면·API·요금제·CS 가 같은 문구를 쓴다", () => {
+  assert.ok(BGM_LEGAL.holdDetail.includes("현재 제공 중단"));
   assert.ok(BGM_LEGAL.holdDetail.includes("신탁 여부 확인 후 정식 안내 예정"));
   assert.ok(BGM_LEGAL.holdDetail.includes("공연권료 면제를 보장하지 않습니다"));
   assert.ok(BGM_LEGAL.holdNotice.includes("법무 검토 완료 후 오픈 예정"));
   assert.ok(BGM_LEGAL.holdNotice.includes("공연권료 면제를 보장하지 않습니다"));
   assert.ok(BGM_LEGAL.certificationNote.includes("공연권료 면제를 보장하지 않습니다"));
+  // 매장 재생 자체가 저작권법상 '공연' — '공연 제외'·'방송·공연 제외' 표현 금지
+  assert.equal(/공연\s*제외/.test(BGM_LEGAL.scopeText), false);
+  assert.ok(BGM_LEGAL.scopeText.includes("법무 검토 완료 후 확정"));
   for (const rel of [
     "src/app/api/bgm/tracks/route.ts",
     "src/components/BgmView.tsx",
@@ -116,14 +164,33 @@ test("① 안전 문구 단일 출처(BGM_LEGAL) — 보장하지 않음을 밝�
   ]) {
     assert.ok(read(rel).includes("BGM_LEGAL"), `${rel} 이 BGM_LEGAL 단일 출처를 쓰지 않습니다`);
   }
+  // /pricing 매장 BGM 소개 — 판매 중지와 맞는 문구(신청·결제 받지 않음), '도입·결제 안내' 잔존 금지
+  const pricingCode = stripComments(read("src/app/pricing/page.tsx"));
+  assert.ok(pricingCode.includes("지금은 신청·결제를 받지 않습니다"));
+  assert.equal(pricingCode.includes("도입·결제 방법은 문의로 안내"), false);
+  // CS AI 규칙 — 공연권료 없음·면제 단정 금지 지시 포함
+  assert.ok(read("src/lib/cs-ai.ts").includes("공연권료에 대해 \"0원\"·\"면제\"·\"부과되지 않는다\"·\"걱정 없다\"처럼 보장하거나 단정하지 마세요"));
+});
+
+test("① 운영자 판정(동작) — 비로그인·일반 회원은 막고 관리자만 플레이리스트를 연다", () => {
+  assert.equal(isBgmOperator(null), false);
+  assert.equal(isBgmOperator(undefined), false);
+  assert.equal(isBgmOperator({}), false);
+  assert.equal(isBgmOperator({ user: null }), false);
+  assert.equal(isBgmOperator({ user: { admin: false, role: "member" } }), false);
+  assert.equal(isBgmOperator({ user: { admin: false, role: "user" } }), false);
+  assert.equal(isBgmOperator({ user: { admin: null, role: null } }), false);
+  assert.equal(isBgmOperator({ user: { admin: true, role: "member" } }), true);
+  assert.equal(isBgmOperator({ user: { admin: false, role: "admin" } }), true);
 });
 
 test("① 외부 창작자 곡 매장 BGM 공개·송출 중단 — 비운영자 legalHold(빈 목록) · 신규 편입 스위치 OFF", () => {
   assert.equal(BGM_ENROLLMENT_OPEN, false);
   const bgmRoute = read("src/app/api/bgm/tracks/route.ts");
-  assert.ok(bgmRoute.includes("const operator"), "운영자 판별이 있어야 관리자 재생 체험이 유지된다");
-  assert.ok(bgmRoute.includes("session.user.admin || session.user.role === \"admin\""));
+  assert.ok(bgmRoute.includes("const operator = isBgmOperator(session)"), "운영자 판별이 있어야 관리자 재생 체험이 유지된다");
   assert.ok(bgmRoute.includes("if (!operator)"));
+  // 차단이 DB 조회(getServiceClient)보다 먼저 — 비운영자는 곡 데이터를 만지지도 않는다
+  assert.ok(bgmRoute.indexOf("if (!operator)") > 0 && bgmRoute.indexOf("if (!operator)") < bgmRoute.indexOf("getServiceClient()"));
   assert.ok(bgmRoute.includes("legalHold: true"));
   assert.ok(bgmRoute.includes("legalNotice: BGM_LEGAL.holdNotice"));
   assert.ok(bgmRoute.includes("tracks: [],"));
@@ -137,18 +204,15 @@ test("① 외부 창작자 곡 매장 BGM 공개·송출 중단 — 비운영자
   const advance = read("src/app/api/songs/[id]/advance/route.ts");
   assert.ok(advance.includes("BGM_ENROLLMENT_OPEN"));
   assert.match(advance, /if \(BGM_ENROLLMENT_OPEN && \(transition\.grade === "SELECTED" \|\| transition\.grade === "PREMIUM" \|\| transition\.grade === "BGM"\)\) \{\s*patch\.store_eligible = true;/);
-  // /bgm 화면 — 법무 검토 안내·확인서 문구가 BGM_LEGAL 을 쓴다
+  // /bgm 화면 — 법무 검토 안내·확인서 문구가 BGM_LEGAL 을 쓰고, 운영자 문구는 legalHold===false 일 때만 보인다
   const bgm = read("src/components/BgmView.tsx");
   assert.ok(bgm.includes("data-bgm-legal-hold"));
   assert.ok(bgm.includes("BGM_LEGAL.holdDetail"));
   assert.ok(bgm.includes("BGM_LEGAL.certificationTitle"));
   assert.ok(bgm.includes("BGM_LEGAL.holdNotice"));
   assert.ok(bgm.includes("BGM_LEGAL.scopeText"));
-  // /pricing — 매장 BGM 소개 문구에 0원 보장이 없다
-  const pricing = read("src/app/pricing/page.tsx");
-  assert.ok(pricing.includes("BGM_LEGAL.holdDetail"));
-  assert.equal(stripComments(pricing).includes("공연권료 0원"), false);
-  assert.equal(stripComments(pricing).includes("협회 미신탁 확인서 발급"), false);
+  assert.ok(bgm.includes("data?.legalHold === false ? (data?.demo ? \"체험 데이터\" : \"운영자 점검\") : BGM_LEGAL.badge"));
+  assert.ok(bgm.includes("data?.legalHold === false ? `운영자 점검용 — 장르로 골라 틀어 보세요."));
   // 요금제 note 에도 '미신탁 확인서' 가 없다
   assert.equal(PLANS.store_basic.note.includes("미신탁"), false);
   assert.equal(PLANS.store_pro.note.includes("확인서 일괄 발급"), false);
@@ -160,14 +224,15 @@ test("① 외부 창작자 곡 매장 BGM 공개·송출 중단 — 비운영자
 /* ② 6스템(master_pro) — 판매·선택·요청 중단                              */
 /* ------------------------------------------------------------------ */
 
-test("② 6스템 판매 문구('6스템 마스터링'·'6스템 밸런서'·'6스템 풀 믹서'·'최고의 마스터링 스튜디오'·htdemucs) 재유입 시 실패", () => {
-  const BANNED = [
+test("② 6스템 판매·제공 문구('6스템 마스터링'·'6스템 밸런서'·'최고의 마스터링 스튜디오'·'6 스템'·'6-Stem'·'six stem'·htdemucs) 재유입 시 실패", () => {
+  const BANNED_LITERAL = [
     "6스템 마스터링",
     "6스템 밸런서",
     "6스템 풀 믹서",
     "6스템 AI 풀 믹서",
     "6스템 믹서",
     "6스템 자동 분리",
+    "6스템 분리 제공",
     "6스템으로",
     "최고의 마스터링 스튜디오",
     "6-stem",
@@ -175,19 +240,34 @@ test("② 6스템 판매 문구('6스템 마스터링'·'6스템 밸런서'·'6�
     "htdemucs",
     "다중 스템",
   ];
+  // 표기 변형(6 스템 · 6_스템 · 6-Stem · 6 Stems · six stem · 식스스템)은 중단 안내 문장 안에서만 허용
+  const STEM6_VARIANT = /6\s*[-_]?\s*(스템|stems?)\b|six[\s-]*stems?|식스\s*[-]?\s*스템|6\s*[-_]?\s*stems?/i;
+  const STEM6_ALLOWED = [
+    /STEM6_DISABLED_MESSAGE/,
+    /6스템 분리는 라이선스 검토 중이라 잠시 제공하지 않습니다\. 보컬·반주 파일이 따로 있으면 2스템 믹싱을, 한 파일이면 간편 모드를 이용해 주세요\./,
+  ];
   const violations = [];
   for (const file of FILES) {
     file.lines.forEach((line, idx) => {
-      for (const token of BANNED) {
-        if (line.includes(token)) violations.push(`${file.rel}:${idx + 1} [${token}] ${line.trim().slice(0, 120)}`);
+      for (const token of BANNED_LITERAL) {
+        if (line.toLowerCase().includes(token.toLowerCase())) violations.push(`${file.rel}:${idx + 1} [${token}] ${line.trim().slice(0, 120)}`);
+      }
+      if (STEM6_VARIANT.test(line) && !STEM6_ALLOWED.some((re) => re.test(line))) {
+        violations.push(`${file.rel}:${idx + 1} [6스템 변형] ${line.trim().slice(0, 120)}`);
       }
     });
   }
-  assert.deepEqual(violations, [], `6스템 판매 문구가 다시 들어왔습니다:\n${violations.join("\n")}`);
+  assert.deepEqual(violations, [], `6스템 판매·제공 문구가 다시 들어왔습니다:\n${violations.join("\n")}`);
 });
 
 test("② 화면 — 6스템 선택 옵션·MasterPanel 제거, 중단 안내(STEM6_DISABLED_MESSAGE) 표시, 과거 작업 조회는 호환", () => {
-  assert.equal(STEM6_DISABLED_MESSAGE, "6스템 분리는 라이선스 검토 중이라 잠시 중단했어요. 보컬·MR 2스템 분리로 이용해 주세요.");
+  assert.equal(
+    STEM6_DISABLED_MESSAGE,
+    "6스템 분리는 라이선스 검토 중이라 잠시 제공하지 않습니다. 보컬·반주 파일이 따로 있으면 2스템 믹싱을, 한 파일이면 간편 모드를 이용해 주세요.",
+  );
+  // 없는 기능(자동 2스템 분리)을 권하지 않는다 — 이미 나뉜 두 파일 업로드/간편 모드로 안내
+  assert.ok(STEM6_DISABLED_MESSAGE.includes("보컬·반주 파일이 따로 있으면 2스템 믹싱"));
+  assert.equal(STEM6_DISABLED_MESSAGE.includes("2스템 분리로 이용"), false);
   // 모드 목록에 master_pro 없음
   assert.deepEqual(STUDIO_MODES.map((m) => m.id), ["simple", "quick_pro"]);
   const params = read("src/lib/studio-params.ts");
@@ -219,6 +299,8 @@ test("② API — 신규 6스템(master_pro) 요청·업로드를 한국어 400(
   assert.ok(processRoute.includes('return fail(400, "stem6_disabled", STEM6_DISABLED_MESSAGE);'));
   // 차단은 설문 게이트·권한 확인보다 먼저 — 어떤 회원이든 6스템은 빠르게 명확한 안내로 거절
   assert.ok(processRoute.indexOf('request.mode === "master_pro"') < processRoute.indexOf("enforceSurveyGate(session, req)"));
+  // 차단은 DB·워커 호출보다 먼저 — master_pro 요청은 어떤 작업 행도 만들지 않는다
+  assert.ok(processRoute.indexOf('request.mode === "master_pro"') < processRoute.indexOf("dispatchRender("));
   const uploadRoute = read("src/app/api/studio/upload/route.ts");
   assert.ok(uploadRoute.includes('if (parsed.data.mode === "master_pro")'));
   assert.ok(uploadRoute.includes('return fail(400, "stem6_disabled", STEM6_DISABLED_MESSAGE);'));
@@ -235,13 +317,15 @@ test("② API — 신규 6스템(master_pro) 요청·업로드를 한국어 400(
 test("② 요금제·설문 문구 — 6스템 판매·약속 문구 제거(가격·베타 기간은 그대로)", () => {
   assert.equal(PLANS.silver.note.includes("최고의 마스터링 스튜디오"), false);
   assert.equal(PLANS.gold.note.includes("6스템"), false);
-  assert.ok(PLANS.gold.note.includes("월 50곡") && PLANS.gold.note.includes("재처리 3회"));
+  assert.ok(PLANS.gold.note.includes("월 50곡") && PLANS.gold.note.includes("재처리 3회") && PLANS.gold.note.includes("전문가 심사 우선 배정"));
   const gold = positionCards().find((c) => c.id === "gold");
   assert.ok(gold);
   assert.equal(gold.items.some((it) => it.includes("6스템")), false);
+  assert.ok(gold.items.includes("전문가 심사 우선 배정"));
   const survey = read("src/lib/survey.ts");
   assert.equal(survey.includes("6스템"), false);
   assert.equal(survey.includes("세션 악기"), false);
+  assert.equal(survey.includes("상업용 음원·증빙"), false);
   // 가격 숫자·베타 기간은 별도 결정 전까지 그대로
   assert.equal(PLANS.gold.priceKrw, 20000);
   assert.equal(PLANS.silver.priceKrw, 15000);

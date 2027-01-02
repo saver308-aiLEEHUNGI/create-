@@ -6,7 +6,7 @@ import { resolveSession } from "@/lib/auth";
 import { chartPreviewUrl } from "@/lib/chart-audio";
 import { DEMO_BGM_TRACKS } from "@/lib/demo-data";
 import { PLANS } from "@/lib/plans";
-import { BGM_LEGAL } from "@/lib/bgm-legal";
+import { BGM_LEGAL, isBgmOperator } from "@/lib/bgm-legal";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,7 +39,7 @@ export async function GET(req: Request) {
 
   // 관리자·운영자만 플레이리스트 열람·재생(직접 곡 재생 체험은 깨지지 않게 유지)
   const session = await resolveSession(req).catch(() => null);
-  const operator = Boolean(session && (session.user.admin || session.user.role === "admin"));
+  const operator = isBgmOperator(session);
 
   if (demo) {
     const tracks = operator

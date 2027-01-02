@@ -175,7 +175,7 @@ export default function PricingPage() {
           <div>
             <span className="svc-cats-badge">☕ 매장 BGM (B2B)</span>
             <h2 id="pricing-store-title">매장 BGM 요금 · 도입 문의</h2>
-            <p>매장 BGM은 현재 법무 검토 중입니다. {BGM_LEGAL.holdDetail} 도입·결제 방법은 문의로 안내해 드립니다.</p>
+            <p>매장 BGM은 현재 법무 검토 중입니다. {BGM_LEGAL.holdDetail} 지금은 신청·결제를 받지 않습니다. 오픈 소식은 문의로 남겨 주시면 알려 드립니다.</p>
           </div>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">

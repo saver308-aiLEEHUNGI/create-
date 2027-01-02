@@ -754,7 +754,7 @@ export function StudioView() {
           <div className="mt-3 flex flex-col gap-2.5">
             <div className="rounded-[10px] border border-dashed border-line bg-surface px-2.5 py-2 text-[0.72rem] leading-relaxed text-muted" data-studio-stem6-notice>
               ⚡ <b className="text-ink">빠른 전문가 믹싱 — 보컬·반주(2스템)</b> 두 파일을 올려 밸런스를 잡아요.
-              <span className="mt-0.5 block">⚠️ {STEM6_DISABLED_MESSAGE} 통짜 한 파일은 🟢 간편 모드로 마스터링할 수 있어요.</span>
+              <span className="mt-0.5 block">⚠️ {STEM6_DISABLED_MESSAGE}</span>
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
               <DropZone

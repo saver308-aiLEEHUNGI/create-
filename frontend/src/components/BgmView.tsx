@@ -88,9 +88,9 @@ export function BgmView() {
   return (
     <div className="flex flex-col gap-3">
       <Card>
-        <SectionTitle title="☕ 매장 BGM" right={data?.legalHold ? BGM_LEGAL.badge : data?.demo ? "체험 데이터" : "운영자 점검"} />
+        <SectionTitle title="☕ 매장 BGM" right={data?.legalHold === false ? (data?.demo ? "체험 데이터" : "운영자 점검") : BGM_LEGAL.badge} />
         <p className="mt-1 text-[0.78rem] leading-snug text-muted">
-          {data?.legalHold ? BGM_LEGAL.holdDetail : `운영자 점검용 — 장르로 골라 틀어 보세요. ${BGM_LEGAL.holdDetail}`}
+          {data?.legalHold === false ? `운영자 점검용 — 장르로 골라 틀어 보세요. ${BGM_LEGAL.holdDetail}` : BGM_LEGAL.holdDetail}
         </p>
 
         <div className="mt-2 grid gap-1.5 sm:grid-cols-2">

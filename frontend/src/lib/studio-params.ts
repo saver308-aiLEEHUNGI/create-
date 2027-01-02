@@ -156,7 +156,7 @@ export function outputModeInfo(mode: OutputMode): OutputModeInfo {
  * 과거 저장된 master_pro 작업 결과 조회(읽기 호환)는 그대로 유지한다.
  */
 export const STEM6_DISABLED_MESSAGE =
-  "6스템 분리는 라이선스 검토 중이라 잠시 중단했어요. 보컬·MR 2스템 분리로 이용해 주세요.";
+  "6스템 분리는 라이선스 검토 중이라 잠시 제공하지 않습니다. 보컬·반주 파일이 따로 있으면 2스템 믹싱을, 한 파일이면 간편 모드를 이용해 주세요.";
 
 /** 화면에 노출하는 모드 목록 — 6스템(master_pro)은 신규 선택에서 빠진다(과거 작업 조회 호환만 유지) */
 export const STUDIO_MODES: { id: StudioMode; label: string; sub: string }[] = [

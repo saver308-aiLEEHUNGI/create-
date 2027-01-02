@@ -58,7 +58,7 @@ export const PLANS: Record<PlanTier, PlanInfo> = {
     simpleStudio: "full",
     proStudio: "full",
     extraUploadPointCost: 200,
-    note: "월 50곡 · 2스템(보컬·MR) 전문가 믹싱 · 재처리 3회 · 전문가 심사 우선 배정",
+    note: "월 50곡 · 전문가 믹싱 · 재처리 3회 · 전문가 심사 우선 배정",
   },
   store_basic: {
     tier: "store_basic",
@@ -250,7 +250,7 @@ export function positionCards(): PositionCard[] {
       id: "gold",
       label: "골드 (준비 중)",
       priceLabel: `월 ${wonKrw(PLANS.gold.priceKrw)}`,
-      items: [`월 ${PLANS.gold.monthlyUploads}곡`, "전문가 스튜디오", "2스템(보컬·MR)", `재처리 ${PLANS.gold.retriesPerSong}회`],
+      items: [`월 ${PLANS.gold.monthlyUploads}곡`, "전문가 스튜디오", "전문가 심사 우선 배정", `재처리 ${PLANS.gold.retriesPerSong}회`],
       tone: "paid",
       current: false,
     },
