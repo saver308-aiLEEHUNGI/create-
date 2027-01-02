@@ -27,6 +27,7 @@ import {
   needsMemberCheck,
   needsPlatformWarning,
   trustDeclaredText,
+  youtubePlatformConflictError,
   type AiPlan,
   type AiUsage,
   type CommercialRight,
@@ -53,6 +54,7 @@ export function RightsConfirmBox({
   onConsentChange,
   showReleaseFields = false,
   purpose = "review",
+  youtubeUrl = "",
 }: {
   answers: RightsAnswers;
   onChange: (next: RightsAnswers) => void;
@@ -60,11 +62,14 @@ export function RightsConfirmBox({
   onConsentChange: (next: RightsConsent) => void;
   showReleaseFields?: boolean;
   purpose?: UploadPurpose;
+  /** 내 방 업로드 폼에 적은 YouTube 주소 — 타 사이트 기등록 답과 어긋나면 바로 경고한다 */
+  youtubeUrl?: string;
 }) {
   const set = <K extends keyof RightsAnswers>(key: K, value: RightsAnswers[K]) => onChange({ ...answers, [key]: value });
   const selectValue = (e: ChangeEvent<HTMLSelectElement>) => e.target.value;
   const memberCheck = needsMemberCheck(answers.membership);
   const platformWarning = needsPlatformWarning(answers.platformRelease);
+  const ytConflict = youtubePlatformConflictError(youtubeUrl, answers.platformRelease);
 
   /** AI 요금제를 바꿀 때 서로 모순되는 답(활용 방식·공식 다운로드·상업적 이용 권리 확인)을 함께 맞춘다 */
   const changeAiPlan = (value: AiPlan | "") => {
@@ -295,6 +300,15 @@ export function RightsConfirmBox({
             ))}
           </select>
         </label>
+        {ytConflict ? (
+          <div
+            role="note"
+            data-rights-platform-youtube-warning
+            className="rounded-[10px] border border-amber-400/60 bg-amber-50 px-2.5 py-2 text-[0.72rem] leading-relaxed text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            ⚠️ YouTube 주소를 입력했습니다 — 위 답을 &lsquo;YouTube만&rsquo; 또는 &lsquo;둘 다&rsquo;로 골라 주세요. 아니라면 YouTube 주소를 비워 주세요.
+          </div>
+        ) : null}
         <div
           role="note"
           data-rights-platform-notice

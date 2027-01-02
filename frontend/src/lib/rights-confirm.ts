@@ -28,7 +28,7 @@
  *  · 이 기록은 협회 등록이나 저작권 인정을 보장하지 않는다.
  */
 
-export const RIGHTS_POLICY_VERSION = "2027-01-02.4";
+export const RIGHTS_POLICY_VERSION = "2027-01-02.5";
 
 export type Membership = "none" | "komca" | "koscap" | "pending" | "unknown" | "other_org";
 export type CommercialRight = "paid_official" | "na";
@@ -221,7 +221,7 @@ export const EXCLUSIVE_CONTRACT_TEXT = "이 곡은 타사 독점계약 대상이
 export const NOT_GUARANTEED_TEXT = "이 기록은 협회 등록이나 저작권 인정을 보장하지 않습니다.";
 export const NO_INFRINGEMENT_TEXT = "타인의 가사·멜로디·특정 가수 목소리를 무단 도용하지 않았습니다.";
 export const PENALTY_TEXT =
-  "[필수 서약] 사실과 다를 경우 곡 삭제·자격 정지·정산금/포인트 환수 및 민·형사상 책임이 본인에게 있음에 동의합니다.";
+  "[필수 서약] 고의 또는 과실로 사실과 다르게 답한 경우, 회사는 사유를 알리고 곡 삭제·자격 정지와 해당 곡으로 부당하게 얻은 정산금·포인트의 환수를 할 수 있으며, 회원은 이의를 제기하고 관련 법령에 따른 책임을 집니다.";
 
 /** 회원 여부에 맞는 ② 확인 문구 */
 export function trustDeclaredText(membership: Membership | ""): string {
@@ -348,15 +348,24 @@ export function rightsConsistencyError(
     return "AI 도구를 사용하지 않았다면 상업적 이용 권리 확인은 '해당 없음 (AI 미사용)'을 골라 주세요.";
   }
   if (a.aiPlan !== "none" && a.aiPlan !== "" && cr === "na") {
-    return "AI 도구를 사용했다면 '해당 없음 (AI 미사용)'을 고를 수 없습니다. 유료 요금제에서 정식 다운로드한 곡만 올릴 수 있습니다.";
+    return "AI 도구를 사용했다면 '해당 없음 (AI 미사용)'을 고를 수 없습니다. 유료 구독 중에 새로 생성하고 정식 다운로드한 곡만 올릴 수 있습니다.";
   }
-  if (cr === "paid_official" && a.aiPlan === "free") {
-    return "AI 무료 플랜에서 받은 곡은 상업적 이용 권한을 확인할 수 없습니다. 유료 요금제에서 정식 다운로드한 곡을 올려 주세요.";
+  if (a.aiPlan === "free") {
+    return "AI 무료 플랜으로 만든 곡은 나중에 유료로 바꿔도 올릴 수 없습니다. 유료 구독 중에 새로 생성하고 정식 다운로드한 곡만 올릴 수 있습니다.";
   }
   if (cr === "paid_official" && a.aiPlan === "paid" && a.officialDownload !== "yes") {
-    return "유료 요금제에서 정식 다운로드(공식 다운로드)한 곡만 상업적 이용 권한을 확인할 수 있습니다.";
+    return "유료 구독 중에 생성하고 정식 다운로드(공식 다운로드)한 곡만 상업적 이용 권한을 확인할 수 있습니다.";
   }
   return null;
+}
+
+/** YouTube 주소와 타 사이트 기등록 답이 어긋나는지 — 주소를 넣었으면 'YouTube만' 또는 '둘 다'여야 한다.
+ *  화면(RoomView)과 서버(/api/songs/upload)가 같은 함수를 쓴다. */
+export function youtubePlatformConflictError(youtubeUrl: string | undefined | null, platformRelease: PlatformRelease | ""): string | null {
+  const url = (youtubeUrl ?? "").trim();
+  if (!url) return null;
+  if (platformRelease === "youtube" || platformRelease === "both") return null;
+  return "YouTube 주소를 넣었다면 타 사이트 기등록 답을 'YouTube만' 또는 '둘 다'로 골라 주세요. 다른 사이트에 올리지 않았다면 YouTube 주소를 비워 주세요.";
 }
 
 /** 서버로 보내는 v2 권리 확인 본문 — 파생값(noTrustContract·contributionScope)은 서버가 다시 계산한다.

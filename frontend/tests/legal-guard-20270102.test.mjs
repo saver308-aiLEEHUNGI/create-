@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { PLANS, positionCards, studioEntitlement } from "../src/lib/plans.ts";
 import { STUDIO_MODES, STEM6_DISABLED_MESSAGE } from "../src/lib/studio-params.ts";
 import { BGM_LEGAL, BGM_ENROLLMENT_OPEN, isBgmOperator } from "../src/lib/bgm-legal.ts";
-import { LIABILITY_AGREED_TEXT } from "../src/lib/rights-confirm.ts";
+import { LIABILITY_AGREED_TEXT, PENALTY_TEXT } from "../src/lib/rights-confirm.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
@@ -379,37 +379,54 @@ test("② 요금제·설문 문구 — 6스템 판매·약속 문구 제거(가�
 
 // 무효 소지가 큰 과도 면책 표현 — "고의 또는 중대한 과실이 없는 한" 같은 법정 한계를 벗어난 단정
 const OVERBROAD_IMMUNITY =
-  /일체의?\s*(?:민[·.]?형사상\s*)?책임(?:을|도)?\s*(?:일체\s*)?지지|민[·.]?형사상\s*책임(?:을|도)?\s*지지|어떠한\s*책임도\s*지지|어떤\s*책임도\s*지지|책임(?:을|도)\s*일체\s*지지|일체의?\s*책임(?:을|도)?\s*부담하지|모든\s*책임(?:에서|을|도)?\s*(?:면책|지지|없)|아무런\s*책임(?:이|도)?\s*(?:없|지지)/;
-// 한계(고의·중대한 과실) 없이 "책임을 지지/부담하지/면책"을 선언하는 문구 — 같은 줄에 법정 한계가 없으면 위반
-const UNCAVEATED_IMMUNITY_VERB = /책임(?:을|도)?\s*(?:지지|부담하지|면제)|면책(?:됩니다|된다|받습니다)/;
+  /일체의?\s*(?:민[·.]?형사상\s*)?책임(?:을|도)?\s*(?:일체\s*)?지지|민[·.]?형사상\s*책임(?:을|도)?\s*지지|어떠한\s*책임도\s*지지|어떤\s*책임도\s*지지|책임(?:을|도)\s*일체\s*지지|일체의?\s*책임(?:을|도)?\s*부담하지|모든\s*책임(?:에서|을|도)?\s*(?:면책|지지|없)|아무런\s*책임(?:이|도)?\s*(?:없|지지)|회사는\s*책임이?\s*없/;
+// 한계(고의·중대한 과실) 없이 "책임을 지지/부담하지/면책/책임 없음"을 선언하는 문장 — 문장마다 같은 문장 안에 법정 한계가 없으면 위반
+const UNCAVEATED_IMMUNITY_VERB = /책임(?:을|도)?\s*(?:지지|부담하지|면제)|면책(?:됩니다|된다|받습니다)|책임이?\s*없(?:습니다|다|음)/;
 const IMMUNITY_CAVEAT = /고의\s*또는\s*(?:중대한\s*)?과실이?\s*없는\s*한|고의[·\s]*중과실이?\s*없는\s*한/;
-// 허용 문구 — 약관규제법 제7조를 고려한 표준 면책 문장에서만 나오는 구절
-const IMMUNITY_ALLOWED_SEGMENTS = [
-  /회사의 고의 또는 중대한 과실이 없는 한[^\n]{0,120}회사는 책임을 지지 않고 회원이 자신의 비용과 책임으로 해결합니다/,
+// 현행 약관(2026-12-22 시행)에 동의한 회원이 본 원문 그대로 보존하는 과거 조항 2줄만 예외 —
+// 같은 줄의 문구가 정확히 이 원문과 같을 때만 통과한다(상단 data-terms-current-fix 안내와 짝).
+const HISTORICAL_CURRENT_CLAUSES = [
+  "① 회사는 회원이 업로드한 음원의 내용·권리 및 그로 인한 분쟁에 대하여 책임을 지지 않습니다.",
+  "② 회사는 AI 분석·심사 점수 및 스튜디오 결과물이 회원의 기대에 부합하지 않더라도 이에 대한 책임을 지지 아니하며, 현행 무료 베타 기간에는 서비스 결과물에 대한 별도의 보상·환불 의무가 없습니다.",
 ];
 
 function overbroadImmunityViolations(lines) {
   const out = [];
   for (const { rel, lines: ls } of lines) {
     ls.forEach((line, idx) => {
-      let rest = line;
-      for (const re of IMMUNITY_ALLOWED_SEGMENTS) rest = rest.replace(new RegExp(re.source, "g"), " ");
-      if (OVERBROAD_IMMUNITY.test(rest)) {
-        out.push(`${rel}:${idx + 1} | ${line.trim().slice(0, 140)}`);
-      } else if (UNCAVEATED_IMMUNITY_VERB.test(rest) && !IMMUNITY_CAVEAT.test(rest)) {
-        out.push(`${rel}:${idx + 1} [한계 없음] | ${line.trim().slice(0, 140)}`);
+      /* 현행 약관 원문 보존 예외는 terms/page.tsx 에서만 허용한다(다른 파일에 같은 문구를 다시 넣으면 잡힌다) */
+      if (rel === "src/app/terms/page.tsx" && HISTORICAL_CURRENT_CLAUSES.some((c) => line.includes(c))) return;
+      // 문장 단위로 나눠 검사한다 — 한 줄에 한계 문구가 한 번 있어도 뒤의 무제한 면책 문장은 따로 잡는다
+      const sentences = line.split(/(?<=\.)\s+/);
+      for (const sentence of sentences) {
+        if (OVERBROAD_IMMUNITY.test(sentence)) {
+          out.push(`${rel}:${idx + 1} | ${line.trim().slice(0, 140)}`);
+          break;
+        }
+        if (UNCAVEATED_IMMUNITY_VERB.test(sentence) && !IMMUNITY_CAVEAT.test(sentence)) {
+          out.push(`${rel}:${idx + 1} [한계 없음] | ${line.trim().slice(0, 140)}`);
+          break;
+        }
       }
     });
   }
   return out;
 }
 
-test("③ 과도 면책 문구('일체 책임을 지지'·'민형사상 책임을 지지'·'어떠한 책임도 지지'·한계 없는 '책임을 지지')가 src 에 다시 들어오면 실패", () => {
+test("③ 과도 면책 문구('일체 책임을 지지'·'민형사상 책임을 지지'·'어떠한 책임도 지지'·한계 없는 '책임을 지지'/'책임이 없습니다')가 src 에 다시 들어오면 실패", () => {
   const violations = overbroadImmunityViolations(FILES);
   assert.deepEqual(violations, [], `약관규제법 제7조상 무효 소지가 큰 면책 문구가 있습니다:\n${violations.join("\n")}`);
+  // 현행 약관 원문 2줄은 terms/page.tsx CURRENT_SECTIONS 에 딱 한 번씩만 남아 있고, 상단에 법정 한계 안내가 붙어 있다
+  const terms = read("src/app/terms/page.tsx");
+  for (const clause of HISTORICAL_CURRENT_CLAUSES) {
+    assert.equal(terms.split(clause).length - 1, 1, `현행 약관 원문이 한 번만 보존돼야 합니다: ${clause.slice(0, 30)}`);
+  }
+  assert.ok(terms.includes("data-terms-current-fix"));
+  assert.ok(terms.includes("제12조 ①·②는 2027년 1월 2일부터 회사의 고의·중대한 과실에는 적용하지 않습니다."));
+  assert.equal(terms.includes("약관규제법 제7조상 무효 소지"), false, "공개 약관 화면에 불리한 표현이 남아 있습니다");
 });
 
-test("③ 가드 자체 점검 — 과도 면책 변형·한계 없는 면책은 잡고, 법정 한계를 밝힌 문구만 통과한다", () => {
+test("③ 가드 자체 점검 — 과도 면책 변형·한계 없는 면책·문장 뒤에 숨은 면책은 잡고, 법정 한계를 밝힌 문구만 통과한다", () => {
   for (const trap of [
     '"회사는 어떤 책임도 지지 않습니다."',
     '"회사는 민형사상 책임을 지지 않습니다."',
@@ -420,23 +437,30 @@ test("③ 가드 자체 점검 — 과도 면책 변형·한계 없는 면책은
     '"회사는 일체의 책임을 부담하지 않습니다."',
     '"회사는 모든 책임에서 면책됩니다."',
     '"회사에게는 아무런 책임이 없습니다."',
+    '"회사는 책임이 없습니다."',
     // 한계(고의·중대한 과실) 없이 책임을 지우는 문구 — 약관규제법 제7조 제1호·제2호 위험
     '① 회사는 회원이 업로드한 음원의 내용·권리 및 그로 인한 분쟁에 대하여 책임을 지지 않습니다.',
     '"회사는 손해배상 책임을 지지 아니합니다."',
+    // 한 줄에 한계 문구가 한 번 있어도 뒤 문장의 무제한 면책은 따로 잡는다(문장 단위 검사)
+    '"회사의 고의 또는 중대한 과실이 없는 한 회사는 책임을 지지 않습니다. 회사는 책임이 없습니다."',
   ]) {
     assert.equal(overbroadImmunityViolations([{ rel: "trap.ts", lines: [trap] }]).length, 1, `가드가 과도 면책 문구를 놓쳤습니다: ${trap}`);
   }
-  // 법정 한계를 밝힌 문구·회원 쪽 서약 문구는 통과해야 한다
+  // 법정 한계를 밝힌 문구·회원 쪽 서약 문구·현행 약관 원문(보존 예외)은 통과해야 한다
   for (const ok of [
     `"${LIABILITY_AGREED_TEXT}"`,
-    '① 회사의 고의 또는 중대한 과실이 없는 한, 회사는 회원이 업로드한 음원의 내용·권리 및 그로 인한 분쟁에 대하여 책임을 지지 않습니다.',
-    '② 회사의 고의 또는 중대한 과실이 없는 한, 회사는 AI 분석·심사 점수 및 스튜디오 결과물이 회원의 기대에 부합하지 않더라도 이에 대한 책임을 지지 아니하며, 현행 무료 베타 기간에는 서비스 결과물에 대한 별도의 보상·환불 의무가 없습니다.',
-    '③ 무료로 제공되는 서비스와 관련하여 회사의 고의 또는 중대한 과실이 없는 한 회사는 손해배상 책임을 지지 않습니다.',
-    '"[필수 서약] 사실과 다를 경우 곡 삭제·자격 정지·정산금/포인트 환수 및 민·형사상 책임이 본인에게 있음에 동의합니다."',
+    '① 회사의 고의 또는 중대한 과실이 없는 한, 회사(임직원·이행보조자 포함)는 회원이 업로드한 음원의 내용·권리 및 그로 인한 분쟁에 대하여 책임을 지지 않습니다. 다만 업로드 권리 확인에서 따로 정한 책임 범위는 그 내용이 우선합니다.',
+    '② 회사의 고의 또는 중대한 과실이 없는 한, 회사(임직원·이행보조자 포함)는 AI 분석·심사 점수 및 스튜디오 결과물이 회원의 기대에 부합하지 않더라도 이에 대한 책임을 지지 아니하며, 현행 무료 베타 기간에는 서비스 결과물에 대한 별도의 보상·환불 의무가 없습니다.',
+    '③ 무료로 제공되는 서비스와 관련하여 회사의 고의 또는 중대한 과실이 없는 한 회사(임직원·이행보조자 포함)는 손해배상 책임을 지지 않습니다.',
+    '"' + PENALTY_TEXT + '"',
   ]) {
     assert.equal(overbroadImmunityViolations([{ rel: "ok.ts", lines: [ok] }]).length, 0, `법정 한계를 밝힌 문구를 잘못 막았습니다: ${ok}`);
   }
-  // 실제 동의 문구(약관규제법 제7조를 고려한 문구 — 법률 검토 전) — 사유 안내·이의 제기·회원 책임 한정·회사 고의·과실 책임
+  // 현행 약관 원문 2줄은 terms/page.tsx 에서만 예외로 통과한다
+  for (const c of HISTORICAL_CURRENT_CLAUSES) {
+    assert.equal(overbroadImmunityViolations([{ rel: "src/app/terms/page.tsx", lines: [`      "${c}",`] }]).length, 0, `현행 약관 원문을 잘못 막았습니다: ${c.slice(0, 30)}`);
+  }
+  // 실제 동의·서약 문구 — 사유 안내·이의 제기·회원 책임 한정·회사 고의·과실 책임
   for (const must of [
     "사유를 알리고",
     "회원은 이의를 제기할 수 있습니다",
@@ -445,10 +469,25 @@ test("③ 가드 자체 점검 — 과도 면책 변형·한계 없는 면책은
   ]) {
     assert.ok(LIABILITY_AGREED_TEXT.includes(must), `책임 동의 문구에 「${must}」 가 없습니다`);
   }
+  assert.ok(PENALTY_TEXT.includes("고의 또는 과실로 사실과 다르게 답한 경우"));
+  assert.ok(PENALTY_TEXT.includes("회원은 이의를 제기하고 관련 법령에 따른 책임을 집니다"));
+  assert.equal(PENALTY_TEXT.includes("민·형사상 책임이 본인에게 있음"), false, "한계 없는 서약 문구가 남아 있습니다");
   assert.ok(read("src/components/RightsConfirmBox.tsx").includes("LIABILITY_AGREED_TEXT"));
-  // 약관 제12조 ①·②(현행·개정 모두)에 법정 한계가 붙어 있다
+  assert.ok(read("src/components/RightsConfirmBox.tsx").includes("PENALTY_TEXT"));
+  // 영상 동의 문구 — 회원의 책임 있는 사유로 한정 + 회사 고의·과실 책임
+  const video = read("src/components/VideoPanel.tsx");
+  assert.ok(video.includes("회원의 책임 있는 사유로 생긴"));
+  assert.ok(video.includes("회사의 고의 또는 과실로 생긴 손해는 회사가 책임집니다"));
+  assert.equal(video.includes("업로드로 생기는 책임"), false, "한계 없는 영상 동의 문구가 남아 있습니다");
+  // 약관 — 개정 제12조에 법정 한계·임직원 포함·권리 확인 우선 문구, 현행 원문은 원래 문구 그대로
   const terms = read("src/app/terms/page.tsx");
-  assert.equal(terms.split("회사의 고의 또는 중대한 과실이 없는 한, 회사는 회원이 업로드한 음원의 내용·권리").length - 1, 2, "약관 제12조 ① 한계 문구가 현행·개정 모두에 있어야 합니다");
-  assert.equal(terms.split("회사의 고의 또는 중대한 과실이 없는 한, 회사는 AI 분석·심사 점수").length - 1, 2, "약관 제12조 ② 한계 문구가 현행·개정 모두에 있어야 합니다");
-  assert.equal(terms.includes("① 회사는 회원이 업로드한 음원의 내용·권리 및 그로 인한 분쟁에 대하여 책임을 지지 않습니다."), false, "한계 없는 옛 제12조 ① 문구가 남아 있습니다");
+  const amendedIdx = terms.indexOf("const AMENDED_SECTIONS");
+  const currentIdx = terms.indexOf("const CURRENT_SECTIONS");
+  const amendedBlock = terms.slice(amendedIdx, currentIdx);
+  const currentBlock = terms.slice(currentIdx);
+  assert.ok(amendedBlock.includes("회사의 고의 또는 중대한 과실이 없는 한, 회사(임직원·이행보조자 포함)는 회원이 업로드한 음원의 내용·권리"));
+  assert.ok(amendedBlock.includes("다만 업로드 권리 확인에서 따로 정한 책임 범위는 그 내용이 우선합니다"));
+  assert.equal(amendedBlock.includes("고의 또는 과실이 없는 한, 회사는 회원이 업로드한"), false);
+  assert.ok(currentBlock.includes(HISTORICAL_CURRENT_CLAUSES[0]));
+  assert.ok(currentBlock.includes(HISTORICAL_CURRENT_CLAUSES[1]));
 });

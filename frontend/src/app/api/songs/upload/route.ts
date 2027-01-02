@@ -23,8 +23,10 @@ import {
   planUploadGate,
   rightsConsistencyError,
   rightsV3MissingError,
+  youtubePlatformConflictError,
 } from "@/lib/rights-confirm";
 import { isRightsV2, rightsSchema, type RightsV2Input } from "@/lib/rights-schema";
+import type { PlatformRelease } from "@/lib/rights-confirm";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -124,6 +126,9 @@ export async function POST(req: Request) {
    * (새로고침 안내를 주기 위해) 라우트에서 한 번 더 거절한다. */
   const v3Missing = rightsV3MissingError(rights);
   if (v3Missing) return fail(422, "validation_error", v3Missing);
+  /* YouTube 주소를 넣고 타 사이트 기등록을 '아니요·음원유통사·잘 모름'으로 답하면 서로 어긋난다 — 422 로 막는다. */
+  const ytConflict = youtubePlatformConflictError(body.youtubeUrl, rights.platformRelease as PlatformRelease | "");
+  if (ytConflict) return fail(422, "validation_error", ytConflict);
   /* 기발매 여부(released_elsewhere)는 화면이 보낸 값을 믿지 않고 platformRelease 에서 서버가 다시 계산한다 —
    * '음원유통사에 배포함'과 '미발매'가 한 기록에 함께 남지 않게. */
   const releasedElsewhere = rights.platformRelease !== "none";

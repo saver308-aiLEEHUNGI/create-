@@ -1124,8 +1124,8 @@ export default function VideoPanel({
         <label className="flex items-start gap-1.5 text-[0.74rem]">
           <input type="checkbox" className="mt-0.5" checked={consent} onChange={(e) => setConsent(e.target.checked)} data-video-consent />
           <span>
-            이 곡과 가사는 내가 권리를 갖거나 사용 허락을 받았으며, 타인의 저작권·음원·영상 권리를 침해하지 않습니다. 업로드로 생기는 책임
-            (Content ID 클레임·계정 제재 포함)은 본인에게 있습니다.
+            이 곡과 가사는 내가 권리를 갖거나 사용 허락을 받았으며, 타인의 저작권·음원·영상 권리를 침해하지 않습니다. 회원의 책임 있는 사유로 생긴
+            문제(Content ID 소유권 주장·계정 제재 포함)는 회원이 책임집니다. 회사의 고의 또는 과실로 생긴 손해는 회사가 책임집니다.
           </span>
         </label>
         <button

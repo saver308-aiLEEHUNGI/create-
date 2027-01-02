@@ -22,6 +22,7 @@ import {
   initialRightsAnswers,
   initialRightsConsent,
   validateRightsAnswers,
+  youtubePlatformConflictError,
   type RightsAnswers,
   type RightsConsent,
 } from "@/lib/rights-confirm";
@@ -732,6 +733,9 @@ export function RoomView() {
     if (!file && !pickedJob) return setError("WAV 파일을 선택하거나 스튜디오 완료곡을 골라 주세요.");
     const rightsError = validateRightsAnswers(rightsAnswers, rightsConsent);
     if (rightsError) return setError(rightsError);
+    /* YouTube 주소를 넣었으면 타 사이트 기등록 답도 'YouTube만'·'둘 다'여야 한다(서버와 같은 검사) */
+    const ytConflict = youtubePlatformConflictError(youtube, rightsAnswers.platformRelease);
+    if (ytConflict) return setError(ytConflict);
     setUploading(true);
     setUploadPct(0);
     try {
@@ -1046,6 +1050,7 @@ export function RoomView() {
               onConsentChange={setRightsConsent}
               showReleaseFields
               purpose="review"
+              youtubeUrl={youtube}
             />
 
             {uploading && uploadPct > 0 ? (

@@ -29,6 +29,7 @@ import {
   LIABILITY_AGREED_TEXT,
   needsPlatformWarning,
   rightsV3MissingError,
+  youtubePlatformConflictError,
   MEMBER_HOLD_MESSAGE,
   EXCLUSIVE_CONTRACT_TEXT,
   TRUST_DECLARED_NONE_TEXT,
@@ -205,6 +206,7 @@ test("② 권리 확인 문항 — 회원 여부 5택(비회원·음저협·함�
     "data-rights-platform-release",
     "data-rights-platform-notice",
     "data-rights-platform-warning",
+    "data-rights-platform-youtube-warning",
     "data-rights-content-id",
     "data-rights-agree-rights",
     "data-rights-agree-trust",
@@ -263,9 +265,29 @@ test("② 모순된 답은 막는다 — 'AI 미사용'인데 AI가 만든 파�
   assert.ok(validateRightsAnswers(ans({ aiPlan: "none", aiUsage: "none", officialDownload: "na", commercialRight: "paid_official" }), ALL_OK), "AI 미사용인데 상업적 이용 권한 있음이 통과했습니다");
   assert.ok(validateRightsAnswers(ans({ commercialRight: "na" }), ALL_OK), "AI를 사용했는데 '해당 없음(AI 미사용)'이 통과했습니다");
   const freeMsg = validateRightsAnswers(ans({ aiPlan: "free" }), ALL_OK);
-  assert.ok(freeMsg && freeMsg.includes("무료 플랜"), `AI 무료 플랜 곡이 상업적 이용 권한으로 통과했습니다: ${freeMsg}`);
+  assert.ok(freeMsg && freeMsg.includes("무료 플랜") && freeMsg.includes("나중에 유료로 바꿔도 올릴 수 없습니다"), `AI 무료 플랜 곡이 상업적 이용 권한으로 통과했습니다: ${freeMsg}`);
+  const naMsg = validateRightsAnswers(ans({ commercialRight: "na" }), ALL_OK);
+  assert.ok(naMsg && naMsg.includes("유료 구독 중에 새로 생성하고 정식 다운로드한 곡만"), `구독 후 재다운로드로 읽히는 안내: ${naMsg}`);
   assert.ok(validateRightsAnswers(ans({ officialDownload: "no" }), ALL_OK), "공식 다운로드가 아닌데 상업적 이용 권한이 통과했습니다");
   assert.ok(validateRightsAnswers(ans({ officialDownload: "unknown" }), ALL_OK), "공식 다운로드 여부를 모르는데 상업적 이용 권한이 통과했습니다");
+  // YouTube 주소와 타 사이트 기등록 답이 어긋나면 막는다(주소가 있으면 YouTube만·둘 다만)
+  const YT = "https://www.youtube.com/watch?v=abc123";
+  for (const p of ["none", "distributor", "unknown", ""]) {
+    assert.ok(youtubePlatformConflictError(YT, p), `YouTube 주소 + ${p || "미선택"} 이 통과했습니다`);
+  }
+  for (const p of ["youtube", "both"]) {
+    assert.equal(youtubePlatformConflictError(YT, p), null, `YouTube 주소 + ${p} 는 통과해야 합니다`);
+  }
+  assert.equal(youtubePlatformConflictError("", "none"), null);
+  assert.equal(youtubePlatformConflictError(undefined, "none"), null);
+  const roomSrc = read("src/components/RoomView.tsx");
+  assert.ok(roomSrc.includes("youtubePlatformConflictError(youtube, rightsAnswers.platformRelease)"));
+  assert.ok(roomSrc.includes("youtubeUrl={youtube}"));
+  const routeSrc = read("src/app/api/songs/upload/route.ts");
+  assert.ok(routeSrc.includes("const ytConflict = youtubePlatformConflictError(body.youtubeUrl, rights.platformRelease as PlatformRelease | \"\");"));
+  assert.ok(routeSrc.includes("if (ytConflict) return fail(422, \"validation_error\", ytConflict);"));
+  assert.ok(routeSrc.indexOf("rightsV3MissingError(rights)") < routeSrc.indexOf("youtubePlatformConflictError(body.youtubeUrl"));
+  assert.ok(routeSrc.indexOf("youtubePlatformConflictError(body.youtubeUrl") < routeSrc.indexOf("planUploadGate(body.purpose"));
   // AI 미사용 + 사람이 직접 만든 곡은 통과(상업적 이용 권리 확인은 '해당 없음(AI 미사용)')
   assert.equal(
     validateRightsAnswers(ans({ lyrics: "human", melody: "human", arrangement: "human", aiTool: "", aiPlan: "none", aiUsage: "none", officialDownload: "na", commercialRight: "na" }), ALL_OK),
