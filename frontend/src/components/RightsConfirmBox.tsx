@@ -91,8 +91,8 @@ export function RightsConfirmBox({
         </select>
         <span className="text-[0.68rem] leading-snug text-muted">
           협회는 곡이 아니라 사람(창작자) 단위 인별신탁이 원칙이라, 회원이면 곡을 등록하지 않았어도 앞으로 만들 곡이 신탁 대상이 될 수
-          있어요. 음실련·음산협 등 다른 단체와 계약이 있거나 잘 모르면 &lsquo;잘 모름&rsquo;을 골라 주세요(확인 전까지 공개 보류).
-          대부분은 &lsquo;신탁계약 없음 (비회원)&rsquo;입니다.
+          있어요. 음실련·음산협 등 다른 단체와 계약이 있으면 &lsquo;다른 단체와 계약 있음&rsquo;을, 어느 단체와도 계약이 없으면
+          &lsquo;신탁계약 없음 (비회원)&rsquo;을 골라 주세요(비회원이 아니면 확인 전까지 공개 보류).
         </span>
       </label>
 
@@ -254,7 +254,7 @@ export function RightsConfirmBox({
             >
               <option value="">선택해 주세요</option>
               <option value="no">등록 안 됨</option>
-              <option value="yes">등록됨 (매장 BGM 제외·법무 검토)</option>
+              <option value="yes">등록됨</option>
             </select>
           </label>
         </div>

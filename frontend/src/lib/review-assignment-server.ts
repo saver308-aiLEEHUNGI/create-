@@ -337,14 +337,17 @@ export async function runExpertAutoAssignment(
 
   let songQuery = db
     .from("songs")
-    .select("id,user_id,title,created_at")
+    .select("id,user_id,title,created_at,contrib_detail")
     .eq("stage", 4)
     .order("created_at", { ascending: true })
     .limit(300);
   if (opts.songIds && opts.songIds.length > 0) songQuery = songQuery.in("id", opts.songIds);
   const { data: songRows, error: songErr } = await songQuery;
   if (songErr) throw new Error(`expert 자동배정 곡 조회 실패: ${songErr.message}`);
-  const songs = (songRows ?? []) as Array<{ id: string; user_id: string; title: string | null; created_at: string }>;
+  // 2027-01-02: 회원·가입 예정·다른 단체·모름으로 답해 공개가 보류된 곡은 전문가 배정에서도 제외한다(이중 차단).
+  const songs = (
+    (songRows ?? []) as Array<{ id: string; user_id: string; title: string | null; created_at: string; contrib_detail?: unknown }>
+  ).filter((s) => !isMembershipHold(s.contrib_detail));
   if (songs.length === 0) return { assigned: 0, assignments: [], waiting: [] };
   const songIds = songs.map((s) => String(s.id));
 

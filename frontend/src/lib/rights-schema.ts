@@ -13,7 +13,7 @@ import { RIGHTS_POLICY_VERSION } from "./rights-confirm";
 export const rightsV2Schema = z
   .object({
     policyVersion: z.literal(RIGHTS_POLICY_VERSION).optional(),
-    membership: z.enum(["none", "komca", "koscap", "pending", "unknown"]),
+    membership: z.enum(["none", "komca", "koscap", "pending", "unknown", "other_org"]),
     lyrics: z.enum(["human", "ai_edited", "ai", "none"]),
     melody: z.enum(["human", "ai_edited", "ai"]),
     arrangement: z.enum(["human", "ai_edited", "ai"]),

@@ -17,9 +17,9 @@
  *  · 이 기록은 협회 등록이나 저작권 인정을 보장하지 않는다.
  */
 
-export const RIGHTS_POLICY_VERSION = "2027-01-02";
+export const RIGHTS_POLICY_VERSION = "2027-01-02.2";
 
-export type Membership = "none" | "komca" | "koscap" | "pending" | "unknown";
+export type Membership = "none" | "komca" | "koscap" | "pending" | "unknown" | "other_org";
 export type LyricsContribution = "human" | "ai_edited" | "ai" | "none";
 export type PartContribution = "human" | "ai_edited" | "ai";
 export type AiPlan = "paid" | "free" | "none";
@@ -70,6 +70,7 @@ export const MEMBERSHIP_OPTIONS: { value: Membership; label: string }[] = [
   { value: "komca", label: "음저협(KOMCA) 회원 · 신탁계약자" },
   { value: "koscap", label: "함저협(KOSCAP) 회원 · 신탁계약자" },
   { value: "pending", label: "가입 진행 중 · 가입 예정" },
+  { value: "other_org", label: "음실련·음산협 등 다른 단체와 계약 있음" },
   { value: "unknown", label: "잘 모름" },
 ];
 
@@ -121,11 +122,11 @@ export const RECORD_OPTIONS: { value: ProcessRecord; label: string }[] = [
 
 /** 회원·가입 예정·모름일 때 보여 주는 정직한 안내 — 업로드는 받고 공개(심사·차트·매장)는 보류 */
 export const MEMBER_CHECK_NOTICE =
-  "음저협·함저협 회원이거나 가입 예정·확인 필요 상태입니다. 업로드는 가능하지만, 협회에 신탁·등록 여부를 확인해 주실 때까지 심사(블라인드·전문가)와 공개 차트·매장 BGM에 올라가지 않습니다. K-AI MUSIC은 협회 등록을 대행하거나 보장하지 않습니다.";
+  "음저협·함저협 회원이거나 가입 예정·다른 단체 계약·확인 필요 상태입니다. 업로드는 가능하지만, 확인이 끝날 때까지 심사(블라인드·전문가)와 공개 차트·매장 BGM에 올라가지 않습니다. 비회원으로 확인되면 문의로 알려 주세요. 운영자가 확인한 뒤 보류를 풀어 드립니다. 협회 회원 곡은 이용 조건이 정해질 때까지 보류됩니다. K-AI MUSIC은 협회 등록을 대행하거나 보장하지 않습니다.";
 
 /** 보류된 곡에 대한 공통 안내 (advance 차단 메시지) */
 export const MEMBER_HOLD_MESSAGE =
-  "권리 확인 결과 공개(심사·차트)가 보류된 곡입니다. 음저협·함저협 신탁·등록 여부를 확인해 답을 고친 뒤 심사를 시작할 수 있습니다. 확인 결과는 문의로 알려 주세요.";
+  "권리 확인 결과 공개(심사·차트)가 보류된 곡입니다. 비회원으로 확인되면 문의로 알려 주세요. 운영자가 확인한 뒤 보류를 풀어 드립니다. 협회 회원 곡은 이용 조건이 정해질 때까지 보류됩니다.";
 
 /** 비회원("none") 확인 문구 — 두 협회 신탁계약만 (타사 독점계약은 전원 공통 ③) */
 export const TRUST_DECLARED_NONE_TEXT =
@@ -204,6 +205,18 @@ export function validateRightsAnswers(a: RightsAnswers, c: RightsConsent, purpos
     if (a.releasedElsewhere === null) return "타 플랫폼 기발매 여부를 선택해 주세요.";
     if (a.contentIdRegistered === null) return "유튜브 Content ID 등록 여부를 선택해 주세요.";
   }
+  const conflict = rightsConsistencyError(a);
+  if (conflict) return conflict;
+  if (!c.noInfringement || !c.trustDeclared || !c.exclusiveContractFree || !c.notGuaranteed || !c.penaltyAgreed) {
+    return "권리·AI 활용 확인 체크 항목 5개에 모두 동의해야 업로드할 수 있습니다.";
+  }
+  return null;
+}
+
+/** 답 사이의 모순 검사(화면과 서버가 같은 규칙을 쓴다) — 문제가 있으면 안내, 없으면 null */
+export function rightsConsistencyError(
+  a: Pick<RightsAnswers, "lyrics" | "melody" | "arrangement" | "aiPlan" | "aiUsage" | "officialDownload">,
+): string | null {
   const anyAi =
     a.lyrics === "ai" ||
     a.lyrics === "ai_edited" ||
@@ -217,14 +230,14 @@ export function validateRightsAnswers(a: RightsAnswers, c: RightsConsent, purpos
   if (a.aiPlan !== "none" && a.aiUsage === "none") {
     return "AI 활용 방식이 'AI 도구 사용 안 함'으로 되어 있습니다. 답을 다시 확인해 주세요.";
   }
+  if (!anyAi && a.aiPlan !== "none" && a.aiPlan !== "" && (a.aiUsage === "prompt_full" || a.aiUsage === "input_to_ai" || a.aiUsage === "partial_generate")) {
+    return "AI 활용 방식과 사람 기여 답이 서로 맞지 않습니다. 답을 다시 확인해 주세요.";
+  }
   if (a.aiPlan === "none" && a.officialDownload !== "na") {
     return "AI 도구를 사용하지 않았다면 공식 다운로드 여부는 '해당 없음'입니다.";
   }
-  if (a.aiPlan !== "none" && a.officialDownload === "na") {
+  if (a.aiPlan !== "none" && a.aiPlan !== "" && a.officialDownload === "na") {
     return "AI 도구를 사용했다면 공식 다운로드 여부를 골라 주세요.";
-  }
-  if (!c.noInfringement || !c.trustDeclared || !c.exclusiveContractFree || !c.notGuaranteed || !c.penaltyAgreed) {
-    return "권리·AI 활용 확인 체크 항목 5개에 모두 동의해야 업로드할 수 있습니다.";
   }
   return null;
 }

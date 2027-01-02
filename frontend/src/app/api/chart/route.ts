@@ -94,8 +94,13 @@ export async function GET(req: Request) {
       const chunks: string[][] = [];
       for (let i = 0; i < visibleIds.length; i += 100) chunks.push(visibleIds.slice(i, i + 100));
       const lookups = await Promise.all(chunks.map((ids) => db.from("songs").select("id,wav_key,user_id,contrib_detail").in("id", ids)));
-      for (const lookup of lookups) {
-        if (lookup.error) continue; // 조회 실패해도 차트 목록은 그대로 내려준다.
+      for (let ci = 0; ci < lookups.length; ci += 1) {
+        const lookup = lookups[ci];
+        if (lookup.error) {
+          /* 보류 여부를 확인하지 못한 묶음은 숨긴다 — 확인 못 한 곡을 차트에 내보내지 않는다(안전한 쪽). */
+          for (const id of chunks[ci]) heldIds.add(id);
+          continue;
+        }
         for (const row of lookup.data ?? []) {
           const r = row as { id?: unknown; wav_key?: unknown; user_id?: unknown; contrib_detail?: unknown };
           const id = String(r.id ?? "");

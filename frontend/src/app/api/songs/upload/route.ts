@@ -21,6 +21,7 @@ import {
   deriveContributionScope,
   isMembershipHold,
   planUploadGate,
+  rightsConsistencyError,
 } from "@/lib/rights-confirm";
 import { isRightsV2, rightsSchema, type RightsV2Input } from "@/lib/rights-schema";
 
@@ -108,10 +109,15 @@ export async function POST(req: Request) {
     );
   }
   const rights: RightsV2Input = body.rights;
-  /* 심사용 업로드는 기발매·Content ID 여부를 묻는다 — null(묻지 않은 답)이면 거절한다. */
-  if (body.purpose === "review" && (rights.releasedElsewhere === null || rights.contentIdRegistered === null)) {
+  /* 업로드 갈래(악보 전용·공개 보류·1차 AI 청음)를 한 곳에서 정한다 — 저장 목적(storedPurpose)도 이 값으로 맞춘다. */
+  const uploadGate = planUploadGate(body.purpose, Boolean(body.studioJobId), rights.membership);
+  /* 심사용으로 저장되는 업로드는 기발매·Content ID 여부를 묻는다 — null(묻지 않은 답)이면 거절한다. */
+  if (uploadGate.storedPurpose === "review" && (rights.releasedElsewhere === null || rights.contentIdRegistered === null)) {
     return fail(422, "validation_error", "타 플랫폼 기발매 여부와 유튜브 Content ID 등록 여부를 선택해 주세요.");
   }
+  /* 답 사이의 모순은 클라이언트 검증을 믿지 않고 서버가 같은 규칙으로 한 번 더 거절한다. */
+  const consistency = rightsConsistencyError(rights);
+  if (consistency) return fail(422, "validation_error", consistency);
 
   // 2회 사용 후 첫 업로드 전 설문 응답이 필요하다.
   const gate = await enforceSurveyGate(session, req);
@@ -148,13 +154,11 @@ export async function POST(req: Request) {
     // 파생값은 클라이언트 말을 믿지 않고 서버가 다시 계산한다.
     const contributionScope = deriveContributionScope(rights);
     const noTrustContract = rights.membership === "none"; // 인별신탁 — 비회원("none")일 때만 참
-    /* 업로드 갈래(악보 전용·공개 보류·1차 AI 청음)를 한 곳에서 정한다. 저장 목적도 실제 저장 동작과 맞춘다. */
-    const gate = planUploadGate(body.purpose, Boolean(body.studioJobId), rights.membership);
-    const isScoreOnlyUpload = gate.isScoreOnlyUpload;
+    const isScoreOnlyUpload = uploadGate.isScoreOnlyUpload;
     const submittedAt = new Date().toISOString();
-    const storedRights = buildStoredRights(rights, gate.storedPurpose, submittedAt);
+    const storedRights = buildStoredRights(rights, uploadGate.storedPurpose, submittedAt);
     /* 회원·가입 예정·모름(v2) — 업로드는 받고 공개(심사·차트·매장)는 보류한다. */
-    const holdForMemberCheck = gate.hold;
+    const holdForMemberCheck = uploadGate.hold;
 
     /* rights_declarations.no_trust_contract 는 NOT NULL + CHECK(참) 이라 회원·가입 예정·모름을 거짓으로 저장할 수 없다(DB 변경 없음).
      * → 비회원("none")일 때만 기존 컬럼에 기록하고, 그 밖의 답은 songs.contrib_detail.rightsDeclaration(JSONB)에만 남긴다. */

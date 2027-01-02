@@ -17,6 +17,7 @@ import { keyShiftLabel } from "@/lib/studio-params";
 import { GENRES, type Song, type StageStatus } from "@/lib/types";
 import { stageLabel } from "@/lib/review-pipeline";
 import {
+  MEMBER_HOLD_MESSAGE,
   buildRightsPayload,
   initialRightsAnswers,
   initialRightsConsent,
@@ -437,7 +438,7 @@ function ProofHashRow({
   if (!hash) return null;
   return (
     <div className="proof-hash-row" data-proof-hash={hash}>
-      <span className="proof-hash-label">🔐 파일 지문 (내용 변경 확인용 · SHA-256):</span>
+      <span className="proof-hash-label">🔐 기록 지문 (기록 내용 변경 확인용 · SHA-256):</span>
       <code className="proof-hash-code">{revealed ? hash : `${hash.slice(0, 16)}…`}</code>
       <button type="button" className="proof-hash-btn" onClick={onCopy}>
         {copied ? "✅ 복사됨" : "📋 복사"}
@@ -465,7 +466,7 @@ function buildDistroMemo(it: MixItem): string {
     "유통 파일 규격: WAV (16/24-bit · 44.1/48kHz) 권장",
     `사운드 디렉팅 요약: ${it.summary}`,
     `직접 사운드 디렉팅 항목: ${it.manualCount}항목`,
-    `파일 지문 (내용 변경 확인용 · SHA-256): ${it.proofHash || "-"}`,
+    `기록 지문 (기록 내용 변경 확인용 · SHA-256): ${it.proofHash || "-"}`,
     "※ 실제 음원 유통 시에는 각 유통사(DistroKid 등)의 최신 AI 음원 정책과 약관을 직접 확인해 주세요.",
   ];
   return lines.join("\n");
@@ -740,7 +741,9 @@ export function RoomView() {
         key: string;
         demo: boolean;
         complete?: boolean;
-        analysis?: { score: number | null; stageLabel: string | null };
+        hold?: boolean;
+        message?: string;
+        analysis?: { score: number | null; stageLabel: string | null } | null;
       }>("/api/songs/upload", {
         method: "POST",
         body: JSON.stringify({
@@ -755,11 +758,15 @@ export function RoomView() {
       });
 
       if (init.complete) {
-        const score = init.analysis?.score ?? null;
+        /* 회원·가입 예정·다른 단체·모름으로 답한 곡은 공개 보류 — 저장은 됐고 1차 AI 청음은 시작하지 않았다(analysis: null). */
+        const held = Boolean(init.hold);
+        const score = held ? null : init.analysis?.score ?? null;
         setMessage(
-          score
-            ? `📤 스튜디오 완성곡을 그대로 접수했습니다 — 1차 AI 청음 ${score}점 (${init.analysis?.stageLabel ?? "판정"}).`
-            : "📤 스튜디오 완성곡을 그대로 접수했습니다.",
+          held
+            ? `🟡 업로드는 저장되었습니다. ${init.message ?? MEMBER_HOLD_MESSAGE}`
+            : score
+              ? `📤 스튜디오 완성곡을 그대로 접수했습니다 — 1차 AI 청음 ${score}점 (${init.analysis?.stageLabel ?? "판정"}).`
+              : "📤 스튜디오 완성곡을 그대로 접수했습니다.",
         );
         setFile(null);
         setPickedJob(null);
@@ -776,16 +783,24 @@ export function RoomView() {
         await putToSignedUrl(init.uploadUrl, file, setUploadPct);
       }
 
-      const done = await apiFetch<{ song: Song; analysis?: { score: number | null; stageLabel: string | null }; demo: boolean }>(
-        "/api/songs/upload",
-        { method: "PUT", body: JSON.stringify({ songId: init.songId, title: title.trim() || undefined, genre }) },
-      );
-      const score = done.analysis?.score;
-      setMessage(
-        score
-          ? `📤 업로드 완료 — 1차 AI 청음 ${score}점 (${done.analysis?.stageLabel ?? "판정"}). 곡 카드에서 다음 단계를 진행하세요.`
-          : "📤 업로드 완료. 1차 AI 청음 결과가 곧 반영됩니다.",
-      );
+      const done = await apiFetch<{
+        song: Song;
+        hold?: boolean;
+        message?: string;
+        analysis?: { score: number | null; stageLabel: string | null } | null;
+        demo: boolean;
+      }>("/api/songs/upload", { method: "PUT", body: JSON.stringify({ songId: init.songId, title: title.trim() || undefined, genre }) });
+      if (done.hold) {
+        /* 공개 보류 — 업로드(저장)는 끝났지만 1차 AI 청음·심사는 시작하지 않았다. analysis 는 null 이다. */
+        setMessage(`🟡 업로드는 저장되었습니다. ${done.message ?? MEMBER_HOLD_MESSAGE}`);
+      } else {
+        const score = done.analysis?.score;
+        setMessage(
+          score
+            ? `📤 업로드 완료 — 1차 AI 청음 ${score}점 (${done.analysis?.stageLabel ?? "판정"}). 곡 카드에서 다음 단계를 진행하세요.`
+            : "📤 업로드 완료. 1차 AI 청음 결과가 곧 반영됩니다.",
+        );
+      }
       setFile(null);
       setTitle("");
       setYoutube("");
@@ -1183,7 +1198,7 @@ export function RoomView() {
         <p className="mt-1.5 text-[0.76rem] leading-relaxed text-muted">
           <b className="text-ink">K-AI MUSIC 스튜디오·심사 업로드</b>와 <b className="text-ink">AI MIXMASTER</b>에서 이 회원이 직접 조절한 스템
           밸런스·EQ·컴프·타깃 LUFS·레퍼런스 매칭 내역을 날짜별로 모아 봅니다. 항목을 누르면 상세 조절 내역이 펼쳐지고,{" "}
-          <b className="text-ink">🔐 파일 지문 (내용 변경 확인용 · SHA-256)</b>으로 기록을 확인·복사할 수 있어요.
+          <b className="text-ink">🔐 기록 지문 (기록 내용 변경 확인용 · SHA-256)</b>으로 기록을 확인·복사할 수 있어요.
         </p>
         {mixError ? (
           <div className="mt-2">
@@ -1268,7 +1283,7 @@ export function RoomView() {
                         </div>
                       </div>
                       <div>
-                        <b>🔐 파일 지문 (내용 변경 확인용 · SHA-256)</b>
+                        <b>🔐 기록 지문 (기록 내용 변경 확인용 · SHA-256)</b>
                         <pre className="proof-hash-full" data-proof-hash-full={it.proofHash}>{it.proofHash}</pre>
                         <p className="mix-empty">
                           이 지문은 기록 내용을 바꾸면 함께 바뀌는 전자 지문입니다. 다만 해시만으로 작성 시각이나 창작자를 증명하지는 않으므로, 기록 내용을 확인할 때 함께 보관하세요.
@@ -1291,7 +1306,7 @@ export function RoomView() {
                             {distroCreditLine(it)}
                           </p>
                           <p className="distro-text distro-hash-line">
-                            🔐 파일 지문 (내용 변경 확인용 · SHA-256):{" "}
+                            🔐 기록 지문 (기록 내용 변경 확인용 · SHA-256):{" "}
                             <code className="distro-hash" title={it.proofHash} data-distro="hash">
                               {it.proofHash ? `${it.proofHash.slice(0, 16)}…` : "-"}
                             </code>
