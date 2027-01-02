@@ -26,7 +26,7 @@ const STYLE: Record<
   },
   yellow: {
     box: "border-amber-400/90 bg-amber-50 text-amber-950 dark:border-amber-400/60 dark:bg-amber-950/40 dark:text-amber-100",
-    badge: "bg-amber-500 text-white",
+    badge: "bg-amber-300 text-amber-950 ring-1 ring-amber-600/50",
     dot: "🟡",
   },
   red: {
